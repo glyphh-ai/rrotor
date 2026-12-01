@@ -187,6 +187,15 @@ def setup(app: web.Application, s: Services) -> None:
         the body (docs/architecture.md, 5.9)."""
         return web.json_response(await ops.graph(s, request.match_info["op"], await body(request)))
 
+    async def rules_show(_: web.Request) -> web.Response:
+        return web.json_response(await ops.rules_show(s))
+
+    async def rules_set(request: web.Request) -> web.Response:
+        return web.json_response(await ops.rules_set(s, request.match_info["name"], await body(request)))
+
+    async def rules_remove(request: web.Request) -> web.Response:
+        return web.json_response(await ops.rules_remove(s, request.match_info["name"]))
+
     async def schedules(_: web.Request) -> web.Response:
         return web.json_response(await ops.schedules(s))
 
@@ -358,6 +367,9 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_delete("/v1/programs/{name}/secrets/{secret}", secret_delete)
     app.router.add_get("/v1/graph", graph_schema)
     app.router.add_post("/v1/graph/{op}", graph_op)
+    app.router.add_get("/v1/rules", rules_show)
+    app.router.add_put("/v1/rules/{name}", rules_set)
+    app.router.add_delete("/v1/rules/{name}", rules_remove)
     app.router.add_get("/v1/schedules", schedules)
     app.router.add_get("/v1/folders", folders_list)
     app.router.add_post("/v1/schedules/{program}/{name}/pause", pausing(True))

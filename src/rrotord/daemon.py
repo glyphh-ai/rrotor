@@ -42,6 +42,7 @@ from rrotord.link.outbox import Outbox
 from rrotord.parts import Parts
 from rrotord.programs import Programs
 from rrotord.proxy import EgressProxy
+from rrotord.rules import Rules
 from rrotord.runner.engine import Runner
 from rrotord.runner.launch import Launcher, SandboxLauncher
 from rrotord.runner.record import Records
@@ -129,6 +130,7 @@ class Daemon:
             self.audit,
             self.catalogue,
         )
+        graph = Graph(c.data)
         self.runner = Runner(
             programs=programs,
             records=Records(c.data),
@@ -143,8 +145,9 @@ class Daemon:
             node=lambda: c.node_id if self.cluster.member else None,
             readonly=lambda: self.cluster.role == "follower",
             vault=Vault(c.data),
-            graph=Graph(c.data),
+            graph=graph,
             folders=Folders(c.folders),
+            rules=Rules(graph),
         )
         self.scheduler = Scheduler(
             programs,

@@ -49,7 +49,11 @@ INSTRUCTIONS = (
     "answer from; graph_node, graph_nodes and graph_neighbours read it; graph_upsert and graph_delete write it "
     'directly. An app whose functions read it says "graph": "read" and uses ctx.graph. reason_check checks a claim '
     "against rules and facts by proof (a solver, no model): keep a program's rules as a ruleset node (graph_upsert, "
-    "type ruleset, props {vars, rules}) and ask whether what is true now still follows."
+    "type ruleset, props {vars, rules}) and ask whether what is true now still follows. The runtime itself holds "
+    "every run to rules, outside the program: when a run ends, what the runtime observed of it is checked against "
+    "the default ruleset and the program's own, and a run that breaks one is recorded (rules.broken). rules_show "
+    "reads the rules, the facts a rule may bind and the runs that broke them; rules_set writes the default's or a "
+    "program's; rules_remove removes one."
 )
 # MCP 2026-07-28: these results carry ttlMs and cacheScope (a client's SDK refuses a resources/read without them);
 # never reused, since what they hold changes.
@@ -136,6 +140,18 @@ async def secret_delete(s: Services, args: dict[str, Any]) -> dict[str, Any]:
 
 async def secrets_form(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.secrets_form(s, ops.text_of(args, "program"))
+
+
+async def rules_show(s: Services, _: dict[str, Any]) -> dict[str, Any]:
+    return await ops.rules_show(s)
+
+
+async def rules_set(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.rules_set(s, str(args.get("name") or "default"), args)
+
+
+async def rules_remove(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.rules_remove(s, ops.text_of(args, "name"))
 
 
 def graph_tool(op: str) -> Callable[[Services, dict[str, Any]], Awaitable[dict[str, Any]]]:
@@ -299,6 +315,47 @@ GRAPH_TOOLS: tuple[Tool, ...] = (
         ),
         graph_tool("reason"),
         True,
+    ),
+    Tool(
+        "rules_show",
+        "The rules this runtime holds every run to, checked by the runtime itself when a run ends, outside the "
+        "program: default (the owner's rules, else the built-in ones: built_in says which), programs (each "
+        "program's own rules, added to the default for its runs), facts (what the runtime observes of a run, by "
+        "name, with what each means: the variables a rule may bind) and broken (the runs that last broke a rule, "
+        "with the rules, the facts and whether the run was failed or only recorded). default's on_broken says "
+        "what becomes of a run that breaks a rule on this runtime (record or fail); a program's own says otherwise "
+        "for its runs. Read it before writing rules.",
+        _obj({}),
+        rules_show,
+        True,
+    ),
+    Tool(
+        "rules_set",
+        "Write a ruleset the runtime enforces: name default for the rules of every run, or a program's name for "
+        "its own rules (added to the default for its runs). vars names each variable bool, int, real or the list "
+        "of words it may be (keep the facts' names and types from rules_show: only a rule over those binds a run); "
+        "rules are conditions as reason_check reads them. Checked first: rules that do not read are refused "
+        "(E_REASON), and rules that cannot all hold (E_RULES). on_broken says what becomes of a run whose facts "
+        "break a rule: record (it is recorded: rules.broken in the audit log, a line in the run's log, its Result "
+        "unchanged) or fail (recorded, and the run ends failed, E_RULES_BROKEN); set on default it is the whole "
+        "runtime's, set on a program's it is that program's. What a call does not name (vars, rules, on_broken) "
+        "stays as it was, so on_broken alone changes only the setting.",
+        _obj(
+            {
+                "name": {"type": "string"},
+                "title": {"type": "string"},
+                "vars": {"type": "object"},
+                "rules": {"type": "array", "items": {"type": "string"}},
+                "on_broken": {"type": "string", "enum": ["record", "fail"]},
+            }
+        ),
+        rules_set,
+    ),
+    Tool(
+        "rules_remove",
+        "Remove a ruleset by name: a program's own rules, or default (the built-in rules are the default again).",
+        _obj({"name": {"type": "string"}}, ["name"]),
+        rules_remove,
     ),
 )
 RUN = _obj({"run_id": {"type": "string"}}, ["run_id"])

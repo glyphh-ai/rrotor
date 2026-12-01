@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 from rrotord import apps, clis
 from rrotord import graph as graphs
+from rrotord import reason as reasons
+from rrotord import rules as rulesets
 from rrotord.api import forward
 from rrotord.audit import current
 from rrotord.cluster.transport import ClusterError
@@ -359,6 +361,69 @@ async def graph(s: Services, op: str, data: dict[str, Any]) -> dict[str, Any]:
     if op in graphs.WRITES and s.audit is not None:
         s.audit.emit(f"graph.{op}", nodes=done["nodes"], edges=done["edges"], outcome={"status": "done", "code": None})
     return done
+
+
+async def _rulesets(s: Services) -> dict[str, dict[str, Any]]:
+    """Every ruleset the graph holds, by name: `{vars, rules}`, and `on_broken` where it says one."""
+    found = await graph(s, "nodes", {"type": graphs.RULESET, "limit": graphs.LIMIT_MAX})
+    return {n["key"]: rulesets.shaped(n["props"]) for n in found["nodes"]}
+
+
+async def rules_show(s: Services) -> dict[str, Any]:
+    """The rules every run is held to (rrotord/rules.py): the default (the owner's, else the ones built in) with
+    what becomes of a run that breaks one (`on_broken`), each program's own, the facts rrotor observes of a run and
+    what each means, and the runs that last broke them."""
+    from rrotord.api.routes import audited
+
+    held = await _rulesets(s)
+    own = held.pop(rulesets.DEFAULT, None)
+    broken = (await audited(s, {"kind": "rules.broken", "limit": "20"}))["events"] if s.audit is not None else []
+    shown = ("at", "run_id", "program", "function", "rules", "facts", "action")
+    return {
+        "default": {"on_broken": rulesets.ON_BROKEN[0], **(own or rulesets.BUILTIN)},
+        "built_in": own is None,
+        "programs": held,
+        "facts": rulesets.FACTS,
+        "broken": [{k: e.get(k) for k in shown} for e in broken],
+    }
+
+
+async def rules_set(s: Services, name: str, data: dict[str, Any]) -> dict[str, Any]:
+    """A ruleset written: the default (`default`), or a program's own, added to the default for its runs; with
+    `on_broken`, what becomes of a run that breaks a rule (`record` or `fail`: the default's is the whole rrotor's,
+    a program's its own). What the write does not name (`vars`, `rules`, `on_broken`) stays as it was (the default's,
+    as built in). Checked first: rules that do not read are refused `E_REASON`, and rules that cannot all hold (with
+    the default's, for a program's) `E_RULES`, naming them. An audit event `rules.set`, never the rules."""
+    held = await _rulesets(s)
+    default = held.get(rulesets.DEFAULT) or rulesets.BUILTIN
+    was = default if name == rulesets.DEFAULT else held.get(name) or {}
+    kept = {k: data[k] if k in data else was.get(k) for k in ("vars", "rules", "on_broken")}
+    variables, rules, on_broken = reasons.named(kept["vars"], "vars"), reasons.listed(kept["rules"]), kept["on_broken"]
+    if on_broken is not None and on_broken not in rulesets.ON_BROKEN:
+        raise BadRequest(f"on_broken is {' or '.join(rulesets.ON_BROKEN)}.", code="E_RULES")
+    base = {} if name == rulesets.DEFAULT else default
+    together = {
+        "vars": {**reasons.named(base.get("vars"), "vars"), **variables},
+        "rules": reasons.listed(base.get("rules")) + rules,
+    }
+    verdict = await graph(s, "reason", together)
+    if verdict["verdict"] == "contradiction":
+        raise BadRequest(f"These rules cannot all hold: {'; '.join(verdict['rules'])}.", code="E_RULES")
+    written = {"vars": variables, "rules": rules} | ({"on_broken": on_broken} if on_broken is not None else {})
+    title = data.get("title") or (f"The rules of {name}" if name != rulesets.DEFAULT else "The rules of every run")
+    await graph(s, "upsert", {"nodes": [{"type": graphs.RULESET, "key": name, "title": title, "props": written}]})
+    if s.audit is not None:
+        outcome = {"status": "done", "code": None}
+        s.audit.emit("rules.set", name=name, rules=len(rules), on_broken=on_broken, outcome=outcome)
+    return {"name": name, **written}
+
+
+async def rules_remove(s: Services, name: str) -> dict[str, Any]:
+    """A ruleset removed: a program's own rules, or the owner's default (the built-in rules are the default again)."""
+    done = await graph(s, "delete", {"nodes": [{"type": graphs.RULESET, "key": name}]})
+    if s.audit is not None:
+        s.audit.emit("rules.remove", name=name, outcome={"status": "done", "code": None})
+    return {"name": name, "removed": done["nodes"] == 1}
 
 
 def scheduler(s: Services) -> Scheduler:

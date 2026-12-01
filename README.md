@@ -57,6 +57,35 @@ solver did not settle it in 5 seconds). A rule is a condition as Python writes o
 numbers, words in quotes, `+ - *`, comparisons, `and`, `or`, `not`, `implies(a, b)`, `iff(a, b)`. Programs ask with
 `ctx.graph.reason` (`"graph": "read"`), Claude with `reason_check`, anything else with `POST /v1/graph/reason`.
 
+The rrotor **holds every run to rules itself**, outside the program (`rrotord/rules.py`). When a run ends, what the
+rrotor observed of it (never what the program says of itself) is checked against the rules by proof:
+
+| Fact | What the rrotor observed |
+|---|---|
+| `status`, `seconds`, `limit_seconds` | How the run ended (`done` or `failed`), the seconds it ran, the seconds its manifest allows |
+| `graph_access`, `graph_reads`, `graph_writes` | Its manifest's `graph` (`none`, `read`, `write`), and what it asked of the graph, refused asks too |
+| `hosts_allowed`, `hosts_refused` | The connections its sandbox made to declared hosts, and those it tried to any other |
+| `clis_declared`, `cli_calls` | The CLIs its manifest names, and the commands it asked for, refused ones too |
+
+The default rules are built in: a run ends within its time; it reads the graph only if its manifest names it and
+writes it only with `"graph": "write"`; it reaches for no host it does not declare; it runs a CLI only if it names
+one. The owner replaces them with a `ruleset` node named `default`, and gives a program rules of its own with one
+named after the program, added to the default for its runs. A run whose facts break a rule is always recorded: an
+audit event `rules.broken` with the rules and the facts, and a line in the run's log. What becomes of it is a
+setting kept beside the rules, `on_broken`: `record` (built in: its Result stands) or `fail` (it ends `failed`,
+`E_RULES_BROKEN`, whatever its program answered). Set on `default` it is the whole rrotor's; set on a program's
+ruleset it is that program's, whatever the rrotor's says:
+
+```sh
+curl -X PUT $RROTOR/v1/rules/default -d '{"on_broken": "fail"}'      # every program; the rules stay as they were
+curl -X PUT $RROTOR/v1/rules/crm_sync -d '{"on_broken": "record"}'   # but this one is only recorded
+```
+
+Claude builds the rules with `rules_show` (the rules, the setting, the facts a rule may bind, the runs that broke
+one), `rules_set` (checked first: rules that do not read or cannot all hold are refused; what a call does not name
+stays as it was) and `rules_remove`; the same over REST: `GET /v1/rules`, `PUT /v1/rules/{name}`,
+`DELETE /v1/rules/{name}`.
+
 | Where | What |
 |---|---|
 | [`docs/architecture.md`](docs/architecture.md) | How it works: the modes, the sandbox, the API and MCP, the link, parts, the cluster, CI |

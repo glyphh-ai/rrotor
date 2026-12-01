@@ -18,6 +18,10 @@ A program whose manifest names the graph (`"graph": "read"` or `"write"`) reads 
 (rrotord/graph.py) through `ctx.graph`: its worker asks over its channel (`graph`, answered `graph_result`), the
 runner checks what its manifest allows, and what it writes is marked with the program as its source.
 
+When a run ends, what rrotor observed of it (its status and time, what it asked of the graph and of CLIs, the hosts
+its sandbox reached for) is checked against the rules kept outside it (rrotord/rules.py): facts that break them are
+an audit event `rules.broken` and a line in the run's log. The run's Result is not changed.
+
 A CLI (`"kind": "cli"`, rrotord/clis.py) runs the same way, one command per run (`cli_run`): its arguments checked
 against `allow` first (E_CLI_DENIED, never a run), a run that waits for the person's approval when `approvals` names
 them (resumed by a continue like a program's), then the worker runs the command in the sandbox with the CLI's install,
@@ -54,6 +58,7 @@ from rrotord.otel import Telemetry
 from rrotord.parts import KNOWN, Parts
 from rrotord.programs import Programs, Version
 from rrotord.proxy import EgressProxy
+from rrotord.rules import Rules, observed
 from rrotord.runner.launch import Launcher, Spec
 from rrotord.runner.record import WAITING, Records, Run, new_id, now
 from rrotord.runner.worker import Worker
@@ -69,6 +74,7 @@ MASK = "[secret]"
 MASK_MIN = 4  # a secret's value shorter than this is not masked (it would mask ordinary text)
 CLI = "cli"  # a CLI's run's function, and the step its approval waits at
 WORK = "work"  # a CLI's run's working folder, in its record's folder
+LOG_READ = 100_000  # the lines of a run's log read for its facts when it ends
 CLI_PATH = "/usr/local/bin:/usr/bin:/bin"
 PROXY = "http://127.0.0.1:3128"
 LOOPBACK = "localhost,127.0.0.1,::1"  # never through the proxy: a CLI's own listener, for its sign-in
@@ -125,8 +131,11 @@ class Runner:
         vault: Vault | None = None,
         graph: Graph | None = None,
         folders: Folders | None = None,
+        rules: Rules | None = None,
     ) -> None:
         self.folders = folders or Folders()  # the machine's folders a call may give its run: none unless offered
+        self.rules = rules  # the rules every run's facts are checked against when it ends; none: no check
+        self.asked: dict[str, dict[str, int]] = {}  # each run's asks of the graph and of CLIs, counted (its facts)
         self.node, self.readonly, self.vault, self.graph = node, readonly, vault, graph
         self.hidden: dict[str, list[str]] = {}  # each run's secret values, masked in its log lines
         self.programs, self.records, self.proxy, self.launcher = programs, records, proxy, launcher
@@ -612,6 +621,7 @@ class Runner:
         command its approval patterns name runs only when this run's own state holds the person's approval of that
         command's step (the worker asked for it), so a program cannot skip one. Answers the command's Result."""
         name, args, stdin = str(ask.get("cli") or ""), ask.get("args"), ask.get("stdin")
+        self._count(run, "cli_calls")
         try:
             found = self.programs.get(run.program, run.version).manifest
             if name not in found.clis:
@@ -643,6 +653,7 @@ class Runner:
         (checked here too, so a program cannot write a graph it only reads); what it writes is marked with the
         program as its source, and noted in the run's log. Answers a Result: `done` with what the graph answered."""
         op = str(ask.get("graph") or "")
+        self._count(run, "graph_writes" if op in WRITES else "graph_reads")
         try:
             access = self.programs.get(run.program, run.version).manifest.graph
             if access is None:
@@ -741,6 +752,7 @@ class Runner:
         await self.proxy.close(run.id)
         if (self.records.folder(run.id) / WORK).is_dir():  # a CLI's run: only it has a working folder
             result = self._cli_ended(run, result, hidden or [])
+        result = await self._judged(run, result)
         run.status, run.result, run.pending, run.ended_at, run.waiting_since = (
             result["status"],
             result,
@@ -755,6 +767,41 @@ class Runner:
         if self.telemetry is not None:
             self.telemetry.ended(run.program, run.function, run.status, run.seconds)
         await self._tell(run)
+
+    def _count(self, run: Run, what: str) -> None:
+        counts = self.asked.setdefault(run.id, {})
+        counts[what] = counts.get(what, 0) + 1
+
+    async def _judged(self, run: Run, result: dict[str, Any]) -> dict[str, Any]:
+        """The Result a run ends with, once its facts, as rrotor observed them, were checked against the rules kept
+        outside it (rrotord/rules.py). Facts that break them are an audit event and a line in its log; where the
+        rules' `on_broken` says `fail`, a run that did not fail by itself ends `failed` (`E_RULES_BROKEN`, with the
+        rules and the facts), else its Result stands. Rules that do not read, or a version gone meanwhile, are
+        logged and the Result stands."""
+        asked = self.asked.pop(run.id, {})
+        if self.rules is None:
+            return result
+        try:
+            found = self.programs.get(run.program, run.version)
+            manifest, lines = found.manifest, self.records.lines(run.id, LOG_READ)
+            limit, named = self._seconds(run, found), len(manifest.clis)
+            facts = observed(result["status"], run.seconds, limit, manifest.graph, named, asked, lines)
+            verdict = await asyncio.to_thread(self.rules.judge, run.program, facts)
+        except Exception:
+            log.exception("a run's rules were not checked", extra=about(run))
+            return result
+        if verdict["verdict"] != "contradiction":
+            return result
+        fails = verdict["on_broken"] == "fail" and result["status"] != "failed"
+        broken = {"rules": verdict["rules"], "facts": {name: facts[name] for name in verdict["facts"]}}
+        noted = {**broken, "action": "failed" if fails else "recorded"}
+        self.records.log(run.id, {"event": "rules broken", **noted})
+        self._audit("rules.broken", **about(run), **noted)
+        log.warning("a run broke its rules", extra={**about(run), **noted})
+        if not fails:
+            return result
+        ended = failed("rules", "E_RULES_BROKEN", f"{run.program} broke its rules: {'; '.join(broken['rules'])}.")
+        return {**ended, "data": {**ended["data"], **broken}}
 
     def _cli_ended(self, run: Run, result: dict[str, Any], hidden: list[str]) -> dict[str, Any]:
         """A CLI's run as it ends: the files its command made or changed added to its Result, its working folder and

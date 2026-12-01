@@ -74,6 +74,9 @@ async def test_initialize_discover_ping_and_the_tools_listed(api):
         "graph_upsert",
         "graph_delete",
         "reason_check",
+        "rules_show",
+        "rules_set",
+        "rules_remove",
     ]
     assert tools[2]["annotations"]["readOnlyHint"] is True and tools[3]["inputSchema"]["required"] == ["program"]
     assert tools[1]["inputSchema"]["required"] == ["name", "title", "files"]

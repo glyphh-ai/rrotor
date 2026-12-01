@@ -836,6 +836,29 @@ flowchart LR
   characters each; what does not read is 400 `E_REASON`, naming the rule. A read: `ctx.graph.reason(claim, facts=,
   ruleset=, vars=, rules=)` with `"graph": "read"`, `POST /v1/graph/reason`, and the MCP tool `reason_check`. In a
   program's tests no solver runs: `FakeGraph.reasoned` says what `ctx.graph.reason` answers.
+- **Rules every run is held to** (`rrotord/rules.py`): when a run ends, the runner checks what rrotor **observed**
+  of it against rules kept outside it, by the same proof. The facts are `status` (`done`, `failed`), `seconds`,
+  `limit_seconds`, `graph_access` (`none`, `read`, `write`), `graph_reads` and `graph_writes` (what it asked of the
+  graph, refused asks too), `hosts_allowed` and `hosts_refused` (the egress proxy's lines in its log),
+  `clis_declared` and `cli_calls`. The rules are the node `ruleset`/`default` (until its owner writes one, the
+  built-in rules: `seconds <= limit_seconds + 20`, `implies(graph_reads > 0, graph_access != 'none')`,
+  `implies(graph_writes > 0, graph_access == 'write')`, `hosts_refused == 0`, `implies(cli_calls > 0,
+  clis_declared > 0)`) and the node `ruleset`/`<program>`, added for that program's runs. A fact the rules name no
+  variable for is left out. Facts that break the rules are an audit event `rules.broken` `{run_id, program,
+  version, function, rules, facts, action}`, a line `rules broken` in the run's log and a warning, always. **What
+  becomes of the run is a setting**, `on_broken`, in the ruleset's props beside its rules: `record` (built in:
+  the Result stands, `action: recorded`) or `fail` (a run that did not fail by itself ends `failed`, step `rules`,
+  `E_RULES_BROKEN`, its data the `rules` and `facts`; `action: failed`, and `run.end` says so). The default
+  ruleset's is the whole rrotor's; a program's own, when it says one, is that program's instead. The check is at
+  the run's end: what the run already did is done, and `fail` changes what its caller is told. Rules that do not
+  read are logged and break nothing. `GET /v1/rules` and `rules_show` answer `{default, built_in, programs, facts,
+  broken}` (the default with its `on_broken`; the last 20 runs that broke a rule); `PUT /v1/rules/{name}` and
+  `rules_set` `{name?, title?, vars?, rules?, on_broken?}` write the default's (`default`) or a program's, what
+  they do not name staying as it was (so `{on_broken}` alone changes only the setting), refused 400 `E_REASON`
+  when the rules do not read and `E_RULES` when they cannot all hold (a program's, with the default's) or
+  `on_broken` is neither, an audit event `rules.set`; `DELETE /v1/rules/{name}` and `rules_remove` remove one (`rules.remove`).
+  In a cluster the rules are the graph's, so node-local: a follower's own runs are checked against its own graph's
+  rules (the built-in ones, unless written there).
 - **The API:** `GET /v1/graph` (the schema) and `POST /v1/graph/{op}` with the operation's arguments as the body
   (`search`, `node`, `nodes`, `neighbours`, `upsert`, `delete`, `reason`), and the MCP tools `graph_schema`,
   `graph_search`, `graph_node`, `graph_nodes`, `graph_neighbours`, `graph_upsert`, `graph_delete`, `reason_check` ([7](#7-the-api)), behind the same

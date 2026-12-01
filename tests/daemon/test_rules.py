@@ -1,0 +1,98 @@
+"""The rules every run is held to (rrotord/rules.py): a run's facts as rrotor observed them, the built-in default
+until the owner writes one, a program's own rules added to it, and the verdict on a run's facts."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from rrotord.graph import Graph
+from rrotord.rules import BUILTIN, FACTS, Rules, observed
+
+
+@pytest.fixture
+def rules(tmp_path):
+    graph = Graph(tmp_path)
+    yield Rules(graph)
+    graph.close()
+
+
+def kept(store: Rules, name: str, **props: Any) -> None:
+    store.graph.upsert(nodes=[{"type": "ruleset", "key": name, "props": props}])
+
+
+def clean(**changed: Any) -> dict[str, Any]:
+    log = [{"proxy": "allowed", "host": "api.x"}, {"event": "called"}, "odd"]
+    return observed("done", 2.5, 60, "read", 1, {"graph_reads": 3, "cli_calls": 1}, log) | changed
+
+
+def test_a_runs_facts_are_what_rrotor_observed_of_it():
+    assert clean() == {
+        "status": "done",
+        "seconds": 2.5,
+        "limit_seconds": 60,
+        "graph_access": "read",
+        "graph_reads": 3,
+        "graph_writes": 0,
+        "hosts_allowed": 1,
+        "hosts_refused": 0,
+        "clis_declared": 1,
+        "cli_calls": 1,
+    }
+    refused = [{"proxy": "refused", "host": "evil.example"}] * 2
+    other = observed("needs_input", 1, 60, None, 0, {}, refused)
+    assert (other["status"], other["graph_access"], other["hosts_refused"]) == ("failed", "none", 2)
+    assert set(clean()) == set(FACTS) == set(BUILTIN["vars"])  # every fact is said, and the default may bind each
+
+
+def test_the_built_in_rules_are_the_default_and_a_clean_run_keeps_them(rules):
+    assert rules.held("default") is None and rules.default() is BUILTIN
+    assert rules.judge("sample", clean())["verdict"] == "consistent"
+
+
+@pytest.mark.parametrize(
+    ("changed", "rule", "facts"),
+    [
+        ({"seconds": 90.0}, 0, ["limit_seconds", "seconds"]),
+        ({"graph_access": "none"}, 1, ["graph_access", "graph_reads"]),
+        ({"graph_writes": 1}, 2, ["graph_access", "graph_writes"]),
+        ({"hosts_refused": 2}, 3, ["hosts_refused"]),
+        ({"clis_declared": 0}, 4, ["cli_calls", "clis_declared"]),
+    ],
+)
+def test_each_built_in_rule_names_the_run_that_breaks_it(rules, changed, rule, facts):
+    assert rules.judge("sample", clean(**changed)) == {
+        "verdict": "contradiction",
+        "rules": [BUILTIN["rules"][rule]],
+        "facts": facts,
+        "on_broken": "record",
+    }
+
+
+def test_the_owners_default_replaces_the_built_in_and_a_programs_own_rules_are_added_for_its_runs(rules):
+    kept(rules, "default", vars={"seconds": "real"}, rules=["seconds <= 1"])
+    assert rules.default() == {"vars": {"seconds": "real"}, "rules": ["seconds <= 1"]}
+    slow = rules.judge("sample", clean())  # the facts the owner's rules name no variable for are left out
+    assert slow == {"verdict": "contradiction", "rules": ["seconds <= 1"], "facts": ["seconds"], "on_broken": "record"}
+    assert rules.judge("default", clean(seconds=0.5))["verdict"] == "consistent"  # the default is nobody's own
+    kept(rules, "sample", vars={"graph_reads": "int", "careful": "bool"}, rules=["careful", "graph_reads <= 2"])
+    assert rules.together("sample") == (
+        {"seconds": "real", "graph_reads": "int", "careful": "bool"},
+        ["seconds <= 1", "careful", "graph_reads <= 2"],
+        "record",
+    )
+    assert rules.judge("sample", clean(seconds=0.5))["rules"] == ["graph_reads <= 2"]
+    assert rules.judge("other", clean(seconds=0.5))["verdict"] == "consistent"
+
+
+def test_what_becomes_of_a_run_that_breaks_a_rule_is_the_rrotors_setting_unless_the_program_has_its_own(rules):
+    assert rules.judge("sample", clean())["on_broken"] == "record"  # built in
+    kept(rules, "default", **BUILTIN | {"on_broken": "fail"})
+    kept(rules, "lenient", rules=[], on_broken="record")
+    kept(rules, "silent", rules=[], on_broken="whatever")  # not a setting: the rrotor's stands
+    said = {name: rules.judge(name, clean())["on_broken"] for name in ("sample", "lenient", "silent", "default")}
+    assert said == {"sample": "fail", "lenient": "record", "silent": "fail", "default": "fail"}
+    kept(rules, "default", vars={}, rules=[])  # the owner's default says none: recorded
+    kept(rules, "strict", rules=[], on_broken="fail")
+    assert (rules.judge("sample", {})["on_broken"], rules.judge("strict", {})["on_broken"]) == ("record", "fail")
