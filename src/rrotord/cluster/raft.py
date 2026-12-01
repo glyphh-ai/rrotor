@@ -8,12 +8,12 @@ it over a seeded network that loses, delays and reorders messages, partitions th
 from a lower term (answering its own), and takes a higher one at once: a head or candidate that sees one is a
 follower from then on. A node votes once per term (`voted`, kept with the term before it answers).
 
-**Two ways to a head** (`ha`, the licence's: Enterprise). With `ha`, a voter that hears nothing from a head for its
+**Two ways to a head** (`ha`: `RROTOR_CLUSTER_HA`). With `ha`, a voter that hears nothing from a head for its
 election timeout (randomised between `election_min` and `election_max`) stands (`campaign`): the term goes up, it
 votes for itself and asks the other voters, who grant a vote only to a log at least as up to date as their own; a
 majority of voters makes it head. A head that has not heard from a majority of voters within `election_min` steps
 down (`tick`) before any other node can be elected; a node that has heard from its head within `election_min`
-ignores a candidate (so a node cut off and back cannot depose a working head). Without `ha` (Pro, Team) nobody
+ignores a candidate (so a node cut off and back cannot depose a working head). Without `ha` nobody
 stands on their own: the head is the bootstrap one until an operator's `promote` asks every member for its vote at
 the next term (`force`: granted whatever the log), and a majority of members makes it head.
 

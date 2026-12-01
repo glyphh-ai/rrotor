@@ -1,7 +1,7 @@
 """rrotord, put together: the sandbox checked, the runner, the link and the API, until it is told to stop; its log
-lines naming this node, its audit events (kept on Enterprise), and, when one is set, its drain; with the cluster on,
-its place in the cluster (rrotord/cluster/node.py), gated by the licence key, and its part in the cluster's drain and
-audit store at the head (rrotord/aggregate.py)."""
+lines naming this node, its audit events, and, when one is set, its drain; with the cluster on, its place in the
+cluster (rrotord/cluster/node.py), and its part in the cluster's drain and audit store at the head
+(rrotord/aggregate.py)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from rrotord.access import Access
 from rrotord.aggregate import Aggregate, ClusterAudit
 from rrotord.api.app import make
 from rrotord.api.routes import Services
-from rrotord.audit import SERVER, Audit, current
+from rrotord.audit import SERVER, Audit
 from rrotord.browser import Browser
 from rrotord.catalogue import Catalogue
 from rrotord.cluster.node import Cluster
@@ -32,10 +32,8 @@ from rrotord.drain import Drain, warning
 from rrotord.errors import RrotorError
 from rrotord.folders import Folders
 from rrotord.graph import Graph
-from rrotord.heartbeat import Heartbeat
 from rrotord.introspect import Introspector
 from rrotord.keys import public_key
-from rrotord.licence import Licence
 from rrotord.link import protocol as p
 from rrotord.link.client import LinkClient
 from rrotord.link.credentials import Credentials
@@ -55,7 +53,6 @@ from rrotord.vault import Vault
 log = logging.getLogger("rrotor")
 EXPIRE_EVERY = 30.0
 USAGE_EVERY = 60.0
-LICENCE_EVERY = 3600.0  # the licence key's file read again (and on SIGHUP)
 
 
 @dataclass(slots=True)
@@ -65,12 +62,10 @@ class Daemon:
     launcher: Launcher = field(default_factory=SandboxLauncher)
     deployer: Deployer = field(init=False)
     parts: Parts = field(init=False)
-    licence: Licence = field(init=False)
     access: Access = field(init=False)
     runner: Runner = field(init=False)
     link: LinkClient = field(init=False)
     handler: LinkHandler = field(init=False)
-    heartbeat: Heartbeat | None = field(init=False)
     audit: Audit = field(init=False)
     gathered: ClusterAudit = field(init=False)
     aggregate: Aggregate = field(init=False)
@@ -90,20 +85,16 @@ class Daemon:
         programs = Programs(c.data)
         self.deployer = Deployer(programs, c.run_dir / "deploy")
         self.parts = Parts(c.data, public_key(c.release_key) if c.release_key else None)
-        self.licence = Licence(c.data, c.runtime_id)
         self.audit = Audit(
             c.data / "audit",
             c.node_id,
-            tier=lambda: self.licence.limits().tier,
             retention_days=c.audit_retention_days,
             max_mb=c.audit_max_mb,
             payloads=c.log_payloads,
         )
         self.access = Access(c.data, c.keys_sha256, on_change=self._keys_changed)
-        self.cluster = Cluster(c, self.licence, self.audit, VERSION, programs=programs, access=self.access)
+        self.cluster = Cluster(c, self.audit, VERSION, programs=programs, access=self.access)
         self.cluster.usage, self.cluster.taken = self.access.usage.merge, self.access.usage.take
-        self.licence.on_event = self._licence_event
-        self.licence.start(c.licence_env)  # never fatal: a bad key is logged and the node runs as Community
         credentials = Credentials(c.data)
         if (
             c.runtime_id
@@ -134,7 +125,6 @@ class Daemon:
             programs,
             None,  # type: ignore[arg-type]
             self.deployer,
-            self.licence,
             self.access,
             self.audit,
             self.catalogue,
@@ -184,21 +174,6 @@ class Daemon:
             if c.public and c.link
             else None
         )
-        self.heartbeat = (
-            Heartbeat(
-                server=c.server,
-                credentials=credentials,
-                licence=self.licence,
-                post=self._post,
-                active_runs=lambda: len(self.runner.workers),
-                data=c.data,
-                version=VERSION,
-                node_id=c.node_id,
-                cluster=self.cluster.identity,
-            )
-            if c.mode == "self" and c.link
-            else None
-        )
         if self.drain is not None:
             self._gauges(self.drain)
 
@@ -229,12 +204,6 @@ class Daemon:
         self.audit.emit("keys.changed", who=SERVER, **change)
         self.cluster.replication.keys_changed()
 
-    def _licence_event(self, kind: str, detail: dict[str, Any]) -> None:
-        """A licence key taken, past grace or refused, as the audit log tells it: from the heartbeat or `welcome`,
-        the server's doing; from `PUT /v1/licence`, its caller's; from the environment or a file, rrotor's."""
-        self.audit.emit(kind, who=SERVER if detail.get("source") in ("heartbeat", "welcome") else current(), **detail)
-        self.cluster.licence_changed()  # the cluster's gate looked at again
-
     def server_logs(self) -> None:
         """At every start: server-side logging's warning while it is on; turning it on or off is an audit event."""
         on, path = self.config.server_logs, self.config.data / "logging.json"
@@ -258,7 +227,7 @@ class Daemon:
             return await res.content.read(256 * 1024 * 1024 + 1)
 
     async def _post(self, url: str, headers: dict[str, str], body: dict[str, Any]) -> tuple[int, Any]:
-        """A JSON POST to the Cloud, answered as (status, body): the introspection of a sign-in, the heartbeat."""
+        """A JSON POST to the server, answered as (status, body): the introspection of a sign-in."""
         if self.session is None:
             self.session = aiohttp.ClientSession()
         async with self.session.post(url, headers=headers, json=body, timeout=aiohttp.ClientTimeout(total=10)) as res:
@@ -294,14 +263,12 @@ class Daemon:
             self.link,
             self.layers,
             self.parts,
-            self.licence,
             self._fetch,
             self.access,
             Introspector(self.config.server, self.link.credentials, self._post)
             if self.config.public and self.config.link
             else None,
             self.handler.report,
-            self.heartbeat,
             self.audit,
             self.drain,
             self.cluster,
@@ -371,21 +338,6 @@ class Daemon:
             except Exception:
                 log.exception("expiring waiting runs failed")
 
-    async def _licence(self) -> None:
-        while True:
-            await asyncio.sleep(LICENCE_EVERY)
-            try:
-                self.licence.tick()
-            except Exception:
-                log.exception("reading the licence key again failed")
-
-    def reread(self) -> None:
-        """SIGHUP: the licence key's file read again now."""
-        try:
-            self.licence.tick()
-        except Exception:
-            log.exception("reading the licence key again failed")
-
     async def report_usage(self) -> None:
         """The runtime keys' calls since the last report, owed up the link as one numbered `usage` when there were
         any; nothing otherwise, or when there is no runtime token to owe them under. A cluster's follower sends its
@@ -426,13 +378,8 @@ class Daemon:
             asyncio.create_task(self.link.run()),
             asyncio.create_task(self._expire()),
             asyncio.create_task(self._usage()),
-            asyncio.create_task(self._licence()),
             asyncio.create_task(self.scheduler.run()),
         ]
-        loop = asyncio.get_running_loop()
-        loop.add_signal_handler(signal.SIGHUP, self.reread)
-        if self.heartbeat is not None:
-            tasks.append(asyncio.create_task(self.heartbeat.run()))
         if self.drain is not None:
             tasks.append(asyncio.create_task(self.drain.run()))
         if self.config.cluster:
@@ -442,7 +389,6 @@ class Daemon:
             await self.report_usage()  # the last minute's calls, while the link may still carry them
         except Exception:
             log.exception("reporting usage failed")
-        loop.remove_signal_handler(signal.SIGHUP)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

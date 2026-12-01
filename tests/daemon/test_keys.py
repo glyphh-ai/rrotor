@@ -1,4 +1,4 @@
-"""Public keys from text, signatures checked, and the canonical bytes a licence is signed over."""
+"""Public keys from text, and signatures checked."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import base64
 import pytest
 
 from rrotord.errors import RrotorError
-from rrotord.keys import canonical, public_key, unb64, verify
+from rrotord.keys import public_key, unb64, verify
 from tests.fakes import keys
 
 
@@ -31,7 +31,3 @@ def test_a_signature_checks_or_not_and_junk_is_a_bad_request():
     with pytest.raises(RrotorError) as caught:
         unb64("***")
     assert (caught.value.code, caught.value.status) == ("E_SIGNATURE", 400)
-
-
-def test_canonical_is_pythons_sorted_compact_ascii_json():
-    assert canonical({"b": 1, "a": {"d": None, "c": "é"}}) == b'{"a":{"c":"\\u00e9","d":null},"b":1}'

@@ -27,32 +27,20 @@ variable "public_host" {
 }
 
 variable "runtime_id" {
-  description = "The runtime's id, from registering it on the platform."
+  description = "Only with your own server: the runtime's id there (a UUID), given with runtime_token. Empty: none."
   type        = string
+  default     = ""
 }
 
 variable "runtime_token" {
-  description = "The runtime's token, from registering it on the platform (shown once)."
-  type        = string
-  sensitive   = true
-}
-
-variable "license_key" {
-  description = "The licence key, optional: written as GLYPHH_LICENSE_KEY. Normally it arrives over the link or the heartbeat; set it for an air-gapped rrotor (without one, rrotor runs at Community's limits)."
-  type        = string
-  default     = ""
-  sensitive   = true
-}
-
-variable "offline_licence" {
-  description = "Deprecated alias of license_key (an earlier release's offline licence token), used when license_key is empty."
+  description = "Only with your own server: the runtime's token there (the link's credential), given with runtime_id. Empty: none."
   type        = string
   default     = ""
   sensitive   = true
 }
 
 variable "runtime_keys_sha256" {
-  description = "Air-gapped: the SHA-256 of each runtime key that may call it. With the link on, the keys come down the link."
+  description = "Who may call it: the SHA-256 of each runtime key (a random string you make; printf %s \"$KEY\" | sha256sum). With a server and its link, the keys come down the link."
   type        = list(string)
   default     = []
 
@@ -69,9 +57,9 @@ variable "rrotor_version" {
 }
 
 variable "server" {
-  description = "The Glyphh server."
+  description = "Only with your own server (one that speaks rrotor's link protocol): its address, http(s)://host[:port] (RROTOR_SERVER). Empty: no server, no link, and rrotor calls nobody."
   type        = string
-  default     = "https://api.glyphh.ai"
+  default     = ""
 }
 
 variable "otel_endpoint" {
@@ -99,7 +87,7 @@ variable "otel_resource_attributes" {
 }
 
 variable "server_logs" {
-  description = "Also send the logs, metrics, traces and audit events to Glyphh (RROTOR_SERVER_LOGS=on), so the platform can show them. They then leave your infrastructure (never inputs, results or callers' addresses)."
+  description = "Also send the logs, metrics, traces and audit events to your server (RROTOR_SERVER_LOGS=on); needs server set. They then leave the VM (never inputs, results or callers' addresses)."
   type        = bool
   default     = false
 }
@@ -122,7 +110,7 @@ variable "log_payloads" {
 }
 
 variable "audit_retention_days" {
-  description = "Enterprise: days of audit log kept on the data disk (RROTOR_AUDIT_RETENTION_DAYS)."
+  description = "Days of audit log kept on the data disk (RROTOR_AUDIT_RETENTION_DAYS)."
   type        = number
   default     = 90
 
@@ -133,7 +121,7 @@ variable "audit_retention_days" {
 }
 
 variable "node_count" {
-  description = "The nodes: 1 is one VM behind Caddy; more is a cluster (a licence key with cluster sync, at most its max_nodes) across zones behind Google's external HTTPS load balancer."
+  description = "The nodes: 1 is one VM behind Caddy; more is a cluster, of any number, across zones behind Google's external HTTPS load balancer."
   type        = number
   default     = 1
 
@@ -141,6 +129,12 @@ variable "node_count" {
     condition     = var.node_count >= 1 && floor(var.node_count) == var.node_count
     error_message = "node_count is a whole number, 1 or more."
   }
+}
+
+variable "cluster_ha" {
+  description = "A cluster: true, it elects its head by a majority of voters (RROTOR_CLUSTER_HA=on; three or more nodes, an odd number); false, the head is moved by hand (rrotord cluster promote)."
+  type        = bool
+  default     = false
 }
 
 variable "zones" {

@@ -1,12 +1,9 @@
-"""Checking Ed25519 signatures: Glyphh's release key (what signs a part) comes in as base64 or base64url of the raw 32
-bytes, and is not a secret; the licence key's public half is in the code (rrotord/licence_key.py), which checks a
-legacy licence here too, over its canonical JSON."""
+"""Checking Ed25519 signatures: the release key (what signs a part) and a work ticket's keys (rrotord/ticket.py) come
+in as base64 or base64url of the raw 32 bytes, and are not secrets; the code carries no key of its own."""
 
 from __future__ import annotations
 
 import base64
-import json
-from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -39,9 +36,3 @@ def verify(key: Ed25519PublicKey, signature: str, message: bytes) -> bool:
     except InvalidSignature:
         return False
     return True
-
-
-def canonical(payload: dict[str, Any]) -> bytes:
-    """The bytes a licence's signature is over: keys sorted at every level, no spaces, ASCII only (Python's
-    json.dumps(sort_keys=True, separators=(",", ":")), as the server signs it)."""
-    return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()

@@ -69,7 +69,7 @@ async def exercise(tmp_path: Path, short_dir: Path, fake: FakeCollector, payload
         server_logs=True,
         log_payloads=payloads,
     )
-    s.audit = s.runner.audit = Audit(tmp_path / "audit", tier=lambda: "enterprise", payloads=payloads)
+    s.audit = s.runner.audit = Audit(tmp_path / "audit", payloads=payloads)
     s.drain = Drain(s.config, runtime_id="rt-1", audit=s.audit, token=lambda: RUNTIME_TOKEN)
     s.runner.telemetry = s.drain.telemetry
     s.drain.start()

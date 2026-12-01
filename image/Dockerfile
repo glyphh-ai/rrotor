@@ -37,7 +37,7 @@ RUN uv pip install -q --no-cache --no-deps --python /opt/rrotord/bin/python . \
 FROM os AS base
 ARG VERSION=dev
 # The public key rrotor checks a part's signature with: Glyphh's release key, not a secret (it can also be set in the
-# environment). The licence key's public half is in the code (rrotord/licence_key.py), never the environment.
+# environment). The code itself carries no key.
 ARG RELEASE_PUBLIC_KEY=
 # The source label names the public repo (glyphh-ai/glyphh: the deploy files, SDKs and plugin), so the published
 # package is listed there; rrotor's own repo stays private.
@@ -71,7 +71,7 @@ CMD ["rrotord"]
 
 # The published image, ghcr.io/glyphh-ai/rrotor (and Fly's registry for the hosted machines): the base, as one image
 # for every rrotor. The environment decides which it is (RROTOR_MODE: local, the default; hosted, as the server
-# provisions it; self, as the deploy packages run it), and the licence key sets its limits. It carries no part
+# provisions it; self, as the deploy packages run it). It carries no part
 # (no /opt/parts-builtin to install at boot); a local rrotor installs one with POST /v1/parts.
 FROM base AS hosted
 LABEL org.opencontainers.image.description="rrotor: Glyphh's per-person runtime"

@@ -33,7 +33,7 @@ def start(ctx, inputs):
 async def env(tmp_path, short_dir):
     e = Env(tmp_path / "data", short_dir)
     e.runner.vault = Vault(tmp_path / "data")
-    e.runner.audit = Audit(tmp_path / "audit", "rrotor-1", tier=lambda: "enterprise", payloads=True)
+    e.runner.audit = Audit(tmp_path / "audit", "rrotor-1", payloads=True)
     yield e
     await e.runner.shutdown()
 

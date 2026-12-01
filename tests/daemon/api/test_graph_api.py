@@ -24,7 +24,7 @@ READS = "from rrotor import Result\n\ndef start(ctx, inputs):\n    return Result
 
 
 async def test_the_graph_over_rest(api, tmp_path):
-    api.services.audit = Audit(tmp_path / "audit", "n1", tier=lambda: "enterprise")
+    api.services.audit = Audit(tmp_path / "audit", "n1")
     status, empty = await send(api, "GET", "/v1/graph")
     assert (status, empty) == (200, {"types": [], "relations": [], "nodes": 0, "edges": 0, "chunks": 0})
     status, wrote = await send(api, "POST", "/v1/graph/upsert", json={"nodes": NODES, "edges": EDGES})
@@ -94,6 +94,23 @@ async def test_the_mcp_tools(api):
     read_only = {n for n, t in listed.items() if n.startswith("graph_") and t["annotations"]["readOnlyHint"]}
     assert read_only == {"graph_schema", "graph_search", "graph_node", "graph_nodes", "graph_neighbours"}
     assert {"graph_upsert", "graph_delete"} <= set(listed)
+
+
+async def test_a_claim_is_checked_by_proof_over_rest_and_mcp(api):
+    rules = {"vars": {"amount": "int", "approved": "bool"}, "rules": ["implies(amount > 1000, approved)"]}
+    await tool(api, "graph_upsert", nodes=[{"type": "ruleset", "key": "refunds", "props": rules}])
+    asked = {"ruleset": "refunds", "facts": {"amount": 1200}, "claim": "approved"}
+    assert await send(api, "POST", "/v1/graph/reason", json=asked) == (200, {"verdict": "proved"})
+    drifted = await tool(api, "reason_check", ruleset="refunds", facts={"amount": 1200, "approved": False})
+    assert drifted["isError"] is False and drifted["structuredContent"] == {
+        "verdict": "contradiction",
+        "rules": rules["rules"],
+        "facts": ["amount", "approved"],
+    }
+    refused = await tool(api, "reason_check", vars={"x": "int"}, claim="y > 1")
+    assert refused["isError"] is True and refused["structuredContent"]["error"]["code"] == "E_REASON"
+    listed = {t["name"]: t for t in (await rpc(api, "tools/list"))[1]["result"]["tools"]}
+    assert listed["reason_check"]["annotations"]["readOnlyHint"] is True
 
 
 async def test_the_secrets_form_names_its_panel_and_never_a_value(api):

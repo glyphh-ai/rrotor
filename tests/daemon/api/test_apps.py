@@ -119,7 +119,7 @@ async def test_an_app_is_published_listed_and_served_on_a_local_rrotor(local: Ap
 
 
 async def test_a_publish_is_an_audit_event_done_or_failed_and_a_forwarded_one_is_served(local: Api, tmp_path):
-    local.services.audit = Audit(tmp_path / "audit", "rrotor-1", tier=lambda: "enterprise")
+    local.services.audit = Audit(tmp_path / "audit", "rrotor-1")
     body = publish_body(hosts=["api.example.com"], limits={"seconds": 30, "memory_mb": 128}, functions={"rows": {}})
     status, refused = await send(local, "POST", "/v1/apps", json=body)  # functions, but no program.py
     assert (status, refused["error"]["code"]) == (422, "E_MANIFEST")

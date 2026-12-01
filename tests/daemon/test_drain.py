@@ -16,7 +16,7 @@ import pytest
 import rrotor
 from rrotord import drain as drains
 from rrotord import log
-from rrotord.audit import Audit, Who, acting
+from rrotord.audit import Audit, Who
 from rrotord.config import Config
 from rrotord.drain import Buffer, Collector, Drain, Glyphh, SendFailed, Sink, warning
 from rrotord.otel import unwrapped
@@ -102,7 +102,7 @@ async def test_logs_metrics_and_traces_reach_the_collector_with_rrotors_resource
 async def test_a_down_endpoint_loses_only_the_oldest_logs_and_no_audit_event(tmp_path, fake):
     clock = Clock()
     c = config(tmp_path, fake.url, drain_buffer=5, drain_signals=("logs", "audit"))
-    audit = Audit(c.data / "audit", "rrotor-1", tier=lambda: "enterprise")
+    audit = Audit(c.data / "audit", "rrotor-1")
     d = Drain(c, runtime_id=None, audit=audit, collector=Collector({"logs": f"{fake.url}/v1/logs"}, 0.5), clock=clock)
     d.start()
     fake.down = True
@@ -141,15 +141,12 @@ async def test_server_side_logging_takes_the_token_and_leaves_out_clients_payloa
 ):
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "x-customer-key=s3cret-header")
     c = config(tmp_path, fake.url, server_logs=True, log_payloads=True)
-    tier = ["enterprise"]
-    audit = Audit(c.data / "audit", "rrotor-1", tier=lambda: tier[0], payloads=True)
+    audit = Audit(c.data / "audit", "rrotor-1", payloads=True)
     d = Drain(c, runtime_id="rt-1", audit=audit, token=lambda: TOKEN)
     d.start()
     caller = Who({"type": "key", "key_sha256": "ab" * 32}, "10.0.4.17", "rest")
     audit.emit("run.end", who=caller, payload={"inputs": {"q": "PAYLOAD-IN"}, "data": "PAYLOAD-OUT"})
-    tier[0] = "pro"
-    with acting(caller):
-        audit.emit("run.call", who=caller)  # below Enterprise: a log line, which carries the client
+    audit.emit("run.call", who=caller)
     with d.telemetry.span("rrotor.function") as span:
         d.telemetry.payload(span, inputs={"q": "PAYLOAD-IN"})
     logging.getLogger("rrotor.t").info("a plain line")
@@ -221,7 +218,7 @@ class Refuses:
 
 
 async def test_audit_events_wait_on_disk_and_a_lost_files_cursor_moves_on(tmp_path):
-    audit = Audit(tmp_path / "audit", tier=lambda: "enterprise")
+    audit = Audit(tmp_path / "audit")
     sender = Refuses()
     sink = Sink("t", sender, ("audit",), 2, lambda: (audit, tmp_path / "audit" / ".cursor"))
     assert await sink.flush() is True  # nothing kept yet

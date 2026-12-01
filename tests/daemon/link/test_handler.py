@@ -14,14 +14,13 @@ import rrotor
 from rrotord.access import Access
 from rrotord.catalogue import Catalogue
 from rrotord.deploy import Deployer, Tools
-from rrotord.licence import Licence
 from rrotord.link import protocol as p
 from rrotord.link.handler import LinkHandler
 from rrotord.programs import Programs
 from rrotord.proxy import EgressProxy
 from rrotord.runner.engine import Runner
 from rrotord.runner.record import Records
-from tests.fakes import DONE_PROGRAM, FakeLink, GitRepo, LocalLauncher, install, keys, manifest, ready, token
+from tests.fakes import DONE_PROGRAM, FakeLink, GitRepo, LocalLauncher, install, manifest, ready, token
 
 WAITS = "from rrotor import Result\n\ndef start(ctx, inputs):\n    return Result.needs_input('day?')\n"
 
@@ -319,24 +318,6 @@ async def test_report_carries_who_published(env):
     assert env.link.sent[0]["by"] == "user_1" and env.link.sent[0]["manifest"]["kind"] == "app"
 
 
-async def test_a_welcomes_licence_key_is_offered_preferred_to_its_legacy_licence_and_a_bad_one_logged(
-    env, tmp_path, caplog
-):
-    await env.handler.on_welcome(p.Welcome(type="welcome", licence=p.Signed(payload={"plan": "Pro"}, signature="x")))
-    env.handler.licence = Licence(tmp_path / "lic")
-    await env.handler.on_welcome(p.Welcome(type="welcome"))
-    assert env.handler.licence.state == "none"
-    given = keys().licence(["rrotor"], plan="Team")
-    await env.handler.on_welcome(p.Welcome(type="welcome", licence=p.Signed(**given)))
-    assert env.handler.licence.limits().tier == "team"  # release N: the legacy licence alone, mapped
-    key = keys().key(tier="pro")
-    await env.handler.on_welcome(p.Welcome(type="welcome", licence=p.Signed(**given), license_key=key))
-    assert env.handler.licence.limits().tier == "pro" and env.handler.licence.view()["source"] == "welcome"
-    with caplog.at_level("ERROR", logger="rrotor.licence"):
-        await env.handler.on_welcome(p.Welcome(type="welcome", license_key=keys().key(drop=("tier",))))
-    assert "licence key refused: tier missing" in caplog.text and env.handler.licence.limits().tier == "pro"
-
-
 async def test_keys_and_the_pause_reach_the_access_store(env, tmp_path):
     await env.handler.on_access(p.Keys(type="keys", hashes=["a" * 64]))  # no store: nothing
     await env.handler.on_welcome(p.Welcome(type="welcome", keys=["a" * 64]))
@@ -354,7 +335,7 @@ async def test_keys_and_the_pause_reach_the_access_store(env, tmp_path):
 async def test_what_the_cloud_asks_for_is_audited_as_the_servers(env, tmp_path):
     from rrotord.audit import Audit
 
-    audit = Audit(tmp_path / "audit", tier=lambda: "enterprise")
+    audit = Audit(tmp_path / "audit")
     env.handler.audit = env.runner.audit = audit
     install(env.programs, manifest("sample"), WAITS, sha="c" * 40)
     message = call()
@@ -382,7 +363,7 @@ async def test_what_the_cloud_asks_for_is_audited_as_the_servers(env, tmp_path):
 async def test_a_repo_deploy_from_the_cloud_is_program_deploy(env, tmp_path):
     from rrotord.audit import Audit
 
-    audit = Audit(tmp_path / "audit", tier=lambda: "enterprise")
+    audit = Audit(tmp_path / "audit")
     env.handler.audit = audit
     repo = GitRepo(tmp_path / "src")
     sha = repo.program(manifest("sample"))

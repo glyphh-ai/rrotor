@@ -36,18 +36,18 @@ Each VM has rrotor's memory and room for Ubuntu, Docker and Caddy besides. `inst
 
 ## Use
 
-Register the runtime on the platform (Getting started, Terraform) for the runtime id and token, then, for AWS:
+Make a runtime key for each caller (`openssl rand -hex 32`) and take its SHA-256
+(`printf %s "$KEY" | sha256sum`), then, for AWS:
 
 ```hcl
 module "rrotor" {
   source = "git::https://github.com/glyphh-ai/rrotor.git//deploy/terraform/aws?ref=<release>"
 
-  public_host     = "rrotor.acme.com"
-  runtime_id      = var.runtime_id
-  runtime_token   = var.runtime_token # sensitive
-  size            = "small"
-  rrotor_version  = "<version>"
-  route53_zone_id = "Z0123456789EXAMPLE" # optional
+  public_host         = "rrotor.acme.com"
+  runtime_keys_sha256 = ["<SHA-256 of a runtime key>"]
+  size                = "small"
+  rrotor_version      = "<version>"
+  route53_zone_id     = "Z0123456789EXAMPLE" # optional
 }
 
 output "connector_url" { value = module.rrotor.connector_url }
@@ -55,7 +55,9 @@ output "connector_url" { value = module.rrotor.connector_url }
 
 and for Google Cloud the same with `//deploy/terraform/gcp`, `project`, `region`, `zone` and, optionally,
 `dns_managed_zone`. The modules read `deploy/compose/` and `deploy/terraform/shared/` by relative path, so use them
-from this repository (a `git::` source, as above), not copied out alone.
+from this repository (a `git::` source, as above), not copied out alone. No licence key, no account and no server
+are needed; with a server of your own ([README](README.md#with-your-own-server)), add `server` and the runtime's
+`runtime_id` and `runtime_token` there.
 
 `terraform apply`, then point the host at `public_ip` if you did not give a DNS zone. Caddy obtains the
 certificate once the name resolves; the first boot takes a few minutes. The outputs:
@@ -69,25 +71,29 @@ certificate once the name resolves; the first boot takes a few minutes. The outp
 
 ## Inputs
 
-Both modules: `public_host`, `runtime_id`, `runtime_token` (required); `license_key` (written as `GLYPHH_LICENSE_KEY`; `offline_licence` is its old alias), `rrotor_version`
-(default `latest`; pin one), `server`, `size`, `data_disk_gb`, `ingress_cidrs` (default anywhere: port 80 must stay
+Both modules: `public_host` (required); `runtime_keys_sha256` (the runtime keys' hashes, `RROTOR_KEYS_SHA256`);
+`server` (default empty: no server, and `RROTOR_SERVER` is not written) with `runtime_id` and `runtime_token`
+(optional, together, only with a server); `rrotor_version` (default `latest`; pin one), `size`, `data_disk_gb`, `ingress_cidrs` (default anywhere: port 80 must stay
 reachable by Let's Encrypt), and `name` for the resources. AWS adds `vpc_id`, `subnet_id`, `vpc_cidr`,
 `instance_type`, `route53_zone_id` and `tags`; Google Cloud adds `project`, `region`, `zone`, `network`,
 `subnetwork`, `subnetwork_cidr`, `machine_type`, `dns_managed_zone`, `allow_iap_ssh` and `labels`. A cluster
-([below](#a-cluster)): `node_count` (default 1) and `cluster_secret` in both; AWS adds `subnet_ids` and
+([below](#a-cluster)): `node_count` (default 1), `cluster_secret` and `cluster_ha` (default `false`; `true` writes
+`RROTOR_CLUSTER_HA=on`) in both; AWS adds `subnet_ids` and
 `certificate_arn`, Google Cloud `zones`. Each variable's description is in the module's `variables.tf`.
 
 Logs, audit and drains ([README](README.md#logs-audit-and-drains)), in both modules: `otel_endpoint` (your
 OpenTelemetry collector, `OTEL_EXPORTER_OTLP_ENDPOINT`; empty, no drain), `otel_headers` (sensitive,
-`OTEL_EXPORTER_OTLP_HEADERS`), `otel_resource_attributes`, `server_logs` (default `false`: `RROTOR_SERVER_LOGS`),
+`OTEL_EXPORTER_OTLP_HEADERS`), `otel_resource_attributes`, `server_logs` (default `false`: `RROTOR_SERVER_LOGS`,
+which needs `server`),
 `log_payloads` (default `false`), `audit_retention_days` (default `90`) and, for a cluster, `drain_at` (default
 `head`: `RROTOR_DRAIN_AT`, the followers' signals exported by the head, so only it needs the egress; `node`, each VM
 exports itself). Each is written to the VM's `.env`; any other setting can be added there.
 
 ## A cluster
 
-`node_count` above 1 makes a cluster ([README, A cluster](README.md#a-cluster); a licence key with cluster sync,
-`node_count` at most its `max_nodes`). See `examples/cluster/`.
+`node_count` above 1 makes a cluster ([README, A cluster](README.md#a-cluster)), of any number of nodes, with no
+key. `cluster_ha = true` makes it elect its head (three or more nodes, an odd number); `false`, the default, the
+head is moved by hand (`rrotord cluster promote`). See `examples/cluster/`.
 
 | | AWS | Google Cloud |
 |---|---|---|
@@ -108,10 +114,11 @@ changes every node's peers, so it replaces them too: grow a cluster when nothing
 
 ## Where the token lives
 
-The runtime token reaches the VM in its first-boot configuration, so it is in three places: the Terraform state
+A runtime token is there only with a server of your own. It reaches the VM in its first-boot configuration, so it
+is in three places: the Terraform state
 (marked sensitive; keep the state in an encrypted backend with access as tight as the token's), the instance's
 user data or metadata (readable by anyone in the account or project allowed to read the instance's attributes, and
-from inside the VM), and `/opt/rrotor/.env` on the VM (root only). Rotate the token on the platform if any of
+from inside the VM), and `/opt/rrotor/.env` on the VM (root only). Make a new token on your server if any of
 these is exposed, then apply with the new one. A cluster's secret is in the state too, and in the cloud's secret
 store, not in the user data.
 
@@ -123,4 +130,3 @@ store, not in the user data.
 - **Back up:** snapshot the data disk (`data_volume_id`, `data_disk`): an AWS Backup or Data Lifecycle Manager
   policy, or a Compute Engine snapshot schedule ([README, Backups](README.md#backups)).
 - **Remove:** `terraform destroy` deletes the VM **and the data disk**. Snapshot it first if you want `/data`.
-  Delete the runtime on the platform when you are done with it.

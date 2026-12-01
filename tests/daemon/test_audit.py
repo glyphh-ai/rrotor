@@ -1,4 +1,4 @@
-"""The audit store: Enterprise keeps each event in a day file, fsynced; below it each is a log line, kept nowhere;
+"""The audit store: each event kept in a day file, fsynced;
 retention by days and by size, never today's file; a drain reads forward from a cursor; GET /v1/audit reads newest
 first, filtered and paged; payloads only with RROTOR_LOG_PAYLOADS and only in the store."""
 
@@ -29,14 +29,14 @@ class Clock:
 
 
 def store(tmp_path: Path, clock: Clock | None = None, **kw) -> Audit:
-    return Audit(tmp_path / "audit", "rrotor-1", tier=lambda: "enterprise", clock=clock or Clock(), **kw)
+    return Audit(tmp_path / "audit", "rrotor-1", clock=clock or Clock(), **kw)
 
 
 def lines(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
-def test_enterprise_keeps_each_event_in_its_days_file(tmp_path):
+def test_each_event_is_kept_in_its_days_file(tmp_path):
     a = store(tmp_path)
     who = Who({"type": "key", "key_sha256": "3f" * 32}, "10.0.4.17", "rest")
     event = a.emit("run.call", who=who, program="incidents", version=3, outcome={"status": "done", "code": None})
@@ -49,17 +49,7 @@ def test_enterprise_keeps_each_event_in_its_days_file(tmp_path):
         "10.0.4.17",
         "rest",
     )
-    assert a.kept and a.days() == ["2026-10-19.jsonl"]
-
-
-def test_below_enterprise_an_event_is_a_log_line_and_nothing_is_kept(tmp_path, caplog):
-    a = Audit(tmp_path / "audit", "rrotor-1")
-    with caplog.at_level(logging.INFO, logger="rrotor.audit"):
-        a.emit("run.end", program="m", payload={"inputs": {"secret": "s3cr3t"}})
-    record = caplog.records[-1]
-    assert (record.name, record.getMessage(), record.__dict__["program"]) == ("rrotor.audit", "run.end", "m")
-    assert record.__dict__["actor"] == {"type": "rrotor"} and "inputs" not in record.__dict__
-    assert not (tmp_path / "audit").exists() and a.days() == [] and not a.kept
+    assert a.days() == ["2026-10-19.jsonl"]
 
 
 def test_payloads_are_kept_only_when_asked_and_cut_to_4_kb(tmp_path):

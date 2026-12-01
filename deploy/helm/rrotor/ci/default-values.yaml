@@ -1,5 +1,5 @@
-# The values CI lints and renders the chart with (helm lint, helm template).
+# The values CI lints and renders the chart with (helm lint, helm template): no server, callers by runtime key.
 publicHost: rrotor.example.com
 runtime:
-  id: rt_example
-  token: example-token
+  keysSha256:
+    - "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"

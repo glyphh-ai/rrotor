@@ -412,7 +412,7 @@ class Runner:
         await self._start(run, found, mounts, cli=spec, function=CLI, hosts=sorted(hosts), **paths)
 
     def _parts_refused(self, program: str, found: Version) -> dict[str, Any] | None:
-        """Why the run cannot go: a part its manifest asks for is not installed (a licence never refuses a run)."""
+        """Why the run cannot go: a part its manifest asks for is not installed."""
         needed = found.manifest.parts()
         if not needed:
             return None

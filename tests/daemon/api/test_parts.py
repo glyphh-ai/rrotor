@@ -1,4 +1,4 @@
-"""The local API's parts and licence routes."""
+"""The local API's parts routes."""
 
 from __future__ import annotations
 
@@ -11,41 +11,9 @@ from tests.daemon.api.test_routes import send
 from tests.fakes import keys, part_archive
 
 
-async def test_no_key_is_community_and_a_key_is_handed_in_as_the_body_and_shown(api):
-    status, body = await send(api, "GET", "/v1/licence")
-    assert status == 200 and (body["licence"]["state"], body["licence"]["tier"], body["licence"]["community"]) == (
-        "none",
-        "free",
-        True,
-    )
-    key = keys().key(tier="team", max_nodes=10, max_precedents=500000)
-    status, body = await send(api, "PUT", "/v1/licence", data=key + "\n")
-    assert (status, body["kept"], body["licence"]["tier"], body["licence"]["source"]) == (200, True, "team", "api")
-    status, body = await send(api, "PUT", "/v1/licence", json=keys().key(issued_at="2026-01-01T00:00:00Z"))
-    assert (status, body["kept"], body["licence"]["tier"]) == (200, False, "team")  # older: the newer one stays
+async def test_a_part_installs_by_archive_and_is_listed_and_removed(api, tmp_path):
     status, body = await send(api, "GET", "/v1/health")
-    assert (body["licence"]["state"], body["licence"]["max_nodes"], body["parts"]) == ("live", 10, [])
-    assert "max_precedents" not in body["licence"]  # Ada Cloud's limit: not rrotor's
-    status, body = await send(api, "PUT", "/v1/licence", data=keys().key(drop=("tier",)))
-    assert (status, body["error"]["code"]) == (400, "E_LICENCE") and "tier missing" in body["error"]["message"]
-
-
-async def test_a_legacy_licence_is_still_handed_in_as_json_its_token_or_token_in_release_n(api):
-    offline = keys().licence(["rrotor"], expires="2998-01-01T00:00:00Z", grace_days=14, kind="offline", plan="Team")
-    status, body = await send(api, "PUT", "/v1/licence", data=keys().token(offline) + "\n")
-    assert (status, body["kept"], body["licence"]["tier"], body["licence"]["state"]) == (200, True, "team", "live")
-    status, body = await send(api, "PUT", "/v1/licence", json={"token": keys().token(offline)})
-    assert (status, body["kept"]) == (200, True)
-    status, body = await send(api, "PUT", "/v1/licence", json=keys().licence([], expires="2997-01-01T00:00:00Z"))
-    assert (status, body["kept"], body["licence"]["tier"]) == (200, False, "team")  # the longer one stays
-    for bad in ({"payload": {}, "signature": "x"}, [1]):
-        status, body = await send(api, "PUT", "/v1/licence", json=bad)
-        assert (status, body["error"]["code"]) == (400, "E_LICENCE")
-    status, body = await send(api, "PUT", "/v1/licence", data="not a token")
-    assert (status, body["error"]["code"]) == (400, "E_LICENCE")
-
-
-async def test_a_part_installs_by_archive_with_no_licence_at_all(api, tmp_path):
+    assert (status, body["parts"]) == (200, [])
     data, sha, sig = part_archive(tmp_path)
     ask: dict[str, Any] = {
         "name": "tools",
@@ -114,7 +82,7 @@ async def test_a_part_by_url_is_fetched_when_the_daemon_can(tmp_path, short_dir)
         await api.client.close()
 
 
-async def test_a_base_part_installs_without_a_licence(api, tmp_path):
+async def test_a_base_part_installs_like_any_other(api, tmp_path):
     data, sha, sig = part_archive(tmp_path, name="postgres", mod="rrotor")
     archive = base64.b64encode(data).decode()
     ask = {"name": "postgres", "version": "1.0.0", "sha256": sha, "signature": sig, "archive": archive}

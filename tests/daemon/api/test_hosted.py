@@ -141,6 +141,13 @@ async def test_a_glyphh_sign_in_the_cloud_vouches_for_lets_a_call_in_and_a_refus
         await client.close()
 
 
+async def test_with_no_server_the_metadata_names_no_authorization_server(hosted):
+    hosted.services.config = dataclasses.replace(hosted.services.config, server="")
+    res = await hosted.client.get("/.well-known/oauth-protected-resource/mcp")
+    body = await res.json()
+    assert res.status == 200 and (body["resource"], body["authorization_servers"]) == (f"https://{HOST}/mcp", [])
+
+
 async def test_without_the_cloud_only_a_runtime_key_gets_in(hosted):
     assert hosted.services.introspect is None
     res = await hosted.client.get("/v1/programs", headers={"Authorization": f"Bearer {token()}"})
@@ -222,7 +229,6 @@ CHANGES = [
     ("PUT", "/v1/runtime/token", {"runtime_id": "8f8f8f8f-8f8f-4f8f-8f8f-8f8f8f8f8f8f", "token": "t" * 32}),
     ("POST", "/v1/parts", {"name": "tools", "version": "0.1.0", "sha256": "0" * 64, "signature": "x", "url": "u"}),
     ("DELETE", "/v1/parts/tools", None),
-    ("PUT", "/v1/licence", {"token": "x"}),
 ]
 
 
@@ -237,15 +243,14 @@ async def refuses_every_change(api: Api) -> None:
         assert api.services.config.mode in body["error"]["message"]
     assert (creds.runtime_id, creds.token) == before and not creds.changed.is_set()
     assert not (api.services.config.data / "runtime.json").exists()
-    for path in ("/v1/parts", "/v1/licence"):  # reading them stays open to a key
-        assert (await api.client.get(path, headers=api.auth())).status == 200
+    assert (await api.client.get("/v1/parts", headers=api.auth())).status == 200  # reading them stays open to a key
     res = await api.client.put("/v1/runtime/token", json=CHANGES[0][2])
     assert res.status == 401  # the gate first: no key, no answer at all
 
 
-async def test_a_key_never_changes_a_hosted_runtimes_link_parts_or_licence(hosted):
+async def test_a_key_never_changes_a_hosted_runtimes_link_or_parts(hosted):
     await refuses_every_change(hosted)
 
 
-async def test_a_key_never_changes_a_self_hosted_runtimes_link_parts_or_licence(self_hosted):
+async def test_a_key_never_changes_a_self_hosted_runtimes_link_or_parts(self_hosted):
     await refuses_every_change(self_hosted)

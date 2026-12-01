@@ -1,7 +1,7 @@
 """Replication with a fixed head (docs/specs/cluster.md, 3), daemons of one cluster in one event loop: a new node
 catches up from a snapshot, a program with data runs on the head alone and its data folder never syncs, writes are
 forwarded and reads stay local, a follower never writes (a mislabelled function is refused), runs are reached on the
-node that holds them, and deploys, keys and the licence ship from the head."""
+node that holds them, and deploys and keys ship from the head."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import pytest
 from rrotord.cluster import log as log_module
 from tests.daemon.cluster.conftest import Nodes, until
 from tests.daemon.cluster.ring import Ring, held, notes, programs
-from tests.fakes import GitRepo, keys, manifest
+from tests.fakes import GitRepo, manifest
 
 
 @pytest.fixture
@@ -123,7 +123,7 @@ async def test_runs_are_reached_on_the_node_that_holds_them(ring: Ring):
     assert (await res.json())["result"]["structuredContent"]["status"] == "done"
 
 
-async def test_deploys_keys_and_the_licence_are_shipped_from_the_head(ring: Ring, repo: GitRepo, tmp_path: Path):
+async def test_deploys_and_keys_are_shipped_from_the_head(ring: Ring, repo: GitRepo, tmp_path: Path):
     ids = ["n0", "n1"]
     head = await ring.add("n0", ids)
     await until(lambda: head.cluster.role == "head")
@@ -140,15 +140,10 @@ async def test_deploys_keys_and_the_licence_are_shipped_from_the_head(ring: Ring
     assert (status, body["data"], body["run_id"][:3]) == (200, {"echo": {"a": 1}}, "n1~"), body
     head.runner.programs.remove(head.runner.programs.active("echo"))  # type: ignore[arg-type]
     await until(lambda: one.runner.programs.by_sha("echo", sha) is None)
-    # the runtime keys and the licence key
+    # the runtime keys
     head.access.set_keys(["f" * 64])
     await until(lambda: one.access.keys == ["f" * 64])
-    newer = keys().key(issued_at="2026-10-05T00:00:00Z", tier="team")
-    head.licence.offer(newer, "heartbeat")
-    await until(lambda: one.licence.held is not None and one.licence.held.raw == newer)
-    assert one.licence.plan_name == "Team" and one.licence.held_from[0] == "cluster"  # type: ignore[index]
-    head.licence.offer(newer, "heartbeat")  # the same key again ships nothing
-    assert [e["kind"] for e in head.cluster.replication.log.read(0, 1000)].count("licence") == 1
+    assert "licence" not in {e["kind"] for e in head.cluster.replication.log.read(0, 1000)}
 
 
 async def test_a_node_of_another_architecture_refuses_the_head_and_is_not_ready(ring: Ring):

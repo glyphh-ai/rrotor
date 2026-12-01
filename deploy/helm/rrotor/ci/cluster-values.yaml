@@ -1,8 +1,7 @@
-# A three-node cluster: the chart makes the cluster secret; the NetworkPolicy, the PDB and the spread are on.
+# A three-node cluster that elects its head: the chart makes the cluster secret; the NetworkPolicy, the PDB and the
+# spread are on. No server.
 publicHost: rrotor.example.com
-runtime:
-  id: rt_example
-  token: example-token
 cluster:
   enabled: true
+  ha: true
 replicas: 3

@@ -25,7 +25,7 @@ def run(ha: bool, seeds: range) -> Counter[str]:
 
 
 def test_manual_failover_keeps_one_head_a_term_fences_lower_terms_and_every_member_converges():
-    """Pro and Team: heads only by an operator's promotion (forced or not, with lags and confirmations as the
+    """Without HA: heads only by an operator's promotion (forced or not, with lags and confirmations as the
     command asks), a head restarted leading again in its term until it hears a higher one. Each seed ends with the
     writes resumed on a head and every member holding its store."""
     seen = run(False, range(SEEDS))
@@ -34,7 +34,7 @@ def test_manual_failover_keeps_one_head_a_term_fences_lower_terms_and_every_memb
 
 
 def test_elected_heads_keep_one_head_a_term_lose_no_committed_entry_and_every_member_converges():
-    """Enterprise: voters stand when their head is silent, a majority of voters elects and commits, a head out of
+    """With HA: voters stand when their head is silent, a majority of voters elects and commits, a head out of
     touch steps down, learners follow. Every entry committed anywhere is the same entry everywhere it is committed
     or applied, and in the head's store at the end."""
     seen = run(True, range(SEEDS * 2))

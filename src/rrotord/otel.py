@@ -120,9 +120,7 @@ def flat(value: Any, prefix: str = "") -> dict[str, Any]:
 
 
 def log_record(record: logging.LogRecord, line: Mapping[str, Any], res: Resource) -> ReadableLogRecord:
-    """A log line (rrotord/log.py's fields) as an OTLP log record, in the span it was logged in; an audit event
-    logged below Enterprise is named `rrotor.audit.<kind>`."""
-    audit = record.name == "rrotor.audit"
+    """A log line (rrotord/log.py's fields) as an OTLP log record, in the span it was logged in."""
     return ReadableLogRecord(
         LogRecord(
             timestamp=int(record.created * 1e9),
@@ -132,7 +130,6 @@ def log_record(record: logging.LogRecord, line: Mapping[str, Any], res: Resource
             severity_number=SEVERITY.get(record.levelname, SeverityNumber.INFO),
             body=line["message"],
             attributes=flat({k: v for k, v in line.items() if k not in LINE_ONLY}),
-            event_name=f"rrotor.audit.{record.getMessage()}" if audit else None,
         ),
         res,
         SCOPE,

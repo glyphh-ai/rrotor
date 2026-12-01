@@ -60,7 +60,6 @@ jobs:
         run: |
           cp .env.example .env
           docker compose config -q
-          echo GLYPHH_LICENSE_KEY=example >> .env
           docker compose -f docker-compose.yml -f docker-compose.airgap.yml config -q
           echo "RROTOR_CLUSTER_SECRET=$(openssl rand -base64 32)" >> .env
           docker compose -f docker-compose.cluster.yml config -q
@@ -127,38 +126,32 @@ jobs:
           token=$(openssl rand -hex 32); sha=$(printf %s "$token" | sha256sum | cut -d' ' -f1)
           docker run -d --name smoke --read-only --tmpfs /tmp:exec,mode=1777 -v smoke:/data -p 127.0.0.1:7777:7777 \
             --security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=unconfined \
-            -e RROTOR_SERVER=http://127.0.0.1:9 -e RROTOR_LOCAL_TOKEN_SHA256="$sha" rrotor:ci
+            -e RROTOR_LOCAL_TOKEN_SHA256="$sha" rrotor:ci
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:7777/healthz && break; sleep 1; done
           curl -sf -H "Authorization: Bearer $token" http://127.0.0.1:7777/v1/health | tee health.json
           python3 -c "import json; h=json.load(open('health.json')); assert h['sandbox']['ready'], h['sandbox']"
           docker rm -f smoke
-      - name: Self-hosted and air-gapped, it answers at its one public host, its link off
+      - name: Self-hosted with no server (no runtime id, no token), it answers at its one public host, its link off
         run: |
           key=$(openssl rand -hex 32); sha=$(printf %s "$key" | sha256sum | cut -d' ' -f1)
           docker run -d --name smoke-self --read-only --tmpfs /tmp:exec,mode=1777 -v smoke-self:/data \
             -p 127.0.0.1:7778:7777 \
             --security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=unconfined \
-            -e RROTOR_MODE=self -e RROTOR_LINK=off -e RROTOR_PUBLIC_HOST=rrotor.example.com \
-            -e RROTOR_RUNTIME_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')" \
-            -e RROTOR_RUNTIME_TOKEN="tok_$(openssl rand -hex 16)" -e RROTOR_KEYS_SHA256="$sha" rrotor:ci
+            -e RROTOR_MODE=self -e RROTOR_PUBLIC_HOST=rrotor.example.com -e RROTOR_KEYS_SHA256="$sha" rrotor:ci
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:7778/healthz && break; sleep 1; done
           curl -sf -H "Host: rrotor.example.com" -H "Authorization: Bearer $key" http://127.0.0.1:7778/v1/health \
             | tee health-self.json
           python3 -c "import json; h=json.load(open('health-self.json')); assert (h['mode'], h['link']['state'], h['sandbox']['ready']) == ('self', 'off', True), h"
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: elsewhere.example.com' http://127.0.0.1:7778/v1/health)" = 421
           docker rm -f smoke-self
-      - name: A three-node Compose cluster comes up (with a licence key that allows sync, the secret CI_CLUSTER_LICENSE_KEY)
+      - name: A three-node Compose cluster comes up (no server, callers by runtime key)
         working-directory: deploy/compose
-        env:
-          KEY: ${{ secrets.CI_CLUSTER_LICENSE_KEY }}
         run: |
-          [ -n "$KEY" ] || { echo "::notice::CI_CLUSTER_LICENSE_KEY is not set; the cluster is not brought up."; exit 0; }
           docker tag rrotor:ci ghcr.io/glyphh-ai/rrotor:ci
           key=$(openssl rand -hex 32); sha=$(printf %s "$key" | sha256sum | cut -d' ' -f1)
           cp .env.example .env
-          sed -i "s/^RROTOR_RUNTIME_ID=.*/RROTOR_RUNTIME_ID=$(python3 -c 'import uuid; print(uuid.uuid4())')/; s/^RROTOR_RUNTIME_TOKEN=.*/RROTOR_RUNTIME_TOKEN=tok_$(openssl rand -hex 16)/; s/^RROTOR_VERSION=.*/RROTOR_VERSION=ci/" .env
-          printf '%s\n' RROTOR_LINK=off "GLYPHH_LICENSE_KEY=$KEY" "RROTOR_KEYS_SHA256=$sha" \
-            "RROTOR_CLUSTER_SECRET=$(openssl rand -base64 32)" >> .env
+          sed -i "s/^RROTOR_KEYS_SHA256=.*/RROTOR_KEYS_SHA256=$sha/; s/^RROTOR_VERSION=.*/RROTOR_VERSION=ci/" .env
+          echo "RROTOR_CLUSTER_SECRET=$(openssl rand -base64 32)" >> .env
           c="docker compose -f docker-compose.cluster.yml"
           $c up -d rrotor-0 rrotor-1 rrotor-2
           ready() { $c exec -T "$1" /opt/rrotord/bin/python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:7777/readyz', timeout=2)" 2>/dev/null; }
@@ -184,8 +177,8 @@ jobs:
           path: rrotor-wsl-*.tar.gz
           retention-days: 14
 
-  # The published image: the base, one image for hosted, self-hosted and local rrotors (RROTOR_MODE decides; the
-  # licence key sets its limits). Pushed first to ghcr.io/glyphh-ai/rrotor:<version> and :latest, amd64 and arm64,
+  # The published image: the base, one image for hosted, self-hosted and local rrotors (RROTOR_MODE decides).
+  # Pushed first to ghcr.io/glyphh-ai/rrotor:<version> and :latest, amd64 and arm64,
   # for the deploy packages (the release); then to Fly's own registry for the runtimes app (vars.FLY_RUNTIME_APP,
   # glyphh-ai-runtime), the one private registry Fly machines pull from, amd64, which is what Fly runs (the server's
   # GLYPHH_FLY_IMAGE names registry.fly.io/<app>:<version>), skipped with a warning while that app is not there.
@@ -214,7 +207,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Push the image to GHCR (amd64 and arm64), :<version> and :latest
         env:
-          # The key a hosted rrotor checks a part's signature with, baked in (the licence key's is in the code).
+          # The key a hosted rrotor checks a part's signature with, baked in.
           RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_PUBLIC_KEY }}
         run: |
           [ -n "$RELEASE_PUBLIC_KEY" ] || { echo "::error::Set the variable RELEASE_PUBLIC_KEY."; exit 1; }

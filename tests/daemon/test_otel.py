@@ -69,18 +69,15 @@ def record(name: str, message: str, level: str = "INFO") -> logging.LogRecord:
     return logging.makeLogRecord({"name": name, "levelname": level, "msg": message, "created": 1.5})
 
 
-def test_a_log_line_becomes_a_log_record_and_an_audit_line_is_named():
+def test_a_log_line_becomes_a_log_record():
     plain = log_record(record("rrotor", "up", "NOTICE"), {"at": "x", "message": "up", "program": "m"}, res())
     assert plain.log_record.body == "up" and plain.log_record.event_name is None
     assert str(plain.log_record.severity_number) == "SeverityNumber.INFO" and dict(
         plain.log_record.attributes or {}
     ) == {"program": "m"}
     assert plain.log_record.timestamp == 1_500_000_000
-    audit = log_record(record("rrotor.audit", "run.call", "WARNING"), {"message": "run.call"}, res())
-    assert (
-        audit.log_record.event_name == "rrotor.audit.run.call"
-        and str(audit.log_record.severity_number) == "SeverityNumber.WARN"
-    )
+    loud = log_record(record("rrotor", "run.call", "WARNING"), {"message": "run.call"}, res())
+    assert loud.log_record.event_name is None and str(loud.log_record.severity_number) == "SeverityNumber.WARN"
 
 
 def test_a_kept_audit_event_becomes_a_named_record():

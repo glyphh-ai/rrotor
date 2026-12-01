@@ -8,7 +8,7 @@ h = Harness(program, tmp_path, approvals={"start": {"write"}}, http=FakeHttp({"h
 # CLIs (ctx.cli): clis={"claude": FakeCli("sent")} (stdout, a CliResult, or a function of (args, stdin));
 #   FakeCli(..., allow=[...], approvals=[...]) as the CLI's manifest has them; h.cli_calls lists what ran
 # the graph (ctx.graph): graph=FakeGraph("write") (or "read"), kept in memory; h.graph.nodes and h.graph.edges
-#   hold what the program wrote
+#   hold what the program wrote; ctx.graph.reason answers what h.graph.reasoned says (no solver runs in tests)
 # the machine's folders the run is given (ctx.folders): folders=[{"path": str(tmp_path / "docs"), "access": "read"}]
 r = h.call("start", {"day": "2026-10-14"})   # Result needs_approval
 r = h.resume({"approved": True})               # Result done
@@ -100,10 +100,12 @@ class FakeGraph:
     """The rrotor's graph as a program's ctx.graph meets it in tests, kept in memory: `nodes` ({(type, key): node})
     and `edges` ({(from, rel, to): props}) hold what was written. Search here is plain: the nodes holding any of the
     query's words, those holding more of them first (rrotor's own ranks passages with BM25). `access` is the
-    manifest's `graph`: "write", "read" or None."""
+    manifest's `graph`: "write", "read" or None. No solver runs here: `ctx.graph.reason` answers what `reasoned`
+    says of the question asked (`{claim, facts, ruleset, vars, rules}`), `unknown` unless the test sets it."""
 
     def __init__(self, access: str | None = "write") -> None:
         self.access = access
+        self.reasoned: Callable[[dict[str, Any]], dict[str, Any]] = lambda _: {"verdict": "unknown"}
         self.nodes: dict[Named, dict[str, Any]] = {}
         self.edges: dict[tuple[Named, str, Named], dict[str, Any]] = {}
 
@@ -229,6 +231,9 @@ class FakeGraph:
             "edges": len(self.edges),
             "chunks": 0,
         }
+
+    def _reason(self, ask: dict[str, Any]) -> dict[str, Any]:
+        return self.reasoned({k: v for k, v in ask.items() if k != "graph"})
 
 
 class Harness:

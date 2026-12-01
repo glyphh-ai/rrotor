@@ -1,6 +1,7 @@
-# A three-node rrotor cluster on AWS (a licence key with cluster sync): its own VPC across three zones, a Network
-# Load Balancer with an ACM certificate validated in Route 53, and the DNS alias there.
-#   terraform init && terraform apply -var runtime_id=... -var runtime_token=...
+# A three-node rrotor cluster on AWS that elects its head: its own VPC across three zones, a Network Load Balancer
+# with an ACM certificate validated in Route 53, and the DNS alias there. Callers use runtime keys: give the SHA-256
+# of each (printf %s "$KEY" | sha256sum). No server, no licence key.
+#   terraform init && terraform apply -var 'runtime_keys_sha256=["<sha256>"]'
 
 terraform {
   required_providers {
@@ -15,26 +16,21 @@ provider "aws" {
   region = "eu-west-2"
 }
 
-variable "runtime_id" {
-  type = string
-}
-
-variable "runtime_token" {
-  type      = string
-  sensitive = true
+variable "runtime_keys_sha256" {
+  type = list(string)
 }
 
 module "rrotor" {
   # From outside this repository: "git::https://github.com/glyphh-ai/rrotor.git//deploy/terraform/aws?ref=<release>"
   source = "../.."
 
-  public_host     = "rrotor.acme.com"
-  runtime_id      = var.runtime_id
-  runtime_token   = var.runtime_token
-  node_count      = 3
-  size            = "medium"
-  rrotor_version  = "latest"
-  route53_zone_id = "Z0123456789EXAMPLE"
+  public_host         = "rrotor.acme.com"
+  runtime_keys_sha256 = var.runtime_keys_sha256
+  node_count          = 3
+  cluster_ha          = true
+  size                = "medium"
+  rrotor_version      = "latest"
+  route53_zone_id     = "Z0123456789EXAMPLE"
 }
 
 output "connector_url" {

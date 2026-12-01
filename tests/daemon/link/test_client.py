@@ -36,12 +36,12 @@ async def receive(ws: web.WebSocketResponse) -> dict[str, Any]:
             return data
 
 
-LICENCE = {"payload": {"plan": "Pro", "mods": {"rrotor": {"limits": {}}}}, "signature": "c2ln"}
+KEYS = ["a" * 64]
 
 
 async def welcome(ws: web.WebSocketResponse, cloud: Cloud) -> None:
     cloud.hellos.append(await receive(ws))
-    await ws.send_json({"type": "welcome", "id": p.new_id(), "licence": LICENCE})
+    await ws.send_json({"type": "welcome", "id": p.new_id(), "keys": KEYS})
 
 
 async def hold(ws: web.WebSocketResponse, cloud: Cloud) -> None:
@@ -202,7 +202,7 @@ async def test_it_says_hello_goes_online_and_replays_what_it_owes(tmp_path, sess
     assert (hello["protocol"], hello["runtime_id"], hello["deployed"][0]["program"]) == (3, str(uuid.UUID(int=1)), "x")
     assert link.client.state == "online" and link.client.attempt == 0
     welcomed = [m for kind, m in link.handler.calls if kind == "welcome"]
-    assert len(welcomed) == 1 and welcomed[0].licence is not None and welcomed[0].licence.payload == LICENCE["payload"]
+    assert len(welcomed) == 1 and welcomed[0].keys == KEYS
     await link.client.owe(lambda seq: p.result(seq, "r", {"status": "done"}, 1))
     await until(lambda: bool(cloud.of("result")))
     assert cloud.of("result")[0]["seq"] == 2

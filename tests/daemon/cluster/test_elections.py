@@ -1,4 +1,4 @@
-"""Elected heads (docs/specs/cluster.md, 4 and 11, step 8), daemons of an Enterprise cluster in one event loop: the
+"""Elected heads (docs/specs/cluster.md, 4 and 11, step 8), daemons of a cluster with HA on in one event loop: the
 head lost, another voter is elected and the writes resume on it; while there is none, writes are 503 `E_NO_HEAD` with
 `Retry-After`; a head that cannot reach a majority of voters answers `E_NOT_COMMITTED`, then steps down, and what it
 kept is committed when they return; an elected head restarted follows; promotion under HA moves the head only to an
@@ -18,9 +18,6 @@ from rrotord.cluster.raft import Timing
 from rrotord.errors import RrotorError
 from tests.daemon.cluster.conftest import Nodes, until
 from tests.daemon.cluster.ring import Ring, held, programs
-from tests.fakes import keys
-
-ENTERPRISE = keys().key(tier="enterprise", max_nodes=None, max_precedents=None)
 
 
 @pytest.fixture
@@ -52,13 +49,13 @@ def watch(d: Any) -> list[dict[str, Any]]:
 
 async def three(ring: Ring) -> list[str]:
     ids = ["n0", "n1", "n2"]
-    head = await ring.add("n0", ids, ENTERPRISE)
+    head = await ring.add("n0", ids, cluster_ha=True)
     await until(lambda: head.cluster.role == "head")
     programs(head)
     status, body, _ = await ring.write("n0")
     assert (status, body["status"]) == (200, "done"), body
     for n in ids[1:]:
-        await ring.add(n, ids, ENTERPRISE)
+        await ring.add(n, ids, cluster_ha=True)
     await until(lambda: ready(ring, *ids) and held(ring.daemons["n2"]) == 1)
     return ids
 
@@ -86,7 +83,7 @@ async def test_the_head_lost_another_voter_is_elected_and_the_old_head_follows_w
     status, body, _ = await ring.write(other)  # writes resume
     assert (status, body["status"]) == (200, "done") and body["run_id"].startswith(f"{new}~"), body
     await until(lambda: held(one) == held(two) == 2)
-    zero = await ring.add("n0", ids, ENTERPRISE)  # the old head, restarted: it follows whoever was elected
+    zero = await ring.add("n0", ids, cluster_ha=True)  # the old head, restarted: it follows whoever was elected
     await until(lambda: ready(ring, "n0") and zero.cluster.role == "follower" and held(zero) == 2)
     assert heads(ring) == [new]
 
@@ -110,7 +107,7 @@ async def test_a_head_out_of_touch_answers_not_committed_steps_down_and_what_it_
     assert [e["reason"] for e in seen if e["kind"] == "cluster.head"] == ["no_majority"]
     status, body, headers = await ring.write("n0")
     assert (status, body["error"]["code"], headers["Retry-After"]) == (503, "E_NO_HEAD", "2")
-    one = await ring.add("n1", ids, ENTERPRISE)  # a majority again: n0's log is the longer, so n0 is elected
+    one = await ring.add("n1", ids, cluster_ha=True)  # a majority again: n0's log is the longer, so n0 is elected
     await until(lambda: heads(ring) == ["n0"] and ready(ring, "n1") and held(one) == 2, within=20.0)
     with pytest.raises(RrotorError) as caught:
         await zero.cluster.committed(zero.cluster.raft.term - 1)  # a write of an earlier term: deposed meanwhile
@@ -130,7 +127,7 @@ async def test_promotion_under_ha_moves_the_head_only_to_an_up_to_date_voter(rin
 
 async def test_voters_are_the_first_five_and_a_learner_is_made_one_when_a_voter_leaves(nodes: Nodes):
     ids = [f"m{i}" for i in range(6)]
-    made = [nodes.make(i, ids, tier="enterprise", max_nodes=None) for i in ids]
+    made = [nodes.make(i, ids, cluster_ha=True) for i in ids]
     for c in made:
         await c.start()
     head = made[0]

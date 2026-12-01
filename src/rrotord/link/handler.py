@@ -1,4 +1,4 @@
-"""What the Cloud's messages do here: a welcome's licence key is offered (and its word on the apps kept), a call
+"""What the Cloud's messages do here: a welcome's runtime keys and its word on the apps are kept, a call
 opens a run, continue and cancel go to it, deploy, activate and remove change the versions, `app` keeps an app's
 review (an approved version activated). Every run the Cloud called answers its Results up the link; a deploy answers
 `deployed`, or an event `deploy_failed` (the protocol has no refusal of its own). Every other deploy (the API's and
@@ -18,7 +18,6 @@ from rrotord.audit import SERVER, Audit, acting
 from rrotord.catalogue import Catalogue
 from rrotord.deploy import Deployer
 from rrotord.errors import RrotorError
-from rrotord.licence import Licence
 from rrotord.link import protocol as p
 from rrotord.link.client import LinkClient
 from rrotord.programs import Programs, Version
@@ -34,18 +33,11 @@ class LinkHandler:
         programs: Programs,
         runner: Runner,
         deployer: Deployer,
-        licence: Licence | None = None,
         access: Access | None = None,
         audit: Audit | None = None,
         catalogue: Catalogue | None = None,
     ) -> None:
-        self.programs, self.runner, self.deployer, self.licence, self.access = (
-            programs,
-            runner,
-            deployer,
-            licence,
-            access,
-        )
+        self.programs, self.runner, self.deployer, self.access = programs, runner, deployer, access
         self.audit = audit
         self.catalogue = catalogue
         self.link: LinkClient | None = None
@@ -58,8 +50,7 @@ class LinkHandler:
         return self.programs.deployed()
 
     async def on_welcome(self, message: p.Welcome) -> None:
-        """The runtime keys the welcome carries are kept, and its licence key (and, release N, its legacy licence)
-        offered: a refused one is logged by the licence, never fatal."""
+        """The runtime keys the welcome carries are kept, and its word on the apps."""
         if message.keys is not None and self.access is not None:
             self.access.set_keys(message.keys)
         if message.apps is not None and self.catalogue is not None:
@@ -67,12 +58,6 @@ class LinkHandler:
             for reviewed in message.apps:
                 if reviewed.state == "approved":
                     self._activate(reviewed.program, reviewed.version)
-        if self.licence is None:
-            return
-        if message.license_key is not None:
-            self.licence.offer(message.license_key, "welcome")
-        if message.licence is not None:
-            self.licence.offer(message.licence.model_dump(), "welcome")
 
     async def on_access(self, message: p.Keys | p.Pause | p.Resume) -> None:
         """The keys changed, or the plan's hours ran out (or came back)."""

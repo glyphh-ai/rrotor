@@ -1,5 +1,5 @@
-"""A run that needs parts: refused while one is missing (never by the licence); else each is mounted read-only and on
-the program's PYTHONPATH, so the program imports from it."""
+"""A run that needs parts: refused while one is missing; else each is mounted read-only and on the program's
+PYTHONPATH, so the program imports from it."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ async def test_a_missing_part_names_itself_and_the_mod_that_brings_it(tmp_path, 
     )
 
 
-async def test_an_installed_part_is_mounted_and_importable_with_no_licence_key(tmp_path, short_dir):
+async def test_an_installed_part_is_mounted_and_importable(tmp_path, short_dir):
     env, store = _ready(tmp_path, short_dir)
     data, sha, sig = part_archive(tmp_path)
     made = store.install("tools", "1.0.0", data, sha, sig)

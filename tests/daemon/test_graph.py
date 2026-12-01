@@ -11,6 +11,7 @@ import pytest
 from rrotord.errors import BadRequest, NotFound
 from rrotord.graph import CHUNK, Graph, chunks, match, words
 
+REFUNDS = {"vars": {"amount": "int", "approved": "bool"}, "rules": ["implies(amount > 1000, approved)"]}
 ACME = {"type": "account", "key": "acme"}
 DEAL = {"type": "deal", "key": "d1"}
 
@@ -229,6 +230,27 @@ def test_a_misshapen_write_is_refused(graph, nodes, edges, why):
 def test_a_misshapen_read_is_refused(graph, call, why):
     with pytest.raises(BadRequest, match=why):
         call(graph)
+
+
+def test_a_claim_is_checked_against_the_rules_a_ruleset_node_holds_and_those_given_with_it(graph):
+    graph.upsert(nodes=[{"type": "ruleset", "key": "refunds", "title": "Refunds", "props": REFUNDS}])
+    asked = {"ruleset": "refunds", "facts": {"amount": 1200}, "claim": "approved"}
+    assert graph.do("reason", asked) == {"verdict": "proved"}
+    more = {"vars": {"vip": "bool"}, "rules": ["implies(vip, not approved)"]}
+    broken = graph.reason("refunds", **more, facts={"amount": 1200, "vip": True})
+    assert broken == {
+        "verdict": "contradiction",
+        "rules": [*REFUNDS["rules"], *more["rules"]],
+        "facts": ["amount", "vip"],
+    }
+    assert graph.reason(vars={"p": "bool"}, claim="p or not p") == {"verdict": "proved"}  # no ruleset: what is given
+    with pytest.raises(NotFound) as none:
+        graph.reason("nope", claim="approved")
+    assert none.value.code == "E_GRAPH_NODE"
+    graph.upsert(nodes=[{"type": "ruleset", "key": "bad", "props": {"vars": ["amount"], "rules": "amount > 1"}}])
+    with pytest.raises(BadRequest) as bad:
+        graph.reason("bad")
+    assert bad.value.code == "E_REASON"
 
 
 def test_text_is_cut_into_passages_at_paragraphs_and_spaces():

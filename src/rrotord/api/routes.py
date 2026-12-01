@@ -2,10 +2,9 @@
 hosted one's callers, at its one public host for a self-hosted one's. The operations themselves are in ops.py, shared
 with the MCP server (mcp.py).
 
-What changes the runtime itself, not its programs (its link's token, its parts, its licence), answers only on a local
-rrotor, to its owner's mod with the local token. A hosted or self-hosted rrotor takes those from its environment, its
-image and Glyphh (the link, the heartbeat, a licence key in GLYPHH_LICENSE_KEY or /etc/rrotor/license.key), never
-from a caller: a runtime key or a Glyphh sign-in calls and deploys programs, and is refused E_LOCAL_ONLY there."""
+What changes the runtime itself, not its programs (its link's token, its parts), answers only on a local rrotor, to
+its owner's mod with the local token. A hosted or self-hosted rrotor takes those from its environment and its image,
+never from a caller: a runtime key or a sign-in calls and deploys programs, and is refused E_LOCAL_ONLY there."""
 
 from __future__ import annotations
 
@@ -32,9 +31,8 @@ from rrotord.cluster.node import Cluster
 from rrotord.config import Config
 from rrotord.deploy import Deployer
 from rrotord.drain import Drain
-from rrotord.errors import BadRequest, Forbidden, NotFound, RrotorError, Unavailable
+from rrotord.errors import BadRequest, Forbidden, NotFound, Unavailable
 from rrotord.introspect import Introspector
-from rrotord.licence import Licence
 from rrotord.link.credentials import Credentials
 from rrotord.parts import Parts
 from rrotord.programs import Programs, Version
@@ -62,10 +60,6 @@ class LinkView(Protocol):
     def view(self) -> dict[str, Any]: ...
 
 
-class HeartbeatView(Protocol):
-    def view(self) -> dict[str, Any] | None: ...
-
-
 @dataclass(slots=True)
 class Services:
     config: Config
@@ -76,13 +70,11 @@ class Services:
     link: LinkView
     layers: Layers
     parts: Parts
-    licence: Licence
     fetch: Fetch | None = None  # downloads a part by URL; none in tests
     access: Access | None = None  # hosted: the runtime keys and the pause
     introspect: Introspector | None = None  # hosted: a Glyphh sign-in checked with the Cloud
     report: Report | None = None  # after every deploy, `deployed` up the link; none in tests without a link
-    heartbeat: HeartbeatView | None = None  # self, the link on: the last heartbeat
-    audit: Audit | None = None  # the audit events: kept (Enterprise) and read by GET /v1/audit, or logged
+    audit: Audit | None = None  # the audit events: kept, and read by GET /v1/audit
     drain: Drain | None = None  # the customer's collector and server-side logging, when either is on
     cluster: Cluster | None = None  # this node's place in its cluster; none: standalone
     gathered: ClusterAudit | None = None  # the cluster's audit store, read on its head
@@ -106,8 +98,7 @@ def local_only(mode: str, handler: Handler) -> Handler:
 
     async def refused(_: web.Request) -> web.Response:
         raise Forbidden(
-            f"A {mode} runtime takes its link token, parts and licence from its environment, its image and Glyphh, "
-            "not over the API.",
+            f"A {mode} runtime takes its link token and parts from its environment and its image, not over the API.",
             code="E_LOCAL_ONLY",
         )
 
@@ -115,14 +106,10 @@ def local_only(mode: str, handler: Handler) -> Handler:
 
 
 async def audited(s: Services, query: dict[str, Any]) -> dict[str, Any]:
-    """`GET /v1/audit` and `audit_query`: the kept audit events, Enterprise only; in a cluster, the cluster's, which
-    its head keeps (a follower asks it)."""
-    if s.audit is None or not s.audit.kept:
-        raise RrotorError(
-            "The audit log is part of the Enterprise plan; below it audit events are log lines (logger rrotor.audit).",
-            code="E_NOT_IN_PLAN",
-            status=403,
-        )
+    """`GET /v1/audit` and `audit_query`: the kept audit events; in a cluster, the cluster's, which its head keeps (a
+    follower asks it)."""
+    if s.audit is None:
+        raise Unavailable("This rrotor keeps no audit log.", code="E_AUDIT")
     c = s.cluster
     if c is not None and c.role == "follower":
         got = (await c.forward("audit", query)).get("result")
@@ -139,9 +126,6 @@ def clustered(s: Services) -> dict[str, Any]:
 
 
 def setup(app: web.Application, s: Services) -> None:
-    def licence() -> dict[str, Any]:
-        return s.licence.view()
-
     async def healthz(_: web.Request) -> web.Response:
         return web.json_response({"ok": True})
 
@@ -165,8 +149,6 @@ def setup(app: web.Application, s: Services) -> None:
                 "link": s.link.view(),
                 "sandbox": s.layers.to_json(),
                 "parts": Parts.view(s.parts.installed()),
-                "licence": licence(),
-                "heartbeat": s.heartbeat.view() if s.heartbeat is not None else None,
                 "cluster": s.cluster.short() if s.cluster is not None else {"role": "standalone"},
                 "access": s.access.view() if s.access is not None else None,
                 **drains.view(s.drain),
@@ -285,20 +267,6 @@ def setup(app: web.Application, s: Services) -> None:
     async def audit(request: web.Request) -> web.Response:
         return web.json_response(await audited(s, dict(request.query)))
 
-    async def licence_get(_: web.Request) -> web.Response:
-        return web.json_response({"licence": licence()})
-
-    async def licence_put(request: web.Request) -> web.Response:
-        """The licence key as the body (or a JSON string); release N also takes a legacy licence: {payload,
-        signature}, {token} or its offline token."""
-        text = (await request.text()).strip()
-        try:
-            sent = json.loads(text)
-        except json.JSONDecodeError:
-            sent = text
-        kept = s.licence.take(sent)
-        return web.json_response({"licence": licence(), "kept": kept})
-
     async def apps_list(_: web.Request) -> web.Response:
         return web.json_response(await ops.apps_list(s))
 
@@ -369,7 +337,7 @@ def setup(app: web.Application, s: Services) -> None:
         return web.json_response(
             {
                 "resource": f"{public_url(request, s.config.public_host)}/mcp",
-                "authorization_servers": [s.config.server.rstrip("/")],
+                "authorization_servers": [s.config.server] if s.config.server else [],
                 "scopes_supported": [SCOPE],
                 "bearer_methods_supported": ["header"],
                 "resource_name": "Glyphh runtime",
@@ -417,7 +385,5 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_post("/v1/parts", local_only(s.config.mode, part_install))
     app.router.add_delete("/v1/parts/{name}", local_only(s.config.mode, part_remove))
     app.router.add_get("/v1/audit", audit)
-    app.router.add_get("/v1/licence", licence_get)
-    app.router.add_put("/v1/licence", local_only(s.config.mode, licence_put))
     app.router.add_post("/mcp", mcp.route(s))
     work.setup(app, s)

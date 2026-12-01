@@ -10,6 +10,7 @@ channel, and nothing of the graph is in the sandbox.
     ctx.graph.search("renewal terms", types=["doc"], limit=5)                # the passages to answer from
     ctx.graph.node("account", "acme"); ctx.graph.neighbours("account", "acme", depth=2)
     ctx.graph.nodes("deal", where={"stage": "won"}); ctx.graph.schema()
+    ctx.graph.reason("approved", facts={"amount": 1200}, ruleset="refunds")  # a claim checked by proof: its verdict
 """
 
 from __future__ import annotations
@@ -198,4 +199,29 @@ class Graph:
     def schema(self) -> dict[str, Any]:
         """What the graph holds: its types (count, props, sources), its relations (from, rel, to, count), totals."""
         found: dict[str, Any] = self._call("schema")
+        return found
+
+    def reason(
+        self,
+        claim: str | None = None,
+        facts: Mapping[str, Any] | None = None,
+        ruleset: str | None = None,
+        vars: Mapping[str, Any] | None = None,
+        rules: Iterable[str] | None = None,
+    ) -> dict[str, Any]:
+        """Whether `claim` follows from rules and `facts`, by proof (a solver on rrotor, no model): `{verdict}`,
+        which is `proved`, `refuted` (with a `counterexample`), `undetermined` (an `example` and a
+        `counterexample`), `contradiction` (the `rules` and `facts` that cannot all hold), `consistent` (no claim
+        asked: the facts fit the rules) or `unknown`. The rules are those of the `ruleset` node named (its props'
+        `vars` and `rules`), with any given here added: `vars` name each variable `bool`, `int`, `real` or the list
+        of words it may be; a rule or a claim is a condition as Python writes one (`and`, `or`, `not`, comparisons,
+        `+ - *`, `implies(a, b)`, `iff(a, b)`)."""
+        found: dict[str, Any] = self._call(
+            "reason",
+            claim=claim,
+            facts=dict(facts) if facts is not None else None,
+            ruleset=ruleset,
+            vars=dict(vars) if vars is not None else None,
+            rules=list(rules) if rules is not None else None,
+        )
         return found

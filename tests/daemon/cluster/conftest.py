@@ -1,5 +1,5 @@
-"""N nodes in one event loop: each its own /data, licence key and audit store, a real listener on 127.0.0.1 with the
-mutual TLS its cluster secret derives, and the timings made short."""
+"""N nodes in one event loop: each its own /data and audit store, a real listener on 127.0.0.1 with the mutual TLS
+its cluster secret derives, and the timings made short."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import os
 import socket
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +21,6 @@ from rrotord.cluster import node as cluster_node
 from rrotord.cluster.node import Cluster
 from rrotord.cluster.raft import Timing
 from rrotord.config import Config
-from rrotord.licence import Licence
-from tests.fakes import keys
 
 SECRET = os.urandom(32)
 
@@ -41,7 +38,7 @@ def free_port() -> int:
 @pytest.fixture(autouse=True)
 def quick(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cluster_node, "BIND", "127.0.0.1")
-    for name, value in (("RETRY", 0.05), ("PING", 0.05), ("GATE", 0.05), ("HEAD_EVERY", 0.05), ("REJOIN", 0.1)):
+    for name, value in (("RETRY", 0.05), ("PING", 0.05), ("REOPEN", 0.05), ("HEAD_EVERY", 0.05), ("REJOIN", 0.1)):
         monkeypatch.setattr(cluster_node, name, value)
     monkeypatch.setattr(cluster_node, "ASKED_WITHIN", 2.0)
     monkeypatch.setattr(cluster_node, "TICK", 0.01)
@@ -75,12 +72,6 @@ def node_config(
     )
 
 
-def make_licence(data: Path, key: str | None, clock: Callable[[], datetime] | None = None) -> Licence:
-    licence = Licence(data, etc=data.parent / "etc" / "license.key", clock=clock or (lambda: datetime.now(UTC)))
-    licence.start([("GLYPHH_LICENSE_KEY", key)] if key else [])
-    return licence
-
-
 class Nodes:
     """Make nodes of one cluster (or of another, with another secret) and stop them all at the end."""
 
@@ -97,32 +88,18 @@ class Nodes:
     def peers(self, ids: list[str]) -> tuple[str, ...]:
         return tuple(f"127.0.0.1:{self.port(i)}" for i in ids)
 
-    def make(
-        self,
-        node_id: str,
-        peers: list[str],
-        key: str | None = "pro",
-        tier: str = "pro",
-        max_nodes: int | None = 3,
-        folder: str | None = None,
-        clock: Callable[[], datetime] | None = None,
-        **extra: Any,
-    ) -> Cluster:
+    def make(self, node_id: str, peers: list[str], folder: str | None = None, **extra: Any) -> Cluster:
+        """A node of the cluster; `cluster_ha=True` for one whose head is elected."""
         port = self.port(folder or node_id)
         c = node_config(self.root, node_id, port, self.peers(peers), folder, **extra)
-        if key == "pro":
-            key = keys().key(tier=tier, max_nodes=max_nodes)
-        licence = make_licence(c.data, key, clock)
-        audit = Audit(c.data / "audit", node_id, tier=lambda: licence.limits().tier)
-        cluster = Cluster(c, licence, audit, "0.1.0")
+        cluster = Cluster(c, Audit(c.data / "audit", node_id), "0.1.0")
         self.all.append(cluster)
         return cluster
 
     def again(self, old: Cluster, **changes: Any) -> Cluster:
-        """The same node restarted: its /data, its licence key, a new process."""
+        """The same node restarted: its /data, its config, a new process."""
         c = replace(old.config, **changes)
-        licence = make_licence(c.data, None, old.licence.clock)
-        cluster = Cluster(c, licence, Audit(c.data / "audit", c.node_id, tier=lambda: licence.limits().tier), "0.1.0")
+        cluster = Cluster(c, Audit(c.data / "audit", c.node_id), "0.1.0")
         self.all.append(cluster)
         return cluster
 

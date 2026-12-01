@@ -7,7 +7,7 @@ a run, and what a forwarded request does where it lands.
 - **A run lives on the node that ran it** (`<node id>~<uuid>`): its continue, cancel, status and log go there, by
   way of the head (`E_RUN_LOST`, 410, when that node is gone). `GET /v1/approvals` gathers every node's.
 - **Commit:** a write done on the head (here, or forwarded to it) is answered once committed: at once without HA
-  (on the head's disk), with HA (Enterprise) once a majority of voters hold it (503 `E_NOT_COMMITTED` after 5 s, the
+  (on the head's disk), with HA once a majority of voters hold it (503 `E_NOT_COMMITTED` after 5 s, the
   entry kept); a head deposed meanwhile answers `E_HEAD_LOST` (it may have been applied: never retried blindly);
   a request refused before anything ran answers `E_NO_HEAD`, with `Retry-After`.
 - **Read-your-writes:** a follower that forwarded a write waits (up to 2 s) until it has applied the seq the head

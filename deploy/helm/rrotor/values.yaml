@@ -13,30 +13,28 @@ pullSecrets: []
 # refuses any other Host.
 publicHost: ""
 
-# The Glyphh server.
-server: https://api.glyphh.ai
+# Only with your own server (one that speaks rrotor's link protocol): its address, http(s)://host[:port]
+# (RROTOR_SERVER). Empty, the default: no server, no link, and rrotor calls nobody.
+server: ""
 
-# "off" for an air-gapped rrotor: no link, no heartbeat, it runs on its licence key alone.
+# With a server: "off" for no link to it all the same (RROTOR_LINK). Without a server there is none either way.
 link: "on"
 
-# The runtime, from registering it on the platform (the token is shown once). Either fill these in and the chart
-# makes the Secret, or name a Secret you made yourself in existingSecret, with the keys RROTOR_RUNTIME_ID,
-# RROTOR_RUNTIME_TOKEN and, optionally, GLYPHH_LICENSE_KEY (RROTOR_LICENCE is still read).
+# The runtime. id and token are its credentials on your own server (the link's), optional and given together; they
+# matter only with `server` set. Either fill them in and the chart puts them in its Secret, or name a Secret you made
+# yourself in existingSecret, which may hold the keys RROTOR_RUNTIME_ID and RROTOR_RUNTIME_TOKEN (and
+# OTEL_EXPORTER_OTLP_HEADERS); each is read only if it is there.
 runtime:
   id: ""
   token: ""
-  # The licence key, optional: normally it arrives over the link or the heartbeat; set it for an air-gapped rrotor.
-  # Without one rrotor runs at Community's limits. Goes into the Secret as GLYPHH_LICENSE_KEY.
-  licenseKey: ""
-  # Deprecated alias of licenseKey (an earlier release's offline licence), used when licenseKey is empty.
-  licence: ""
-  # Air-gapped: the SHA-256 of each runtime key that may call it (printf %s "$KEY" | sha256sum). With the link on, the
-  # keys come down the link instead. Not secret: hashes only.
+  # Who may call it: the SHA-256 of each runtime key (a random string you make, openssl rand -hex 32; its hash,
+  # printf %s "$KEY" | sha256sum). With a server and its link on, the keys come down the link instead. Not secret:
+  # hashes only.
   keysSha256: []
 existingSecret: ""
 
 # Where rrotor's logs, metrics, traces and audit events go. By default nowhere but here: its JSON log lines on stdout
-# (the kubelet rotates them) and, on Enterprise, its audit log on its volume (/data/audit).
+# (the kubelet rotates them) and its audit log on its volume (/data/audit).
 drain:
   # Your OpenTelemetry collector, OTLP over HTTP with protobuf (OTEL_EXPORTER_OTLP_ENDPOINT), e.g.
   # http://otel-collector.observability:4318. Empty: no drain. gRPC is not offered: a collector forwards it.
@@ -61,19 +59,21 @@ drain:
   # "on": programs' inputs and results in your drain too, 4 KB each (RROTOR_LOG_PAYLOADS), never anywhere else.
   payloads: "off"
 
-# "on": the same logs, metrics, traces and audit events also go to Glyphh (RROTOR_SERVER_LOGS), so the platform can
-# show them. They then leave your cluster (never inputs, results or callers' addresses). Not with link "off".
+# "on": the same logs, metrics, traces and audit events also go to your server (RROTOR_SERVER_LOGS). They then leave
+# your cluster (never inputs, results or callers' addresses). Needs `server` set and link "on".
 serverLogs: "off"
 
-# Enterprise: days of audit log kept, and the most it may take on the volume, the oldest day deleted first.
+# Days of audit log kept, and the most it may take on the volume, the oldest day deleted first.
 audit:
   retentionDays: 90
   maxMb: 1024
 
-# A cluster (docs/self-hosting/helm.md, "A cluster"): needs a licence key with cluster sync, and at most its
-# max_nodes replicas (rrotor refuses the rest; the chart does not know the key).
+# A cluster (docs/self-hosting/helm.md, "A cluster"), of any number of replicas.
 cluster:
   enabled: false
+  # true: the cluster elects its head by a majority of voters (RROTOR_CLUSTER_HA=on; run three or more replicas, an
+  # odd number). false, the default: the head is moved by hand (rrotord cluster promote).
+  ha: false
   # The cluster secret (RROTOR_CLUSTER_SECRET): 32 or more random bytes, base64 (openssl rand -base64 32). Empty:
   # the chart makes one on install and keeps it on upgrades. Or name a Secret you made in existingSecret, with the
   # key RROTOR_CLUSTER_SECRET (and RROTOR_CLUSTER_SECRET_PREVIOUS while a new one rolls out).

@@ -41,13 +41,6 @@ class Limits(BaseModel):
     runtime_hours: int | None = None
 
 
-class Signed(BaseModel):
-    """The plan's legacy licence as the server signed it (release N still takes it, mapped to a key)."""
-
-    payload: dict[str, Any]
-    signature: str
-
-
 class Reviewed(BaseModel):
     """What the catalogue says of one of this rrotor's apps (docs/architecture.md, 5.8)."""
 
@@ -62,8 +55,6 @@ class Welcome(Message):
     type: Literal["welcome"]
     accepted: bool = True
     limits: Limits = Limits()
-    licence: Signed | None = None
-    license_key: str | None = None  # the licence key, preferred to `licence`
     keys: list[str] | None = None  # hosted: the runtime keys' SHA-256s, the whole list
     # The catalogue's whole word on this rrotor's apps (None: an older server); protocol 2 called it `artifacts`.
     apps: list[Reviewed] | None = Field(None, validation_alias=AliasChoices("apps", "artifacts"))

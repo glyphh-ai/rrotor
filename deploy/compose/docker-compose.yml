@@ -1,10 +1,10 @@
 # rrotor, self-hosted on one machine: rrotor and Caddy in front of it for HTTPS (docs/self-hosting/compose.md).
-#   cp .env.example .env   # fill in the runtime id, token and public host from the platform
+#   cp .env.example .env   # fill in the public host and the runtime keys' SHA-256s
 #   docker compose up -d
 name: rrotor
 
 # Docker keeps each container's JSON log lines, rotated: 10 MB a file, five files. Where else they go (an
-# OpenTelemetry collector, or Glyphh) is set in .env.
+# OpenTelemetry collector, or your own server) is set in .env.
 x-logging: &logging
   driver: json-file
   options:

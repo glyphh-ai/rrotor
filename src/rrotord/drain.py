@@ -12,10 +12,9 @@ over HTTP with protobuf to the customer's own collector, never through Glyphh; a
 - **Buffer and drop:** logs, metrics and traces wait in memory, `RROTOR_DRAIN_BUFFER` records per signal per
   destination, sent every 5 s in batches, a failure tried again with backoff (5 s doubling to a minute); when full
   the **oldest** are dropped, counted (`rrotor.drain.dropped`, the health) and logged at most once a minute.
-- **Audit events are never dropped** (Enterprise): each destination reads the audit store from its own cursor
+- **Audit events are never dropped:** each destination reads the audit store from its own cursor
   (`/data/audit/.cursor`, `.cursor-glyphh`) and moves it only when a batch is taken, so an endpoint down for a day
-  gets the day's events when it is back, as long as retention still holds them. Below Enterprise they are log
-  records and follow the log rule."""
+  gets the day's events when it is back, as long as retention still holds them."""
 
 from __future__ import annotations
 
@@ -280,8 +279,7 @@ class Sink:
 
 
 class Handler(logging.Handler):
-    """Every log line, as an OTLP log record, to each destination taking logs now (an audit event logged below
-    Enterprise to those taking audit)."""
+    """Every log line, as an OTLP log record, to each destination taking logs now."""
 
     def __init__(self, drain: Drain) -> None:
         super().__init__()
@@ -295,9 +293,8 @@ class Handler(logging.Handler):
         except Exception:  # noqa: BLE001  (logging's own rule: a handler never raises into the caller)
             self.handleError(record)
             return
-        signal = "audit" if record.name == "rrotor.audit" else "logs"
         for sink in self.drain.route():
-            sink.take(signal, item)
+            sink.take("logs", item)
 
 
 Place = Callable[[], tuple[str | None, str]]

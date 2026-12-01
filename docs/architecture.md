@@ -3,8 +3,10 @@
 rrotor is a local runtime for a person's programs: one headless Linux image that deploys a program by commit, runs
 each call in a sandbox with no network but the hosts it declares, and answers over REST and MCP at its own address.
 Ada models are not run here: they run in Ada Cloud, on the Glyphh server.
-This document is how its parts work and call each other. The system around it (accounts, plans, the data model,
-provisioning) is in `glyphh-ai/server`, `docs/architecture.md`; running your own is in
+rrotor is fully open: it has no licence key, no plans and no node limits, and no server it must call. With no
+`RROTOR_SERVER` set there is no link and rrotor calls nobody.
+This document is how its parts work and call each other. A server it can link to (accounts, the data model,
+provisioning: Glyphh's is in `glyphh-ai/server`, `docs/architecture.md`) is optional; running your own rrotor is in
 [`self-hosting/`](self-hosting/README.md). What is decided but not built is in [Not built yet](#not-built-yet), with its build specs in
 [`specs/`](specs/), and nowhere else.
 
@@ -15,8 +17,8 @@ provisioning) is in `glyphh-ai/server`, `docs/architecture.md`; running your own
 | **Claude** | Claude Code, the Claude apps or any MCP client. It has the runtime as a connector: it writes, deploys and calls a program with the runtime's own tools |
 | **Apps** | Anyone's software, calling the runtime's REST API with a runtime key, directly or through the SDKs (`glyphh` on PyPI, `@glyphh-ai/glyphh` on npm, both in `glyphh-ai/glyphh`) |
 | **rrotor** | This repo: the daemon `rrotord` and the program SDK `rrotor`, in the image `ghcr.io/glyphh-ai/rrotor`. One per volume |
-| **The Glyphh server** | `https://api.glyphh.ai`: provisions hosted machines, makes runtime keys and runtime tokens, signs the licence key, vouches for a Glyphh sign-in, and holds the runtime's link. Never on the data path |
-| **The platform** | `https://platform.glyphh.ai`: where a person makes and starts machines, makes runtime keys, registers a self-hosted runtime and shows its licence key |
+| **The server** | Optional: whatever `RROTOR_SERVER` names, a server that speaks the link protocol ([6](#6-the-link-protocol-3)), such as Glyphh's. It makes runtime keys and runtime tokens, vouches for a sign-in, holds the runtime's link, and provisions hosted machines. Never on the data path. There is no default: with none set, rrotor has no link and calls nobody, and its callers use runtime keys |
+| **The platform** | Optional: that server's web app, where a person makes and starts machines and makes runtime keys. Its one origin, when rrotor is told it (`RROTOR_PLATFORM_ORIGIN`), may read a rrotor from the browser ([5.11](#511-the-machines-folders), [7.1](#71-the-work-read-from-the-browser)) |
 | **Fly** | Hosts the hosted machines: one app, `*.glyphh.app`, a machine and a volume per runtime, and the doorman |
 
 One image, four modes, set by `RROTOR_MODE` at start (`rrotord/config.py`):
@@ -24,26 +26,31 @@ One image, four modes, set by `RROTOR_MODE` at start (`rrotord/config.py`):
 | Mode | Where | Reached at | Callers authenticate with |
 |---|---|---|---|
 | `hosted` | A Fly machine the server made | `https://<machine>.glyphh.app` | A runtime key or a Glyphh sign-in |
-| `self` | The owner's own machine, cluster or cloud ([12](#12-self-hosting)) | `https://<public host>`, TLS ended in front | A runtime key or a Glyphh sign-in (a key alone with the link off) |
+| `self` | The owner's own machine, cluster or cloud ([12](#12-self-hosting)) | `https://<public host>`, TLS ended in front | A runtime key; with a server and its link, a sign-in there too |
 | `doorman` | One always-on Fly machine per app | Every `*.glyphh.app` request's first hop | Nobody: it only replays ([3](#3-hosted-machines)) |
 | `local` (the default) | Any container host | `127.0.0.1:<port>` only | A local token, held as its SHA-256 (`RROTOR_LOCAL_TOKEN_SHA256`); the runtime token is handed in with `PUT /v1/runtime/token` |
 
-rrotor has no sign-in of its own and nothing to log into. It connects out to the server (the link, [6](#6-the-link-protocol-3));
-the server never connects in. A call goes from the caller to the runtime and back: nothing of Glyphh's sees its
-inputs or its answer.
+rrotor has no sign-in of its own and nothing to log into. With a server set (`RROTOR_SERVER`, in any mode) and
+`RROTOR_LINK` not `off`, it connects out to it (the link, [6](#6-the-link-protocol-3)); the server never connects
+in. With no server there is no link at all: rrotor calls nobody, and callers use runtime keys
+(`RROTOR_KEYS_SHA256`). A call goes from the caller to the runtime and back: no server sees its inputs or its
+answer. Where this document says a Glyphh sign-in, the Glyphh catalogue or the Cloud, it means the server's, and
+it needs the link: with no server there is none of it.
 
 **Glyphh-run hosting is off.** The server's `GLYPHH_HOSTING` flag (default off) decides whether it makes hosted
 machines; `hosted` and `doorman` stay in the code, used only if Glyphh turns it on ([3](#3-hosted-machines)).
-Customers run rrotor themselves, in `self` mode at their own address ([12](#12-self-hosting),
+People run rrotor themselves, in `self` mode at their own address ([12](#12-self-hosting),
 [`self-hosting/`](self-hosting/README.md)).
 
 ## 2. A program, end to end
 
 ### 2.1 Adding the runtime to Claude
 
-The person adds the runtime's address as a custom connector (Settings, Connectors), once. The runtime is an OAuth
-protected resource (RFC 9728) whose authorization server is the Glyphh server, so Claude signs the person in to
-Glyphh with one Allow click and no key.
+The person adds the runtime's address as a custom connector (Settings, Connectors), once. With a server set and its
+link on, the runtime is an OAuth protected resource (RFC 9728) whose authorization server is that server
+(`RROTOR_SERVER`), so Claude signs the person in there with one Allow click and no key. The picture and the diagram
+show Glyphh's server, at `api.glyphh.ai`. With no server the runtime names no authorization server, and a caller
+sends a runtime key.
 
 ![Adding the runtime](img/seq-connect.png)
 
@@ -72,8 +79,9 @@ sequenceDiagram
     R-->>C: programs_list, program_call, program_continue, ...
 ```
 
-An app sends a runtime key instead (`Authorization: Bearer <key>`), made on the platform's Keys page; rrotor holds
-only the keys' SHA-256s ([7](#7-the-api)).
+An app sends a runtime key instead (`Authorization: Bearer <key>`): made by the server (its platform's Keys page)
+and sent down the link, or, with no server, any random string whose SHA-256 its owner put in `RROTOR_KEYS_SHA256`.
+rrotor holds only the keys' SHA-256s ([7](#7-the-api)).
 
 ### 2.2 Build, deploy and call
 
@@ -112,10 +120,11 @@ sequenceDiagram
   commit (depth 1), checks its SHA, reads `glyphh.json` ([5.2](#52-the-manifest-glyphhjson)), makes a venv from
   `requirements.lock` (binary wheels only, with hashes: no program code runs outside the sandbox, not even a package's
   setup) and makes the version active. The REST route also takes `{bundle, commit}`, a git bundle of the commit in
-  base64, up to 64 MB. The server can deploy too, down the link, with a short-lived token from the Glyphh GitHub
+  base64, up to 64 MB. A server can deploy too, down the link, with a short-lived token from the Glyphh GitHub
   App.
-- **Every deploy is reported** up the link as `deployed`, however it was asked for, so the server records every
-  program and version on the runtime.
+- **Every deploy is reported** up the link, when there is one, as `deployed`, however it was asked for, so the
+  server records every program and version on the runtime (the diagram's two messages to the server are the
+  link's).
 - **The sample:** `examples/daily_sales/` is a program that needs no part, used to test the base end to end: it reads
   a sales export from its folder, converts the total with one declared host, asks approval for its `write` step and writes a
   ledger.
@@ -145,7 +154,7 @@ sequenceDiagram
     Note over G,F: RROTOR_MODE=hosted, RROTOR_SERVER, RROTOR_RUNTIME_ID, RROTOR_RUNTIME_TOKEN, RROTOR_PUBLIC_DOMAIN
     F->>R: boot
     R->>G: WebSocket /v1/runtime/link, hello {mode: hosted}
-    G-->>R: welcome {license_key, keys}
+    G-->>R: welcome {keys}
     Note over F,R: idle, Fly's proxy stops the machine
     P->>D: a request for machine.glyphh.app, landing on a started machine
     D-->>F: fly-replay: instance=machine
@@ -159,7 +168,7 @@ sequenceDiagram
   `rrotord/doorman.py`) answers every request that way and `/healthz` itself, so nobody's machine is woken to
   bounce someone else's request. Any other `Host` is 421 `E_HOST`. `fly-replay` carries bodies up to 1 MB.
 - **The token and the keys:** the runtime token is in the machine's environment, so nobody hands anything in. The
-  runtime keys' SHA-256s arrive in `welcome` and as `keys` whenever they change; the licence key arrives in `welcome`.
+  runtime keys' SHA-256s arrive in `welcome` and as `keys` whenever they change.
 - **In development**, `RROTOR_PUBLIC_HOST` (an ngrok name, say) is the one exact host instead, and nothing is
   replayed.
 
@@ -194,18 +203,18 @@ flowchart TB
         Runner --> Data
     end
     Callers["Claude and apps"] -- "HTTPS, Bearer" --> Gate
-    Link -- "WebSocket /v1/runtime/link" --> Server["Glyphh server"]
+    Link -- "WebSocket /v1/runtime/link" --> Server["the server (optional)"]
 ```
 
 | Piece | Job |
 |---|---|
 | **gate** | Who may call, by mode ([7](#7-the-api)); counts each request a runtime key let in |
 | **REST and MCP** | One set of operations (`api/ops.py`) behind both ([7](#7-the-api)) |
-| **link client** | Connects out, reconnects with backoff (1 s to 30 s, with jitter), replays what is not acknowledged ([6](#6-the-link-protocol-3)) |
+| **link client** | With a server set: connects out, reconnects with backoff (1 s to 30 s, with jitter), replays what is not acknowledged ([6](#6-the-link-protocol-3)). With none, or `RROTOR_LINK=off`: its state is `off` and it does nothing |
 | **program runner** | Launches each run in its sandbox, keeps a waiting run's worker up to 15 minutes, runs `end` always, counts each run's seconds |
 | **egress proxy** | A run's only network: an HTTP `CONNECT` proxy on a unix socket per run; lets through port 443 of the hosts the manifest declares when the TLS SNI matches, refuses addresses that resolve to loopback, private or link-local ranges, and records what it refuses |
 | **part store** | Checks a part's hash and signature, unpacks it, switches it in one rename ([10](#10-parts)) |
-| **logs, audit, drain** | JSON log lines naming the node and the run; audit events, kept on Enterprise; OTLP to the customer's collector and, opt-in, to Glyphh ([13](#13-logs-audit-and-drains)) |
+| **logs, audit, drain** | JSON log lines naming the node and the run; audit events, always kept on disk; OTLP to the owner's collector and, opt-in, to their server ([13](#13-logs-audit-and-drains)) |
 
 There is no s6 and no other process: everything is `rrotord` under `tini`.
 
@@ -233,10 +242,8 @@ There is no s6 and no other process: everything is `rrotord` under `tini`.
 
 | Path | What |
 |---|---|
-| `runtime.json` | The runtime's id and token (0600) |
-| `access.json` | The runtime keys' SHA-256s |
-| `licence.json`, `licence.token` | The licence key held, `{key, source}`; a key dropped in as a file (as `/etc/rrotor/license.key`) |
-| `machine-id` | A self-hosted rrotor's machine id, where the host gives none |
+| `runtime.json` | The runtime's id and token (0600), when it has them: the link's credentials |
+| `access.json` | The runtime keys' SHA-256s: `RROTOR_KEYS_SHA256` while it holds none, then the link's list |
 | `link/outbox.json` | The sequence counter and what is not yet acknowledged |
 | `programs/<name>/versions/<commit>/` | A deployed version: `src/` (the checkout), `venv/`, `version.json`; immutable |
 | `programs/<name>/active.json` | Which version is active |
@@ -248,7 +255,7 @@ There is no s6 and no other process: everything is `rrotord` under `tini`.
 | `runs/<run_id>/` | Each run's `run.json` (with its checkpoints) and `log.jsonl` |
 | `schedules.json` | Each schedule's pause, last run and last skip ([5.6](#56-schedules)) |
 | `parts/<name>/<version>/`, `parts/<name>/current` | An installed part, and the version in use |
-| `audit/<YYYY-MM-DD>.jsonl`, `audit/.cursor`, `audit/.cursor-glyphh` | Enterprise: the audit log, a file a day; how far the customer's drain and server-side logging have read it ([13](#13-logs-audit-and-drains)) |
+| `audit/<YYYY-MM-DD>.jsonl`, `audit/.cursor`, `audit/.cursor-glyphh` | The audit log, a file a day; how far the owner's drain and server-side logging have read it ([13](#13-logs-audit-and-drains)) |
 | `logging.json` | Whether server-side logging was on at the last start (turning it on or off is an audit event) |
 
 **The image** (`image/Dockerfile`): Debian 13 (trixie) slim, amd64 and arm64; `tini`, Python 3.13 (Debian's),
@@ -498,7 +505,7 @@ A program says when the runtime should call it, in its manifest; the daemon fire
   `skipped`. `POST /v1/schedules/{program}/{name}/pause` and `…/resume` (MCP `schedule_pause`, `schedule_resume`)
   keep the pause in `/data/schedules.json`, across restarts and new versions; audited `schedule.pause`,
   `schedule.resume`.
-- **In a cluster only the head fires** (or the one node an unlicensed cluster serves from). Schedules' state is the
+- **In a cluster only the head fires.** Schedules' state is the
   head's, node-local like the vault: a follower asks the head for the list and refuses a pause (503 `E_NOT_HEAD`).
 
 ### 5.7 CLIs
@@ -817,9 +824,21 @@ flowchart LR
 - **Apps on the graph:** an app whose functions read it is published with `graph: "read"` (`app_publish`), and its
   `program.py` uses `ctx.graph`; the page calls the function as the viewer ([5.8](#58-apps)). The graph is not
   divided by role: who may open the app is who may read what its functions answer.
+- **Reasoning** (`rrotord/reason.py`): `reason` checks a claim against rules and facts **by proof**, with a solver
+  (Z3, in the daemon; no model runs). `vars` name each variable `bool`, `int`, `real` or the list of words it may
+  be; a rule or the claim is a condition as Python writes one, parsed and never run (names, numbers, words in
+  quotes, `+ - *`, comparisons, `and`, `or`, `not`, `implies(a, b)`, `iff(a, b)`); `facts` give some variables their
+  value now. `ruleset` names a node of type `ruleset` whose props hold `vars` and `rules`, to which those given
+  with the call are added: a program's intent, kept in the graph. The answer is `{verdict}`: `proved`; `refuted`
+  (a `counterexample`); `undetermined` (an `example` and a `counterexample`); `contradiction` (the `rules` and
+  `facts` that cannot all hold: what an auditing program reads as drift); `consistent` (no claim: the facts fit the
+  rules, with an `example`); `unknown` (not settled in 5 seconds). At most 500 variables and 500 rules, 2,000
+  characters each; what does not read is 400 `E_REASON`, naming the rule. A read: `ctx.graph.reason(claim, facts=,
+  ruleset=, vars=, rules=)` with `"graph": "read"`, `POST /v1/graph/reason`, and the MCP tool `reason_check`. In a
+  program's tests no solver runs: `FakeGraph.reasoned` says what `ctx.graph.reason` answers.
 - **The API:** `GET /v1/graph` (the schema) and `POST /v1/graph/{op}` with the operation's arguments as the body
-  (`search`, `node`, `nodes`, `neighbours`, `upsert`, `delete`), and the MCP tools `graph_schema`, `graph_search`,
-  `graph_node`, `graph_nodes`, `graph_neighbours`, `graph_upsert`, `graph_delete` ([7](#7-the-api)), behind the same
+  (`search`, `node`, `nodes`, `neighbours`, `upsert`, `delete`, `reason`), and the MCP tools `graph_schema`,
+  `graph_search`, `graph_node`, `graph_nodes`, `graph_neighbours`, `graph_upsert`, `graph_delete`, `reason_check` ([7](#7-the-api)), behind the same
   gate as every other route. What is misshapen is 400 `E_GRAPH` with why; a node not there, 404 `E_GRAPH_NODE`. A
   write through the API is an audit event (`graph.upsert`, `graph.delete`) with its counts, never its content; a
   program's write is a line in its run's log.
@@ -1042,26 +1061,30 @@ with each `call` of `glyphh_bot`). The run then has exactly those, and nothing e
 - **The picker.** `GET /v1/folders` lists the roots (those that exist); `GET /v1/folders?under=<path>` the folders
   directly inside `under`, itself a root or inside one, by name: `{folders: [{path, name}]}`. Folders only: no
   file, no hidden folder, no symlink, at most 1,000; nothing of what is in them. The same refusals as a call's.
-- **Read by the browser itself.** The platform's page asks this rrotor, not Glyphh's server: what a listing says
+- **Read by the browser itself.** A platform's page asks this rrotor, not its server: what a listing says
   stays between the machine and the person's browser. `rrotord/api/cors.py` names the paths a page of the platform
-  may read (`/v1/folders`), `GET` only, for the platform's one origin (`RROTOR_PLATFORM_ORIGIN`, default
-  `https://platform.glyphh.ai`): the answer carries `Access-Control-Allow-Origin` for it, and the preflight is
+  may read (`/v1/folders`), `GET` only, for the platform's one origin (`RROTOR_PLATFORM_ORIGIN`; unset, the
+  default, no web origin may read it across origins): the answer carries `Access-Control-Allow-Origin` for it, and
+  the preflight is
   answered (`GET`, `Authorization`, and `Access-Control-Allow-Private-Network` for a local rrotor on loopback). No
   cookie is taken across origins. The page's bearer is the **work ticket** the work panels use
-  ([7](#7-the-api), `rrotord/ticket.py`): the server signs one for the signed-in person and this rrotor alone
-  (`POST /v1/bots/places/{id}/ticket`, ten minutes), checked on the machine without the Cloud, on a local rrotor
-  too; it opens `GET /v1/folders` and the work routes and nothing else. Every other caller (the local token, a
+  ([7.1](#71-the-work-read-from-the-browser), `rrotord/ticket.py`): the server signs one for the signed-in person
+  and this rrotor alone (Glyphh's: `POST /v1/bots/places/{id}/ticket`, ten minutes), checked on the machine without
+  the server, with the public keys in `RROTOR_TICKET_PUBLIC_KEYS` (none, the default: no ticket is taken), on a
+  local rrotor too; it opens `GET /v1/folders` and the work routes and nothing else. Every other caller (the local token, a
   runtime key, a sign-in) reads `/v1/folders` as it reads the rest.
 
 ## 6. The link: protocol 3
 
 JSON messages over the WebSocket `{RROTOR_SERVER}/v1/runtime/link` (`Authorization: Bearer <runtime token>`, never
-in a URL), one per frame, each with `type` and `id`. rrotor connects out; the server never connects in.
+in a URL), one per frame, each with `type` and `id`. rrotor connects out; the server never connects in. There is
+a link only with `RROTOR_SERVER` set (there is no default, in any mode) and `RROTOR_LINK` not `off`; the server is
+any that speaks this protocol.
 
 | Direction | `type` | Carries |
 |---|---|---|
 | up | `hello` | protocol 3 (protocol 2, rrotor 0.2.0, said `artifact` and `artifacts` where 3 says `app` and `apps`; the server takes both and answers in the names the runtime said; protocol 1 named a program `model`: the server closes a link of another protocol with 4426), rrotor's version, mode, runtime id, the versions deployed |
-| down | `welcome` | accepted; for a hosted or self-hosted runtime, the licence key (`license_key`, [9](#9-the-licence)), in release N also the legacy licence (`licence: {payload, signature}`; the key is preferred), and the runtime keys' SHA-256s (`keys`, the whole list); the catalogue's whole word on this rrotor's apps (`apps: [{program, version, state, roles}]`; protocol 2's `artifacts` is read as the same) and the org's `reviewers` (groups), [5.8](#58-apps) |
+| down | `welcome` | accepted; for a hosted or self-hosted runtime, the runtime keys' SHA-256s (`keys`, the whole list); the catalogue's whole word on this rrotor's apps (`apps: [{program, version, state, roles}]`; protocol 2's `artifacts` is read as the same) and the org's `reviewers` (groups), [5.8](#58-apps) |
 | down | `keys` | `hashes`: the whole list again, whenever a key is made, revoked or expires |
 | down | `app` | program, version, state (`draft`, `approved`, `rejected`, `retired`), roles: an app's review changed; `approved` activates the version named when this rrotor holds it ([5.8](#58-apps)); protocol 2's `artifact` is read as the same message |
 | down | `deploy`, `activate`, `remove` | program, version, commit SHA, `repo` and a short-lived `token` (null for a commit the runtime already holds) |
@@ -1095,27 +1118,29 @@ in a URL), one per frame, each with `type` and `id`. rrotor connects out; the se
 - **No secrets on the link:** the server never sets a program's secret ([5.5](#55-secrets)); an earlier server's
   `secret_set` is an unknown type, skipped like any unreadable message, and the link stays.
 - **Runs called at the runtime's address** stay on it: their results never go up the link.
-- **The link off** (`RROTOR_LINK=off`, self-hosted only) means no link, no heartbeat and no introspection.
+- **No link** (no `RROTOR_SERVER`, or `RROTOR_LINK=off`) means nothing is sent to any server: no link and no
+  introspection. The health's link state is `off`.
 
 ## 7. The API
 
 One API, REST and MCP, behind one gate (`api/gate.py`). Refusals are `{"error": {"code", "message"}}` with a
-stable code. What changes the runtime itself (`PUT /v1/runtime/token`, `POST /v1/parts`, `DELETE /v1/parts/{name}`,
-`PUT /v1/licence`) answers only on a local rrotor; hosted and self-hosted it is 403 `E_LOCAL_ONLY`, whoever calls:
-those take their token, parts and licence from their environment, their image and Glyphh. Whoever the gate lets in
+stable code. What changes the runtime itself (`PUT /v1/runtime/token`, `POST /v1/parts`, `DELETE /v1/parts/{name}`)
+answers only on a local rrotor; hosted and self-hosted it is 403 `E_LOCAL_ONLY`, whoever calls:
+those take their link token and parts from their environment and their image. Whoever the gate lets in
 is who the audit log names for what the request does, and every 401 and 403 is an audit event
 ([13](#13-logs-audit-and-drains)).
 
 **The gate, by mode:**
 
 - **Hosted and self-hosted:** `Authorization: Bearer` with a **runtime key** (its SHA-256 among those in
-  `/data/access.json`: from `RROTOR_KEYS_SHA256` at first, then the whole list from the link; every hash compared
-  in constant time) **or a Glyphh sign-in** (the server's token for this runtime's `/mcp`; rrotor asks
-  `POST /v1/runtime/introspect` with its runtime token, `rrotord/introspect.py`, and keeps the answer a minute,
-  good or bad). With the link off, only a runtime key. A hosted rrotor answers only its own address
+  `/data/access.json`: from `RROTOR_KEYS_SHA256` while that file holds none, then the whole list from the link;
+  every hash compared in constant time) **or a sign-in** (the server's token for this runtime's `/mcp`; rrotor asks
+  the server's `POST /v1/runtime/introspect` with its runtime token, `rrotord/introspect.py`, and keeps the answer a
+  minute, good or bad). With no link (no server, or `RROTOR_LINK=off`), only a runtime key. A hosted rrotor answers only its own address
   ([3](#3-hosted-machines)); a self-hosted one only `RROTOR_PUBLIC_HOST`; any other `Host` is 421 `E_HOST`.
 - **Open:** `GET /healthz`, `GET /readyz`, and `GET /.well-known/oauth-protected-resource` (and `…/mcp`): `{resource:
-  https://<address>/mcp, authorization_servers: [RROTOR_SERVER], scopes_supported: [account]}`. A refusal is 401
+  https://<address>/mcp, authorization_servers: [RROTOR_SERVER], scopes_supported: [account]}` (with no server,
+  `authorization_servers` is empty). A refusal is 401
   with `WWW-Authenticate: Bearer resource_metadata="https://<address>/.well-known/oauth-protected-resource/mcp",
   scope="account"` (and `error="invalid_token"` when a token was sent), which is how Claude finds where to sign in.
 - **Local:** `Host` must be `127.0.0.1:<port>` or `localhost:<port>`, an `Origin` other than those is refused (no
@@ -1131,9 +1156,9 @@ is who the audit log names for what the request does, and every 401 and 403 is a
 | Call | Does |
 |---|---|
 | `GET /healthz` | `{ok: true}` while the process is up |
-| `GET /readyz` | `200 {ready: true}` while this node may take traffic: standalone and up, or a cluster's member in step with its head; else `503 {ready: false, reason, code}`, the reason `joining`, `catching_up`, `refused`, `no_cluster` or `unlicensed` ([14](#14-the-cluster)) |
-| `GET /v1/cluster` | This node's cluster: `{cluster_id, node_id, role, status, head, term, commit_seq, applied_seq, tier, max_nodes, ha, members: [{node_id, address, role, voter, applied_seq, lag, last_seen, connected, version, instance, joined_at}], refused: [{node_id, at, code}], refusal}`; `{role: standalone}` with the cluster off, and the reason when the key does not allow it ([14](#14-the-cluster)) |
-| `GET /v1/health` | Version, mode, runtime id, the link's state (`no_token`, `connecting`, `online`, `backoff`, `refused`, `replaced`, `upgrade_needed`, `bad_hello`, `off`), each sandbox layer (self-hosted: `container_needs`), the parts, the licence key's view (as `GET /v1/licence`), the last heartbeat (self-hosted), how many keys it holds, runs waiting for approval, the number of programs, `cluster` (`{role: standalone}`, or the cluster's id, this node's role and status, whether it is ready, the head, the term and the members' count), `drains` (per signal: `state` (`off`, `waiting`, `ok`, `failing`), `buffered`, `dropped`, `last_export_at`) and `server_logs` (`on`, and the warning while it is) |
+| `GET /readyz` | `200 {ready: true}` while this node may take traffic: standalone and up, or a cluster's member in step with its head; else `503 {ready: false, reason, code}`, the reason `joining`, `catching_up`, `refused` or `no_cluster` ([14](#14-the-cluster)) |
+| `GET /v1/cluster` | This node's cluster: `{cluster_id, node_id, role, status, head, term, commit_seq, applied_seq, ha, members: [{node_id, address, role, voter, applied_seq, lag, last_seen, connected, version, instance, joined_at}], refused: [{node_id, at, code}], refusal}` (`ha`: whether the cluster elects its head, `RROTOR_CLUSTER_HA`); `{role: standalone}` with the cluster off ([14](#14-the-cluster)) |
+| `GET /v1/health` | Version, mode, runtime id, the link's state (`no_token`, `connecting`, `online`, `backoff`, `refused`, `replaced`, `upgrade_needed`, `bad_hello`, `off`), each sandbox layer (self-hosted: `container_needs`), the parts, how many keys it holds, runs waiting for approval, the number of programs, `cluster` (`{role: standalone}`, or the cluster's id, this node's role and status, whether it is ready, the head, the term and the members' count), `drains` (per signal: `state` (`off`, `waiting`, `ok`, `failing`), `buffered`, `dropped`, `last_export_at`) and `server_logs` (`on`, and the warning while it is) |
 | `GET /v1/programs` | Each program, its versions (number, commit, when), the active one, its functions |
 | `POST /v1/programs/deploy` | `{repo, commit, token?}` or `{bundle, commit}` ([2.2](#22-build-deploy-and-call)): `201 {program, version, commit_sha, deployed_at}` |
 | `GET /v1/programs/{name}/secrets` | `{program, secrets: [{name, declared, set}]}`: never a value ([5.5](#55-secrets)) |
@@ -1158,9 +1183,8 @@ is who the audit log names for what the request does, and every 401 and 403 is a
 | `GET /v1/runs/{id}/log` | The run's log lines |
 | `GET /v1/approvals` | Runs waiting for approval: run, program, step, prompt, when |
 | `GET /v1/parts`, `POST /v1/parts`, `DELETE /v1/parts/{name}` | The parts installed; install one (`{name, version, sha256, signature, archive \| url}`); remove one ([10](#10-parts)); installing and removing are local only |
-| `GET /v1/licence`, `PUT /v1/licence` | `{licence}`: the key held, its state and the limits that apply ([9](#9-the-licence)); hand one in as the body (release N: or a legacy `{payload, signature}`, `{token}` or offline token), `{licence, kept}`, `kept: false` when another is held; a bad one is 400 `E_LICENCE`; handing one in is local only |
-| `GET /v1/audit` | `?since&until&kind&actor&program&run_id&limit&cursor`: the audit log, newest first, `{events, cursor}` (`limit` 100, at most 1000; `cursor` null at the end); Enterprise only, 403 `E_NOT_IN_PLAN` otherwise; in a cluster, the cluster's, which its head keeps (a follower asks it) ([13](#13-logs-audit-and-drains)) |
-| `PUT /v1/runtime/token` | `{runtime_id, token}`: a runtime token handed in (a local runtime's way to get one); kept in `/data/runtime.json`, and the link reconnects with it; local only |
+| `GET /v1/audit` | `?since&until&kind&actor&program&run_id&limit&cursor`: the audit log, newest first, `{events, cursor}` (`limit` 100, at most 1000; `cursor` null at the end); in a cluster, the cluster's, which its head keeps (a follower asks it) ([13](#13-logs-audit-and-drains)) |
+| `PUT /v1/runtime/token` | `{runtime_id, token}`: a runtime token handed in (a local runtime's way to get one, for a link to its server); kept in `/data/runtime.json`, and the link reconnects with it; local only |
 
 **MCP:** `POST /mcp`, Streamable HTTP, stateless, one JSON-RPC message per POST; MCP 2026-07-28 (`server/discover`,
 each request's `_meta` naming the version) and the `initialize` revisions 2025-11-25, 2025-06-18 and 2025-03-26
@@ -1181,6 +1205,7 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 | `secrets_form` `{program}` | The secrets form ([5.5](#55-secrets)): `{program, secrets, unset, how}`, shown in the panel `ui://rrotor/secrets/1`, where the person types each value; never a value in the chat |
 | `graph_schema`, `graph_search` `{query, types?, limit?, expand?}`, `graph_node` `{type, key}`, `graph_nodes` `{type, where?, limit?, offset?}`, `graph_neighbours` `{type, key, rel?, direction?, depth?, limit?}` | The graph, read: `GET /v1/graph` and `POST /v1/graph/{op}` ([5.9](#59-the-graph)) |
 | `graph_upsert` `{nodes?, edges?}`, `graph_delete` `{nodes?, edges?}` | The graph, written directly: `POST /v1/graph/upsert`, `…/delete` |
+| `reason_check` `{claim?, facts?, ruleset?, vars?, rules?}` | A claim checked against rules and facts by proof: `POST /v1/graph/reason` → `{verdict, …}` ([5.9](#59-the-graph)) |
 | `schedules_list`, `schedule_pause` `{program, name}`, `schedule_resume` `{program, name}` | `GET /v1/schedules`; pause and resume ([5.6](#56-schedules)) |
 | `apps_list` | `GET /v1/apps` ([5.8](#58-apps)) |
 | `app_publish` `{name, title, description?, type?, roles?, files, entry?, functions?, program?, …}` | `POST /v1/apps`: what Claude made (a page, a React page, a Markdown document, a diagram, a PDF, an image) published as an app for the org's people, awaiting the catalogue's review |
@@ -1190,7 +1215,7 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 
 A refusal is a tool error carrying the API's `{error}`.
 
-A node a cluster refused (past `max_nodes`, removed), or one an unlicensed cluster does not serve from, answers 503
+A node a cluster refused (removed, another cluster's, a member's id) answers 503
 with the refusal's code to everything but `/healthz`, `/readyz`, `/v1/health` and `GET /v1/cluster`
 ([14](#14-the-cluster)).
 
@@ -1210,9 +1235,9 @@ node no longer in the cluster: 410 `E_RUN_LOST`.
 ### 7.1 The work, read from the browser
 
 A crew's work on a rrotor (the clones `glyphh_swarm` keeps, [5.10](#510-glyphhs-own-programs-bots-and-projects)) is
-looked at from Glyphh's platform: files, a preview, an editor, a diff and a terminal beside the chat. The page reads
+looked at from a platform's page: files, a preview, an editor, a diff and a terminal beside the chat. The page reads
 all of it **from this rrotor's own address, in the person's browser** (`rrotord/work.py`, `rrotord/api/work.py`).
-Glyphh's server is not on that path and keeps none of it; nothing here goes up the link.
+No server is on that path or keeps any of it; nothing here goes up the link.
 
 | Route | Answers |
 |---|---|
@@ -1223,18 +1248,20 @@ Glyphh's server is not on that path and keeps none of it; nothing here goes up t
 | `GET /v1/work/{ws}/diff?branch=&base=` | `{base, branch, files: [{path, status: added \| modified \| deleted, added, removed, binary, before, after}], truncated}`: what `branch` (with none, the working tree, its untracked files among it) changed since it left `origin/<base>` (default: the branch GitHub's HEAD is on, else `main`); both sides of each file, 200 files and 400 KB a side at most. Renames are not followed: one shows as a file deleted and a file added |
 | `GET /v1/work/{ws}/terminal?after=` | `{lines: [{n, at, kind: cmd \| out \| err \| note, text}], next, live}`: the command log of the turns taken there from line `after` on (the newest 1000), the number to ask from next, and whether a turn is at work now. **Read only**: it is a log, not a shell; nothing is run for a caller |
 
-**Who gets in.** Any bearer the gate takes (the local token, a runtime key, a Glyphh sign-in), or a **work ticket**
-(`rrotord/ticket.py`), which is how the platform's page gets in: Glyphh's server, which knows who may use the
-runtime, signs `{"kind": "work", "runtime_id", "sub", "expires_at"}` as it signs a licence key
-(`<base64url payload>.<base64url signature>`, Ed25519, checked here with the public keys the code carries:
-[9](#9-the-licence)). A ticket is good on `/v1/work` and under it, and on `GET /v1/folders`
-([5.11](#511-the-machines-folders)), and nowhere else, for this runtime only (a local rrotor's id is
-the one its link's credentials carry, `/data/runtime.json`; one with no id yet takes no ticket), until it expires;
-it is checked on the machine, without the Cloud, and the audit log names its `sub` as a sign-in. A local rrotor
+**Who gets in.** Any bearer the gate takes (the local token, a runtime key, a sign-in), or a **work ticket**
+(`rrotord/ticket.py`), which is how a platform's page gets in: the server, which knows who may use the
+runtime, signs `{"kind": "work", "runtime_id", "sub", "expires_at"}`
+(`<base64url payload>.<base64url signature>`, Ed25519 over the payload's bytes), checked here with the public keys
+this rrotor was given: `RROTOR_TICKET_PUBLIC_KEYS`, comma-separated, each the base64 of a raw 32-byte Ed25519 public
+key (one that is not is `E_CONFIG` at start). The code carries no key: with none set, the default, no ticket is
+taken. A ticket is good on `/v1/work` and under it, and on `GET /v1/folders`
+([5.11](#511-the-machines-folders)), and nowhere else, for this runtime only (the runtime's id is
+the one its link's credentials carry, `/data/runtime.json`; a rrotor with no id takes no ticket), until it expires;
+it is checked on the machine, without the server, and the audit log names its `sub` as a sign-in. A local rrotor
 still answers only on loopback.
 
-**From a page.** The platform's one origin (`RROTOR_PLATFORM_ORIGIN`, `https://platform.glyphh.ai`) may make these
-requests across origins (`rrotord/api/cors.py`): `GET` and `PUT` here (and `GET /v1/folders`), with `Authorization`
+**From a page.** The platform's one origin (`RROTOR_PLATFORM_ORIGIN`; unset, the default, no web origin) may make
+these requests across origins (`rrotord/api/cors.py`): `GET` and `PUT` here (and `GET /v1/folders`), with `Authorization`
 and `Content-Type`; the preflight is answered before the gate, on a private network too (a local rrotor on
 loopback); every answer, a refusal too, carries `Access-Control-Allow-Origin` for that origin and no other. No cookie
 crosses origins.
@@ -1251,43 +1278,23 @@ travel node to node: a follower answers 409 `E_HEAD_ONLY`, and the caller asks t
 rrotor runs no Ada models. Ada lives in Ada Cloud, one multi-tenant service on the Glyphh server. There is no Ada
 SDK, part, precedent store or precedent cap here.
 
-## 9. The licence
+## 9. Nothing is licensed
 
-rrotor runs with no key at all, as **Community** (one node, no sync); a signed **licence key**, checked on the node
-with no network request, lifts those limits to its own (`rrotord/licence_key.py`, `rrotord/licence.py`). Built as
-[`specs/licensing.md`](specs/licensing.md) sections 1 to 4 decide: the node cap is enforced at join and sync is
-gated by the key ([14](#14-the-cluster)); HA (a cluster electing its own head) is `tier: enterprise` with sync,
-shown as `ha`.
+rrotor has no licence key, no tiers and no node limits, and nothing in it calls a server to ask what it may do.
+Earlier releases read a signed key (`GLYPHH_LICENSE_KEY`, a key file, the link's `welcome`), sent a daily heartbeat
+and answered `GET /v1/licence`: all of that is gone, and a key left in the environment or on `/data` is not read.
+What a key used to gate is on for everyone:
 
-- **The plans** (the server's policy for what it signs; rrotor acts on the key's own numbers): Free $0 (1 node),
-  Pro $99/month (3), Team $299/month (10), Enterprise by contract (unlimited, HA, the audit log). Keys expire at the
-  end of the paid month and the next arrives at the heartbeat.
+- **A cluster of any number of nodes** starts with `RROTOR_CLUSTER=on` and no key ([14](#14-the-cluster)).
+- **The audit log** is always kept on disk and read by `GET /v1/audit` and `audit_query`
+  ([13](#13-logs-audit-and-drains)).
+- **Elected heads** are a setting, `RROTOR_CLUSTER_HA=on` (default `off`: manual failover with `rrotord cluster
+  promote`); `GET /v1/cluster` shows it as `ha` ([14](#14-the-cluster)).
 
-- **The key:** `<base64url payload>.<base64url signature>`, base64url without padding; Ed25519 over the payload's
-  exact bytes. The payload is UTF-8 JSON: `license_id` (UUID), `tier` (`free`, `pro`, `team`, `enterprise`),
-  `max_nodes` (≥ 1, or null), `cluster_sync_enabled`, `issued_at`, `expires_at` (RFC 3339 UTC) and `customer_id`.
-  Unknown fields are ignored; one missing or mistyped makes it bad. The server also writes `max_precedents`, Ada
-  Cloud's limit: rrotor does not read it.
-- **The public key is in the code** (`licence_key.PUBLIC_KEYS`: Glyphh's, and the next during a rotation); a key is
-  good if any of them verifies it. `RROTOR_LICENCE_PUBLIC_KEY` is no longer read: whoever sets the environment could
-  then sign their own.
-- **Where it is read:** `GLYPHH_LICENSE_KEY` (alias `RROTOR_LICENCE`), at start; `/etc/rrotor/license.key` (alias
-  `/data/licence.token`), at start, every hour and on `SIGHUP`; the heartbeat's answer and `welcome`
-  (`license_key`); `PUT /v1/licence`, local only. The key held is kept in `/data/licence.json` as `{key, source}`.
-- **Which is held:** of the good keys found, the newest `issued_at` not past grace (ties: the later `expires_at`);
-  with none within grace, the newest, so the health says what expired.
-- **Outcomes:** none: Community, logged once (`community: no licence key`). Bad: logged at error with its source at
-  every start and re-read (`licence key refused: <why>`), state `bad`, Community; never a failed start. Good: the
-  key's limits, `live`; past `expires_at` 14 days' grace (`GRACE_DAYS`, rrotor's constant) with the key's limits,
-  `grace` and `days_left`, a warning daily; past that, `expired`, Community, a warning daily.
-- **Nothing a licence does refuses a run:** a program runs with no key; the worst case is Community's limits.
-- **The legacy licence** (release N only): the server's `{payload, signature}` over canonical JSON, wherever one
-  arrives, mapped: `plan` as the tier (unknown: `free`), `max_nodes` from the plan table (Pro 3, Team 10,
-  Enterprise unlimited), `features.sync` as `cluster_sync_enabled`, `expires_at`
-  plus `grace_days` as `expires_at`; refused if it names another runtime. A key is preferred to it.
-- **`GET /v1/licence` and the health:** `{tier, community, license_id, customer_id, source, issued_at, expires_at,
-  state (live, grace, expired, bad, none), days_left, max_nodes, cluster_sync_enabled, ha}`, the limits those that
-  apply now.
+The code carries no public key of its own (`rrotord/keys.py`): a part's signature is checked with
+`RROTOR_RELEASE_PUBLIC_KEY` ([10](#10-parts)) and a work ticket's with `RROTOR_TICKET_PUBLIC_KEYS`
+([7.1](#71-the-work-read-from-the-browser)), both from the environment. The one limit a server can still set is a
+hosted runtime's pause ([6](#6-the-link-protocol-3)); a self-hosted rrotor ignores it.
 
 ## 10. Parts
 
@@ -1307,7 +1314,7 @@ carries none.
   architecture, this rrotor); it unpacks to `/data/parts/<name>/<version>/` and switches `current` in one rename, and the older
   version goes. A failed install leaves the one before.
 - **A program's parts** (`needs`) are each mounted read-only at `/opt/parts/<name>`, their `env.PYTHONPATH` folders
-  after the SDK's. A run whose part is not installed fails `E_PART_MISSING`, naming the part; no licence refuses one.
+  after the SDK's. A run whose part is not installed fails `E_PART_MISSING`, naming the part.
 
 ## 11. The image and CI
 
@@ -1317,7 +1324,7 @@ carries none.
 |---|---|
 | `checks` | ruff (lint and format), mypy strict, pytest with 100% line and branch coverage of `rrotor` and `rrotord`, the sample programs' tests, the built-in programs' tests (`programs/`, with the Glyphh SDK and the Claude Agent SDK they need; the agent's tests fake the SDK's client, so no Claude Code runs) |
 | `deploy` | Compose (the air-gapped overlay, the cluster file and the per-node file, which refuses to render without its node's settings) from `.env.example`, the Caddyfiles, `helm lint --strict` and `helm template` with each `ci/` values file (one replica, and two clusters of three), `terraform fmt -check` and `validate` for both modules and their examples (one node and a cluster). Nothing is started |
-| `image` | Builds the base (with the vendors' CLIs, their downloads checked against `image/clis.json`) and runs the sandbox tests inside it (each vendor CLI deployed as at boot and run in the sandbox; their sign-ins reach the vendors only with `RROTOR_VENDOR_SIGN_IN=1`); starts the daemon in `local` mode and checks every sandbox layer is ready; starts it self-hosted and air-gapped and checks it answers at its public host only (421 elsewhere), its link `off`; with the secret `CI_CLUSTER_LICENSE_KEY` (a key with cluster sync), brings up the three-node Compose cluster and checks every node ready, `rrotor-0` the head of three |
+| `image` | Builds the base (with the vendors' CLIs, their downloads checked against `image/clis.json`) and runs the sandbox tests inside it (each vendor CLI deployed as at boot and run in the sandbox; their sign-ins reach the vendors only with `RROTOR_VENDOR_SIGN_IN=1`); starts the daemon in `local` mode and checks every sandbox layer is ready; starts it self-hosted with no server, runtime id or token and checks it answers at its public host only (421 elsewhere), its link `off`; brings up the three-node Compose cluster, with no key, and checks every node ready, `rrotor-0` the head of three |
 | `image-hosted` (main, `PUBLISH_IMAGES=true`) | The `hosted` target with the release public key baked in: to `registry.fly.io/<FLY_RUNTIME_APP>` (amd64, which the server's machines run) and to `ghcr.io/glyphh-ai/rrotor:<version>` and `:latest` (amd64 and arm64, public) |
 
 The version is `pyproject.toml`'s; a new version is a new image tag.
@@ -1325,19 +1332,20 @@ The version is `pyproject.toml`'s; a new version is a new image tag.
 ## 12. Self-hosting
 
 A self-hosted rrotor is the published image in `self` mode on its owner's machine, cluster or cloud, one rrotor per
-volume, on HTTP `:7777` behind whatever ends TLS. It is registered on the platform (`POST /v1/runtimes/self`), which
-shows its id and token once; it links out as `hello {mode: self}` unless its link is off, and is gated as
-[7](#7-the-api) says. The packages (Docker Compose, the Helm chart, the Terraform modules), the environment, the
-container's privileges, the outbound connections, backups and upgrades are in
-[`self-hosting/`](self-hosting/README.md); where the licence key is read and the heartbeat's exact body in
-[`self-hosting/licensing.md`](self-hosting/licensing.md). A setting missing or malformed stops it at start with
-`E_CONFIG`, naming the variable.
+volume, on HTTP `:7777` behind whatever ends TLS. It needs `RROTOR_PUBLIC_HOST`, the one exact host it answers at,
+and nothing else: no licence key, no registration and no server. Its callers use runtime keys
+(`RROTOR_KEYS_SHA256`), and it is gated as [7](#7-the-api) says. The packages (Docker Compose, the Helm chart, the
+Terraform modules), the environment, the container's privileges, the outbound connections, backups and upgrades are
+in [`self-hosting/`](self-hosting/README.md). A setting missing or malformed stops it at start with `E_CONFIG`,
+naming the variable.
 
-- **The heartbeat** (`rrotord/heartbeat.py`): at boot and every 24 hours, `POST {RROTOR_SERVER}/v1/license/verify`
-  with the runtime token and exactly `{machine, licence_id, version, active_runs, node_id, cluster_id, role}`
-  (`node_id` is `RROTOR_NODE_ID`, else the hostname; `cluster_id` and `role` the cluster's and this node's, `head`
-  or `follower`, else null and `standalone` ([14](#14-the-cluster))); the answer's `license_key` is offered as a key. A failure is
-  logged and shown in the health, and tried again after a minute, doubling to an hour; it never stops rrotor.
+- **With a server of its owner's** (`RROTOR_SERVER`, and `RROTOR_LINK` not `off`): it links out as
+  `hello {mode: self}` with the runtime's id and token there, `RROTOR_RUNTIME_ID` (a UUID) and
+  `RROTOR_RUNTIME_TOKEN`. They are optional and given together (one without the other is `E_CONFIG`), and they
+  matter only with a server: they are the link's credentials. With Glyphh's server, the runtime is registered on
+  the platform (`POST /v1/runtimes/self`), which shows its id and token once.
+- **With no server** there is no link: nothing is sent anywhere, no sign-in is checked, and
+  `RROTOR_SERVER_LOGS=on` is `E_CONFIG`.
 - **What the container lacks:** when bwrap cannot start, a self-hosted rrotor reads from `/proc` what is in its way
   (its seccomp mode, its AppArmor profile, mounts over `/proc`, the user-namespace sysctl) and puts it in the
   health as `sandbox.container_needs`, one sentence each with the fix. Runs are refused until it is fixed; the API
@@ -1350,8 +1358,8 @@ container's privileges, the outbound connections, backups and upgrades are in
 
 Built as [`specs/cluster.md`](specs/cluster.md#7-logging-audit-and-drains) section 7 decides: for one node (build
 order steps 3 and 4), and for a cluster, gathered at its head (step 9).
-**Everything stays on the rrotor by default:** nothing leaves it unless the customer sets a drain or turns on
-server-side logging. The heartbeat and the link's `usage` are licensing, not telemetry, and keep their fixed fields.
+**Everything stays on the rrotor by default:** nothing leaves it unless its owner sets a drain or, with a server,
+turns on server-side logging. The link's `usage` (with a server) is not telemetry, and keeps its fixed fields.
 
 - **Log lines** (`rrotord/log.py`): JSON on stdout, `RROTOR_LOG_LEVEL`, tokens masked; every line has `at`, `level`,
   `logger`, `message` and its fields, `node_id` (and `cluster_id` and `role` in a cluster), the run's `run_id`, `program`, `version` and `function` while one is
@@ -1360,17 +1368,16 @@ server-side logging. The heartbeat and the link's `usage` are licensing, not tel
 - **Audit events** (`rrotord/audit.py`): `{id, at, node_id, cluster_id, kind, actor, client, via, …, outcome,
   seconds}`, one per `run.call`, `run.continue`, `run.cancel` (refused ones too, `outcome.status: refused` with the
   code) and `run.end`, by any route (REST, MCP, the link); `program.deploy`, `program.activate`, `program.remove`,
-  `program.deploy_failed`; `keys.changed` (counts, hashes added and removed); `licence.changed`, `licence.expired`,
-  `licence.bad`; `access.denied` (a 401 or 403, with the code); `config.server_logs`; `cluster.head`,
+  `program.deploy_failed`; `keys.changed` (counts, hashes added and removed); `access.denied` (a 401 or 403, with the code); `config.server_logs`; `cluster.head`,
   `cluster.join`, `cluster.refused` and `cluster.leave` (the node, the code or the reason, the term; on the head;
   `cluster.head` with its reason: `bootstrap`, `elected`, `promoted` by an operator, `deposed`, `no_majority`). `actor.type` is `key` (its
   SHA-256), `sign-in` (`sub` from the introspection's answer), `local`, `server` (the link), `rrotor` (its own work)
   or `anonymous` (a 401: the SHA-256 of the bearer sent, if any). `client` is the last `X-Forwarded-For` hop, else
   the connection's address; `via` is `rest`, `mcp` or `link`.
-- **Kept on Enterprise only** (the key's tier while it counts): `/data/audit/<YYYY-MM-DD>.jsonl`, each event appended
+- **Always kept, for everyone:** `/data/audit/<YYYY-MM-DD>.jsonl`, each event appended
   and fsynced; days past `RROTOR_AUDIT_RETENTION_DAYS` (90) deleted, then, past `RROTOR_AUDIT_MAX_MB` (1024), the
   oldest day first, never today's, each deletion logged. `GET /v1/audit` and `audit_query` read it backwards,
-  filtered and paged. Below Enterprise each event is a log line (`logger: rrotor.audit`) and nothing is kept.
+  filtered and paged. An event is never a log line instead.
 - **The drain** (`rrotord/drain.py`, `rrotord/otel.py`): with `OTEL_EXPORTER_OTLP_ENDPOINT` (or a per-signal
   endpoint) set, logs, metrics, traces and audit events go by OTLP over HTTP with protobuf to the customer's
   collector, through OpenTelemetry's own exporters, so `OTEL_EXPORTER_OTLP_*` mean what OpenTelemetry says;
@@ -1394,36 +1401,37 @@ server-side logging. The heartbeat and the link's `usage` are licensing, not tel
   exports it as it came, with its node's resource: one endpoint and one egress, every node's identity intact. A
   follower with no head buffers as for an endpoint that is down, the oldest dropped and counted
   (`rrotor.drain.dropped`, drain `head`); the health's `drains` say `via: head`. `node`: each node exports itself.
-  Server-side logging always goes by the head, whatever `RROTOR_DRAIN_AT`: a follower never sends to Glyphh. The
+  Server-side logging always goes by the head, whatever `RROTOR_DRAIN_AT`: a follower never sends to the server. The
   head's settings say where the cluster's signals go; the packages give every node the same. Each frame carries the
   sender's term and is fenced like the rest of a member's traffic (a lower term refused, a higher one deposing the
   head). The drain follows the head: where a node sends is decided by its role at each batch, so a head that steps
   down stops exporting and sends to the new head (buffering until it finds it), and the new head exports for all.
-- **The cluster's audit store** (Enterprise, on the head): `/data/audit/cluster/`, the same day files, retention
+- **The cluster's audit store** (on the head): `/data/audit/cluster/`, the same day files, retention
   and size, holding every member's kept events: the head's own copied in (every 5 s, and before a query), each
   follower's sent from `/data/audit/.cursor-head` in `telemetry {signal: audit, since, events: [[file, offset,
   event], …]}`. The head answers with how far it holds that node's (`through`, kept in `.through.json`) and keeps
   each event once: one sent again is skipped, and a follower ahead of the head (a store lost, a new head) goes back
   to `through` and sends again, as long as its own retention holds the files. Events are filed by the day they
   arrive, so a drain reading forward never misses one. `GET /v1/audit` and `audit_query` read it on the head, and on
-  a follower by way of the head. The head's drain exports it (with `RROTOR_DRAIN_AT=head`, and always to Glyphh) from
+  a follower by way of the head. The head's drain exports it (with `RROTOR_DRAIN_AT=head`, and always for server-side logging) from
   its own cursor, each event under its node's `service.instance.id`; with `node` each node exports its own store.
 - **Buffer and drop:** logs, metrics and traces wait in memory, `RROTOR_DRAIN_BUFFER` (10,000) per signal per
   destination, sent every 5 s in batches of 512, a failure tried again after 10 s doubling to a minute; past the
   buffer the oldest go, counted (`rrotor.drain.dropped`, the health) and logged at most once a minute. Audit events
   are never dropped: each destination reads `/data/audit` from its own cursor and moves it only when a batch is
-  taken. Below Enterprise they are log records and follow the log rule.
-- **Server-side logging** (`RROTOR_SERVER_LOGS=on`, `E_CONFIG` with the link off): the same four signals also go to
+  taken.
+- **Server-side logging** (`RROTOR_SERVER_LOGS=on`; `E_CONFIG` with no server or with the link off): the same four
+  signals also go to
   `{RROTOR_SERVER}/v1/otlp/v1/{logs,metrics,traces}`, OTLP protobuf, gzipped, with the runtime token, and never the
   customer's OTLP headers or certificates. rrotor logs at every start, and the health shows: "Server-side logging is
-  on: this rrotor's logs, metrics, traces and audit events are sent to Glyphh (api.glyphh.ai) and leave your
+  on: this rrotor's logs, metrics, traces and audit events are sent to Glyphh (`<the server's host>`) and leave your
   infrastructure. Set RROTOR_SERVER_LOGS=off to keep them here." Turning it on or off is an audit event. In a
-  cluster the head sends it for every node. The server keeps what it receives for 7 days and shows it on the
+  cluster the head sends it for every node. Glyphh's server keeps what it receives for 7 days and shows it on the
   platform's Settings → Logs (`glyphh-ai/server`).
 - **Redaction:** never in a log line, audit event, span or metric: a program's inputs or outputs, `ctx.log`'s fields,
   secrets, tokens or keys (keys as SHA-256 only), request bodies; a drain sends each line exactly as stdout masks it.
   `RROTOR_LOG_PAYLOADS=on` adds inputs and `Result.data` (4 KB each) to the `rrotor.function` span and the kept
-  `run.end` event, for the customer's drain only: before anything goes to Glyphh, `client`, `inputs`, `data`,
+  `run.end` event, for the customer's drain only: before anything goes to the server, `client`, `inputs`, `data`,
   `rrotor.inputs` and `rrotor.data` are stripped.
 
 ## 14. The cluster
@@ -1431,30 +1439,15 @@ server-side logging. The heartbeat and the link's `usage` are licensing, not tel
 Built as [`specs/cluster.md`](specs/cluster.md) build order steps 5 to 10 decide: membership, replication, manual
 failover and elected heads (`rrotord/cluster/`), the cluster's drain and audit store at the head
 ([13](#13-logs-audit-and-drains)), and the packages that run it. Several self-hosted rrotors of one runtime find and authenticate each other, one
-makes the cluster and is its **head**, the rest join it as **followers** up to the key's `max_nodes`. The head is the
-single writer of what syncs (the deployed versions, the runtime keys, the licence key, the members) and ships it to
+makes the cluster and is its **head**, the rest join it as **followers**, however many. The head is the
+single writer of what syncs (the deployed versions, the runtime keys, the members) and ships it to
 every follower as one ordered log. No program's state replicates: a program with data keeps it in its data folder on the
 head, and every call of it runs there. Followers run the reads of programs without data themselves and forward every
 write to the head.
 
-- **On, and gated by the key:** `RROTOR_CLUSTER=on` (a self-hosted rrotor only) starts the cluster's transport only
-  while the licence key held has `cluster_sync_enabled`. Under Community, or a key without it, the listener never
-  starts: rrotor logs `cluster synchronisation disabled under the Community licence` (or `under this licence`) at
-  warning.
-- **An unlicensed cluster serves from one node, never from divergent copies.** Without sync each node would keep its
-  own versions, keys and data behind the one load balancer, and an answer would depend on the node it reached. So with the cluster on
-  and no key that allows sync (none, Free, a key without `cluster_sync_enabled`, or past grace) exactly one node
-  serves, the **designated head**: the cluster's head as the node last knew it; else `RROTOR_CLUSTER_HEAD`; else the
-  lowest node id among the peers (an address's host or its first label; an IP address stands for itself, matched
-  against the node's advertised address). Every other node is `unlicensed`: `/readyz` 503 `{reason: "unlicensed",
-  code: "E_LICENCE_CLUSTER"}`, so the load balancer leaves it out; everything but `/healthz`, `/readyz`,
-  `/v1/health` and `GET /v1/cluster` 503 `E_LICENCE_CLUSTER`, "This cluster has no licence key with sync: only
-  `<head>` serves; add a Pro, Team or Enterprise key."; its link down (one link per runtime); its `/data` kept;
-  logged at error once. The health's `cluster` and `GET /v1/cluster` show `status` (`standalone` or `unlicensed`)
-  and `serving`, the node that serves. The listener still never starts. The gate is looked at every 10 seconds and on
-  every licence change, and while it is closed the key files are read again each time (when their text changed): a
-  key with sync dropped in clusters the nodes within seconds, from where their logs stand. A head whose key stops
-  allowing sync runs on standalone and tells its followers, which become `unlicensed` at once.
+- **On, with no key:** `RROTOR_CLUSTER=on` (a self-hosted rrotor only) starts the cluster's transport with the node:
+  its listener, then its membership. Nothing gates it, and no number of nodes is too many. A listener that cannot
+  start (its port taken) is logged (`cluster: the transport could not start`) and tried again every 10 seconds.
 - **The transport** (`cluster/transport.py`): a WebSocket on aiohttp on its own listener, `RROTOR_CLUSTER_PORT`
   (7778), never the API's port and never behind the public load balancer. JSON frames with `type` and `id`; a
   request (`hello`, `join`, `ping`, `command`) is answered by an `answer` with its id, `ok` or an `error {code,
@@ -1479,13 +1472,13 @@ write to the head.
   every address has answered, makes it: a new `cluster_id`, term 1, itself head (`cluster.head`). The others wait
   (`no_cluster`); a node that has heard of a cluster never makes one. With a peer down at the very first start and
   no head named, nobody makes it until that peer answers.
-- **Joining, and `max_nodes`:** a node that hears of a head asks it to join. The head admits it unless the cluster
-  already has the key's `max_nodes` members (`E_CLUSTER_FULL`), a connected member has its id
+- **Joining:** a node that hears of a head asks it to join. The head admits it, however many members there are,
+  unless a connected member has its id
   (`E_CLUSTER_NODE_ID`; a member that is not connected and comes back with a new disk takes its place), it belongs
   to another cluster (`E_CLUSTER_ID`), or it left and was not asked back (`E_CLUSTER_LEFT`). A refusal is logged and
   audited (`cluster.refused`) on the head and logged at error on the node, which keeps its `/data`, answers 503
-  with the code to everything but `/healthz` and `/readyz`, and asks again every minute. A member that reconnects
-  (a restart, a lost connection) is let back in without counting again. A follower pings its head every 5
+  with the code to everything but `/healthz`, `/readyz`, `/v1/health` and `GET /v1/cluster`, and asks again every
+  minute. A member that reconnects (a restart, a lost connection) is let back in. A follower pings its head every 5
   seconds and is told how far each member is; while the head is away it keeps serving and asks again.
 - **Leaving:** `rrotord cluster leave <node>` and `rrotord cluster join` (`cluster/command.py`), run on a node
   (`docker compose exec`, `kubectl exec`), authenticated by the cluster secret: the command makes its own leaf from
@@ -1493,9 +1486,7 @@ write to the head.
   told (`removed`, `E_CLUSTER_LEFT`) and does not ask again until `rrotord cluster join` is run on it. The head
   cannot leave (`E_CLUSTER_HEAD`: promote another node first). Not on the API, so no runtime key can change the
   cluster. A member unseen for `RROTOR_CLUSTER_EVICT_AFTER` (24 hours) is removed by the head, and may join again
-  when it is back. A key with a smaller `max_nodes` makes the head remove the members joined last (never itself),
-  one at a time, until the cluster fits; they become refused (`E_CLUSTER_FULL`). Each removal is `cluster.leave`
-  with its reason.
+  when it is back. Each removal is `cluster.leave` with its reason.
 - **Membership is in the log** (`cluster/raft.py`): the head commits a `member` entry for each node it admits,
   removes or evicts, and for a member whose address, version or instance changed, each carrying the members after
   it in order of joining, each a **voter** (the first five) or a **learner**; a node takes the members as soon as it
@@ -1516,7 +1507,7 @@ write to the head.
   writing runs in flight fail `E_HEAD_LOST`, and it marks itself `stale`, so it takes the new head's snapshot before it
   follows: what it wrote that nobody else holds, logged or not, is discarded. A head takes over with a `head` entry
   in its term, and applies all its log holds before it writes.
-- **Elected heads, Enterprise (HA)** (`ha` in the licence: Enterprise with sync; `GET /v1/cluster` shows it): the
+- **Elected heads (HA)** (`RROTOR_CLUSTER_HA=on`; default `off`; `GET /v1/cluster` shows it as `ha`): the
   first five members by join are **voters**, the rest **learners** that follow and never count or stand. A voter
   that hears nothing from a head for its election timeout (1.5 to 3 s, randomised; the head's appends are heartbeats
   every 250 ms, and a follower taking a snapshot or entries is hearing from it) stands: the next term, its own vote,
@@ -1528,9 +1519,11 @@ write to the head.
   before anyone else can be elected, so a partition's minority serves reads and refuses writes. While there is no
   head, writes are 503 `E_NO_HEAD` with `Retry-After: 2`. An elected head restarted does not lead again: it follows
   whoever is elected, taking its snapshot first. Followers apply only what is committed. `promote` still moves the
-  head, to a voter whose log is as up to date as a majority's; `--force` is refused (`E_CLUSTER_HA`). An Enterprise
-  cluster of two nodes behaves like Pro (no majority survives a loss): three or more voters, an odd number.
-- **Manual failover, Pro and Team** (`rrotord cluster promote <node> [--force] [--yes]`, `cluster/command.py`): on
+  head, to a voter whose log is as up to date as a majority's; `--force` is refused (`E_CLUSTER_HA`). With HA on, a
+  cluster of two nodes elects nothing when one is lost (no majority survives a loss): three or more voters, an odd
+  number.
+- **Manual failover** (`RROTOR_CLUSTER_HA=off`, the default; `rrotord cluster promote <node> [--force] [--yes]`,
+  `cluster/command.py`): on
   any node, passed to the node named. It asks every member who it is (term, last seq, last term) and shows each one's
   lag behind the longest log; it refuses with fewer than a majority of members reachable (`E_CLUSTER_QUORUM`), a node
   behind another reachable one (`E_CLUSTER_LAG`, unless `--force`: the writes it lacks are lost), and a head that
@@ -1542,10 +1535,10 @@ write to the head.
   head that answers steps down when asked for its vote, so a promotion is also how the head is moved. A head
   restarted leads again in its term unless a member it reaches knows a higher one.
 - **What the rest of rrotor sees:** `GET /readyz`, `GET /v1/cluster`, MCP's `cluster_status` and the health's
-  `cluster` ([7](#7-the-api)); the heartbeat's `cluster_id` and `role` ([12](#12-self-hosting)); `cluster_id` and
+  `cluster` ([7](#7-the-api)); the link's `hello`, which names the node, its cluster and its role; `cluster_id` and
   `role` on every log line and `cluster_id` on every audit event, and the drain's resource
   ([13](#13-logs-audit-and-drains)).
-- **Schedules fire on the head only** ([5.6](#56-schedules)), and the node an unlicensed cluster serves from; a
+- **Schedules fire on the head only** ([5.6](#56-schedules)); a
   follower fires none, and a node made head counts from the moment it leads (nothing missed is replayed). Their
   pauses and last results are in the head's `/data/schedules.json`, node-local like the vault.
 - **Which calls write** (`manifest.py`): each function's `"writes"`, default the program's `data`. Every call of a
@@ -1565,8 +1558,10 @@ write to the head.
   node's. A follower with no head answers writes 503 `E_NO_HEAD` and serves reads.
 - **The log** (`cluster/log.py`): `/data/cluster/log/` on every node, JSON-line segments named by their first seq,
   each entry `{seq, term, kind, ...}`: `deploy {program, version, commit_sha, manifest}` (any version made
-  active, by the API, MCP or the link), `remove`, `keys {hashes}`, `licence {key}`, `member {op, node, members}`,
-  `head {node}` (a `rows` entry, an earlier release's Ada store changes, applies as nothing). Committed once on the head's disk (fsynced): Pro and Team. Kept until every member has applied it,
+  active, by the API, MCP or the link), `remove`, `keys {hashes}`, `member {op, node, members}`,
+  `head {node}` (a `rows` or a `licence` entry, an earlier release's Ada store changes or licence key, applies as
+  nothing). Without HA an entry is committed once on the head's disk (fsynced); with HA, once a majority of voters
+  hold it. Kept until every member has applied it,
   and never past `RROTOR_CLUSTER_LOG_KEEP` (the oldest segments go; the newest stays; `base` keeps the seq and term
   of the last one gone). Each entry's term is known (runs of one term, read again at start), and a tail that
   diverged from the head's is dropped (`truncate`).
@@ -1576,11 +1571,10 @@ write to the head.
   an entry that conflicts is dropped with all after it, unless it was applied, when it asks for a snapshot. It
   applies what is committed in order: `deploy` by fetching the
   version's `src/` and `venv/` from the head as a tar (no GitHub or PyPI on a follower; a head of another
-  architecture is refused, `E_CLUSTER_ARCH`), `remove`, `keys` into the access list, `licence` offered to its own
-  licence, which checks the signature itself. `applied_seq` is kept in `cluster/state.json`. An entry that does not
+  architecture is refused, `E_CLUSTER_ARCH`), `remove`, `keys` into the access list. `applied_seq` is kept in `cluster/state.json`. An entry that does not
   apply stops the applying there, logged, and the node is not ready until it does.
 - **Snapshots and catch-up:** a new node, or one behind what the head's log still holds, is sent `snapshot`: it
-  fetches one tar (every version, the keys, the licence key, the members, the seq it stands at), installs it, and
+  fetches one tar (every version, the keys, the members, the seq it stands at), installs it, and
   its log
   starts after that seq. A member that comes back within the log catches up from the log. A follower is
   `catching_up` (`/readyz` 503) until it has applied what the head had committed, and again once behind it for
@@ -1589,11 +1583,12 @@ write to the head.
   it forwarded, and `Rrotor-Min-Seq` ([7](#7-the-api)). `commit_seq` and `applied_seq` in `GET /v1/cluster` are
   real, and each member's `applied_seq` and `lag` are what it last acknowledged.
 - **The head's other jobs:** it exports the cluster's drain and keeps the cluster's audit store
-  ([13](#13-logs-audit-and-drains)); only the head opens the runtime's link (a follower's stays `follower`, and closes if
-  it was up when it became one); its `hello` names the node, its cluster and its role. Each follower's ping carries
-  its runtime keys' calls since the last one, which the head adds to its own: its `usage` is the cluster's. Every
-  node still heartbeats.
-- **The packages** (`deploy/`, [`self-hosting/`](self-hosting/README.md#a-cluster)): Helm's `cluster.enabled` and
+  ([13](#13-logs-audit-and-drains)); with a server set, only the head opens the runtime's link (a follower's stays
+  `follower`, and closes if it was up when it became one); its `hello` names the node, its cluster and its role.
+  Each follower's ping carries its runtime keys' calls since the last one, which the head adds to its own: its
+  `usage` is the cluster's. No node sends anything else to a server.
+- **The packages** (`deploy/`, [`self-hosting/`](self-hosting/README.md#a-cluster)), each with its switch for
+  `RROTOR_CLUSTER_HA` (Helm's `cluster.ha`, Terraform's `cluster_ha`, Compose's `.env`): Helm's `cluster.enabled` and
   `replicas` (a Parallel StatefulSet, `RROTOR_NODE_ID` from the pod name, `RROTOR_CLUSTER_DNS` at the headless
   Service with port 7778 and `publishNotReadyAddresses`, the advertised address the pod's name under it, the head
   `<name>-0`, the secret made once and kept with `lookup` or `cluster.existingSecret`, readiness on `/readyz`, a

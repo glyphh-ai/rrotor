@@ -1,9 +1,9 @@
 # rrotor with Helm
 
 One rrotor per release: a StatefulSet of **one** replica with its own volume for `/data`, a Service, an Ingress at
-your public host, and a Secret for the runtime's token. It is one box, and the chart refuses more replicas, unless
-you make it a [cluster](#a-cluster): `replicas` nodes of the one runtime behind the same Service and Ingress. There
-is no autoscaling. For a second rrotor, register a second runtime and install a second release. The chart is
+your public host, and a Secret for the runtime's token when you give one. It is one box, and the chart refuses more
+replicas, unless you make it a [cluster](#a-cluster): `replicas` nodes of the one runtime behind the same Service and
+Ingress. There is no autoscaling. For a second rrotor, install a second release. The chart is
 `deploy/helm/rrotor/`.
 
 ## What the cluster must allow
@@ -48,25 +48,29 @@ and AKS, node groups that meet the points above. If the pod is admitted but the 
 
 ## Install
 
-Register the runtime on the platform (Getting started, Helm) for the runtime id and token, then:
+Make a runtime key for each caller (`openssl rand -hex 32`) and take its SHA-256
+(`printf %s "$KEY" | sha256sum`), then:
 
 ```sh
 helm install rrotor deploy/helm/rrotor -n rrotor \
   --set publicHost=rrotor.acme.com \
-  --set runtime.id=<runtime id> \
-  --set runtime.token=<runtime token> \
+  --set 'runtime.keysSha256={<SHA-256 of a runtime key>}' \
   --set ingress.className=nginx \
   --set ingress.certManagerClusterIssuer=letsencrypt
 ```
 
-The notes print the connector, `https://rrotor.acme.com/mcp`. Point the host's DNS at the Ingress's address.
+The notes print the connector, `https://rrotor.acme.com/mcp`. Point the host's DNS at the Ingress's address. No
+licence key, no account and no server are needed.
 
-To keep the token out of Helm's values, make the Secret yourself and name it:
+**With your own server** ([README](README.md#with-your-own-server)), add `--set server=https://<your server>` and
+the runtime's id and token there (`runtime.id`, `runtime.token`, together). To keep the token out of Helm's values,
+make the Secret yourself and name it:
 
 ```sh
 kubectl -n rrotor create secret generic rrotor-runtime \
   --from-literal=RROTOR_RUNTIME_ID=<runtime id> --from-literal=RROTOR_RUNTIME_TOKEN=<runtime token>
-helm install rrotor deploy/helm/rrotor -n rrotor --set publicHost=rrotor.acme.com --set existingSecret=rrotor-runtime
+helm install rrotor deploy/helm/rrotor -n rrotor --set publicHost=rrotor.acme.com \
+  --set server=https://<your server> --set existingSecret=rrotor-runtime
 ```
 
 ## Values
@@ -74,14 +78,13 @@ helm install rrotor deploy/helm/rrotor -n rrotor --set publicHost=rrotor.acme.co
 | Value | Default | What |
 |---|---|---|
 | `publicHost` | (required) | The exact host rrotor answers at |
-| `runtime.id`, `runtime.token` | | The runtime, unless `existingSecret` is set |
-| `runtime.licenseKey` | | The licence key, optional (air-gapped; normally it arrives over the link or heartbeat), into the Secret as `GLYPHH_LICENSE_KEY`; `runtime.licence` is its old alias |
-| `runtime.keysSha256` | `[]` | Air-gapped: the SHA-256 of each runtime key that may call it; with the link on, the keys come down the link |
-| `existingSecret` | | A Secret with `RROTOR_RUNTIME_ID`, `RROTOR_RUNTIME_TOKEN` and optionally `GLYPHH_LICENSE_KEY` (`RROTOR_LICENCE` is still read) |
+| `runtime.keysSha256` | `[]` | The SHA-256 of each runtime key that may call it (`RROTOR_KEYS_SHA256`); with a server and its link, the keys come down the link |
+| `server` | | Your own server (`RROTOR_SERVER`). Empty: no server, no link, and rrotor calls nobody |
+| `runtime.id`, `runtime.token` | | Only with a server: the runtime's id and token there, optional, given together, into the chart's Secret (unless `existingSecret` is set) |
+| `existingSecret` | | A Secret of yours that may hold `RROTOR_RUNTIME_ID`, `RROTOR_RUNTIME_TOKEN` and `OTEL_EXPORTER_OTLP_HEADERS`; each is read only if it is there |
+| `link` | `on` | With a server: `off` for no link to it (`RROTOR_LINK`) |
 | `image.repository`, `image.tag` | `ghcr.io/glyphh-ai/rrotor`, the chart's `appVersion` | The image |
 | `pullSecrets` | `[]` | Image pull secrets, for a mirror |
-| `server` | `https://api.glyphh.ai` | The Glyphh server |
-| `link` | `on` | `off` for air-gapped |
 | `size` | `small` | `small`: 1 CPU (shared: 250m requested), 1 GiB, 3 GiB disk; `medium`: 2 CPU, 4 GiB, 10 GiB; `large`: 2 CPU, 8 GiB, 20 GiB |
 | `resources` | | Requests and limits, replacing the preset's |
 | `persistence.storageClass`, `persistence.size` | the default class, the preset's size | The volume for `/data` (`ReadWriteOnce`) |
@@ -91,6 +94,7 @@ helm install rrotor deploy/helm/rrotor -n rrotor --set publicHost=rrotor.acme.co
 | `ingress.annotations` | | More annotations, for your controller |
 | `podDisruptionBudget.enabled` | `false` | One replica: `minAvailable: 1`, a node drain then waits until you move rrotor by hand. A cluster always has `maxUnavailable: 1` |
 | `cluster.enabled`, `replicas` | `false`, 3 | A cluster of `replicas` nodes ([below](#a-cluster)); without it, one replica |
+| `cluster.ha` | `false` | `RROTOR_CLUSTER_HA`: `true`, the cluster elects its head by a majority of voters; `false`, the head is moved by hand (`rrotord cluster promote`) |
 | `cluster.secret`, `cluster.secretPrevious` | made on install | `RROTOR_CLUSTER_SECRET` (and `_PREVIOUS` while one rolls out), into the Secret `<release>-rrotor-cluster` |
 | `cluster.existingSecret` | | A Secret of yours with `RROTOR_CLUSTER_SECRET` (and optionally `RROTOR_CLUSTER_SECRET_PREVIOUS`) |
 | `cluster.head` | `<release>-rrotor-0` | `RROTOR_CLUSTER_HEAD`: the pod that makes the cluster the first time |
@@ -105,8 +109,8 @@ helm install rrotor deploy/helm/rrotor -n rrotor --set publicHost=rrotor.acme.co
 | `drain.signals`, `drain.buffer` | `logs,metrics,traces,audit`, `10000` | `RROTOR_DRAIN_SIGNALS`, `RROTOR_DRAIN_BUFFER` |
 | `drain.at` | `head` | `RROTOR_DRAIN_AT`: in a cluster, `head` sends every pod's signals by the head (one egress, from the head's pod); `node`, each pod exports itself |
 | `drain.payloads` | `off` | `RROTOR_LOG_PAYLOADS`: inputs and results in your drain |
-| `serverLogs` | `off` | `RROTOR_SERVER_LOGS`: the same signals to Glyphh too; the chart refuses it with `link: "off"` |
-| `audit.retentionDays`, `audit.maxMb` | `90`, `1024` | The audit log (Enterprise) on the volume ([Logs, audit and drains](README.md#logs-audit-and-drains)) |
+| `serverLogs` | `off` | `RROTOR_SERVER_LOGS`: the same signals to your server too; the chart refuses it without `server`, or with `link: "off"` |
+| `audit.retentionDays`, `audit.maxMb` | `90`, `1024` | The audit log on the volume ([Logs, audit and drains](README.md#logs-audit-and-drains)) |
 | `extraEnv` | | More environment, e.g. `RROTOR_LOG_LEVEL` |
 
 The probes check `/healthz` (startup, liveness) and `/readyz` (readiness: 200 while the pod may take traffic) and
@@ -119,19 +123,24 @@ must end TLS for the public host and pass `Host` through.
 
 ## A cluster
 
-Several nodes of one runtime ([README, A cluster](README.md#a-cluster)), for a licence key with cluster sync:
+Several nodes of one runtime ([README, A cluster](README.md#a-cluster)), of any number, with no key:
 
 ```sh
-helm install rrotor deploy/helm/rrotor -n rrotor --set publicHost=rrotor.acme.com --set existingSecret=rrotor-runtime \
-  --set cluster.enabled=true --set replicas=3
+helm install rrotor deploy/helm/rrotor -n rrotor --set publicHost=rrotor.acme.com \
+  --set 'runtime.keysSha256={<SHA-256 of a runtime key>}' \
+  --set cluster.enabled=true --set replicas=3 --set cluster.ha=true
 ```
+
+- **The head:** with `cluster.ha=true` the pods elect it, and another voter takes over when it is lost; with
+  `false`, the default, it stays `rrotor-0` until you move it (`rrotord cluster promote`,
+  [README](README.md#manual-failover-rrotor_cluster_haoff)).
 
 - **The pods** `rrotor-0..2` start together (`podManagementPolicy: Parallel`), each with its own claim
   (`data-rrotor-<n>`), spread across machines and zones where the scheduler can. `RROTOR_NODE_ID` is the pod's
   name; the nodes find each other at the headless Service (`RROTOR_CLUSTER_DNS`), which carries port 7778 and lists
   pods before they are ready. `rrotor-0` makes the cluster and is its head.
 - **Traffic:** the Service and the Ingress reach the ready pods only: `/readyz` keeps a pod joining, catching up or
-  refused (past the key's `max_nodes`, which the chart does not know) out.
+  refused out.
 - **The secret** is made on install and kept across upgrades (`lookup`), and kept when the release is uninstalled;
   or bring your own in `cluster.existingSecret`. To roll it: the new one in `cluster.secret`, the old in
   `cluster.secretPrevious`, upgrade, then drop the old.
@@ -144,9 +153,10 @@ helm install rrotor deploy/helm/rrotor -n rrotor --set publicHost=rrotor.acme.co
 
 ## Air-gapped
 
-Mirror the image into your registry (`image.repository`, `image.tag`, `pullSecrets`), take the licence key from
-the platform, and install with `link=off` and the key in the Secret (`runtime.licenseKey`, or `GLYPHH_LICENSE_KEY` in
-`existingSecret`). The certificate comes from your own issuer or a TLS Secret you make (`ingress.tls.secretName`).
+rrotor itself needs nothing from outside: with no `server` it has no link and calls nobody, so the default install
+is the air-gapped one. Mirror the image into your registry (`image.repository`, `image.tag`, `pullSecrets`) and give
+the runtime keys' hashes (`runtime.keysSha256`). The certificate comes from your own issuer or a TLS Secret you make
+(`ingress.tls.secretName`).
 
 ## Upgrade, back up, remove
 
@@ -159,4 +169,4 @@ the platform, and install with `link=off` and the key in the Secret (`runtime.li
   (`kubectl -n rrotor scale statefulset/rrotor --replicas=0`, the one time you scale it) and copy the volume
   ([README, Backups](README.md#backups)), then `--replicas=1` again.
 - **Remove:** `helm uninstall rrotor -n rrotor` keeps the claim, and so `/data`; delete `data-rrotor-0` to remove
-  it. Delete the runtime on the platform when you are done with it.
+  it.

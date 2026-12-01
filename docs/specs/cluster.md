@@ -3,13 +3,16 @@
 Status: decided 2026-10-19; build order steps 5 to 10 built (the skeleton, replication, manual failover with
 membership in the log, elected heads, the aggregate drain, the packages), as
 [architecture](../architecture.md#14-the-cluster) sections 13 and 14 describe. Today a self-hosted rrotor is one box ([architecture](../architecture.md));
-this is how several become one runtime, and how what they log reaches the customer. The licence key and its caps,
-which gate all of this, are [licensing.md](licensing.md).
+this is how several become one runtime, and how what they log reaches the customer. Nothing gates it: there is no
+licence key, no tier and no limit on the nodes (decided 2026-12: the licence key, its caps and the heartbeat this
+spec once leaned on are removed; elected heads, once a tier's, are the setting `RROTOR_CLUSTER_HA`, and the audit
+log is kept for everyone).
 
 The rules it keeps: the customer runs every node (Compose on a VM, Helm on Kubernetes behind a load balancer,
-Terraform); Glyphh hosts nothing, relays nothing and gives no DNS name; the server is never on the data path and
-sees nodes only through the link and the heartbeat; telemetry, audit and logs stay on the rrotor unless the
-customer sends them somewhere.
+Terraform); Glyphh hosts nothing, relays nothing and gives no DNS name; a server is optional (`RROTOR_SERVER`, the
+customer's own: without one there is no link and rrotor calls nobody), never on the data path, and sees the cluster
+only through the head's link; telemetry, audit and logs stay on the rrotor unless the customer sends them
+somewhere.
 
 ## 1. The shape
 
@@ -37,13 +40,12 @@ flowchart LR
         F2 -. "telemetry" .-> H
     end
     H -- "OTLP: logs, metrics, traces, audit" --> Col["the customer's collector"]
-    H -. "opt-in server-side logging" .-> G["Glyphh server"]
-    H -- "the link; heartbeat" --> G
-    F1 -- "heartbeat" --> G
-    F2 -- "heartbeat" --> G
+    H -. "opt-in server-side logging" .-> G["the customer's server (optional)"]
+    H -- "the link" --> G
 ```
 
-Free (Community) is one node and has no head: everything here is off and rrotor is today's one box.
+(The picture, `cluster-topology.png`, was drawn before the heartbeat was removed and still shows it; the diagram
+above is right.) With `RROTOR_CLUSTER` off there is no head: everything here is off and rrotor is today's one box.
 
 ## 2. What syncs
 
@@ -51,12 +53,11 @@ Free (Community) is one node and has no head: everything here is off and rrotor 
 |---|---|---|
 | **Deployed programs and versions** | `programs/<name>/versions/<commit>/` (source and venv), `active.json` | Deploy, activate, remove |
 | **Runtime keys** | `access.json` | The link's `keys` (the head's link only) |
-| **The licence key** | `licence.json` | The head's heartbeat or link, its file or environment |
 | **Cluster state** | `cluster/state.json` (cluster id, term, members, voters), `cluster/log/` | Membership, election |
 
 **Never syncs:** runs (`runs/<id>/`: their records, checkpoints and logs: a run lives on the node that ran it),
 sandbox state and `/tmp`, parts (each node's come from its image), `runtime.json` (every node has the same id and
-token from its own environment), `machine-id`, the link's outbox (the head's alone), the local audit store (each
+token from its own environment, when it has them), the link's outbox (the head's alone), the local audit store (each
 node's own, gathered at the head, [7](#7-logging-audit-and-drains)), every program's data folder, and the vault
 (`vault/`: the rrotor's key and the programs' secrets, node-local; a follower refuses to set or delete one), the
 graph (`graph/`: the head's alone; a program that names it runs on the head, and a follower sends the API's graph
@@ -73,7 +74,7 @@ program rrotor runs: it lives in Ada Cloud on the server.)
 
 ### The head is the single writer
 
-Writes are forwarded to the head; the head runs them. What syncs (versions, keys, the licence, membership) changes
+Writes are forwarded to the head; the head runs them. What syncs (versions, keys, membership) changes
 on the head only, which orders it in one log and ships it.
 
 Chosen over "each node appends locally to a log the head orders" because:
@@ -103,9 +104,9 @@ answers what the head answers. Forwarding carries the caller (key hash or sign-i
 ### What the log carries
 
 The entry kinds: `deploy {program, version, commit_sha, manifest}` (a version made active, by deploy or activation),
-`remove`, `keys {hashes}`, `licence {key}`, `member {add | remove, node}`, and `head` (a head's first entry in its
-term). A program call writes no entry. An earlier release also wrote `rows` entries (an Ada store's changes); one
-still in a log from before the upgrade applies as nothing.
+`remove`, `keys {hashes}`, `member {add | remove, node}`, and `head` (a head's first entry in its
+term). A program call writes no entry. An earlier release also wrote `rows` entries (an Ada store's changes) and
+`licence` entries (a licence key); one still in a log from before the upgrade applies as nothing.
 
 ### The log
 
@@ -125,11 +126,11 @@ cluster, one architecture.
 
 | | When the head answers the call | A head lost before followers have it |
 |---|---|---|
-| **Pro, Team** | Once the entry is on the head's disk (asynchronous) | Lost writes are possible, of the last moments; the promotion command shows each follower's lag and refuses a lagging one without `--force` |
-| **Enterprise** | Once a majority of voters hold the entry (`E_NOT_COMMITTED` 503 after 5 s, the entry kept and committed when they return) | No acknowledged write is lost |
+| **`RROTOR_CLUSTER_HA=off`** (the default) | Once the entry is on the head's disk (asynchronous) | Lost writes are possible, of the last moments; the promotion command shows each follower's lag and refuses a lagging one without `--force` |
+| **`RROTOR_CLUSTER_HA=on`** | Once a majority of voters hold the entry (`E_NOT_COMMITTED` 503 after 5 s, the entry kept and committed when they return) | No acknowledged write is lost |
 
 A program call writes no entry, so its answer waits on nothing new: what it wrote is in the head's data folder, which
-no follower holds. Deploys, keys and the licence are the writes this table governs.
+no follower holds. Deploys and keys are the writes this table governs.
 
 **Read-your-writes through one node:** the head's answer carries `Rrotor-Cluster-Seq`; a follower that forwarded a
 write waits (up to 2 s) until it has applied that seq before answering. A caller that moves between nodes may send
@@ -137,8 +138,8 @@ write waits (up to 2 s) until it has applied that seq before answering. A caller
 
 ### Catch-up
 
-A new node, or one past the head's log: the head sends a **snapshot**: each deployed version's tar, `access.json`, the
-licence and the cluster state (the seq and term it stands at, the members), as one stream; then the log
+A new node, or one past the head's log: the head sends a **snapshot**: each deployed version's tar, `access.json`
+and the cluster state (the seq and term it stands at, the members), as one stream; then the log
 from the snapshot's seq. The node is **not ready** (`/readyz` 503) until it has applied to within one second of
 the head; the load balancer sends it nothing until then.
 
@@ -153,8 +154,8 @@ A run lives on the node that runs it. In a cluster its id carries that node: `<n
 | | Reads (`writes: false`, a program without data) | Writes, and every call of a program with data |
 |---|---|---|
 | Head alive | Local, every node | Forwarded, answered by the head |
-| Head lost, Enterprise | Local, uninterrupted | 503 `E_NO_HEAD`, `Retry-After: 2`, for the election (1 to 3 s) |
-| Head lost, Pro and Team | Local, uninterrupted | 503 `E_NO_HEAD` until the head restarts or is promoted by hand |
+| Head lost, `RROTOR_CLUSTER_HA=on` | Local, uninterrupted | 503 `E_NO_HEAD`, `Retry-After: 2`, for the election (1 to 3 s) |
+| Head lost, `RROTOR_CLUSTER_HA=off` | Local, uninterrupted | 503 `E_NO_HEAD` until the head restarts or is promoted by hand |
 | A run on the lost head | `E_RUN_LOST` | `E_RUN_LOST` |
 
 The SDKs retry `E_NO_HEAD` with backoff for up to 10 s. MCP returns it as a tool error, which Claude retries.
@@ -175,13 +176,15 @@ The list or the DNS answer is only how nodes **find** each other. **Membership**
 once the head has committed its `member add`. Each node has an id (`RROTOR_NODE_ID`, default the hostname: the pod
 name `rrotor-0`), kept in `cluster/state.json`; two nodes with one id are refused.
 
-### Joining, and `max_nodes`
+### Joining
 
-A node with `RROTOR_CLUSTER=on` and a licence with `cluster_sync_enabled` dials its peers, finds the head (any
-member answers who it is) and asks to join. The head admits it unless the cluster has `max_nodes` members
-(`E_CLUSTER_FULL`), commits `member add`, and sends it a snapshot. A refused node logs it at error, keeps its
-`/data`, answers 503 `E_CLUSTER_FULL` to everything but `/healthz` (so `/readyz` keeps it out of the load balancer)
-and asks again every minute: an upgrade or a removed member lets it in. Leaving is `rrotord cluster leave <node>`
+A node with `RROTOR_CLUSTER=on` starts its cluster transport (a listener that cannot start is tried again every
+10 s), dials its peers, finds the head (any member answers who it is) and asks to join. The head admits it, however
+many members there are, unless a connected member has its node id (`E_CLUSTER_NODE_ID`), it belongs to another
+cluster (`E_CLUSTER_ID`) or it left and was not asked back (`E_CLUSTER_LEFT`); it commits `member add`, and sends it
+a snapshot. A refused node logs it at error, keeps its `/data`, answers 503 with the refusal's code to everything
+but `/healthz`, `/readyz`, the health and `GET /v1/cluster` (so `/readyz` keeps it out of the load balancer) and asks
+again every minute. Leaving is `rrotord cluster leave <node>`
 (or a member unseen for `RROTOR_CLUSTER_EVICT_AFTER`, default 24 h, removed by the head). Changes go one node at a
 time.
 
@@ -199,61 +202,46 @@ node waits for it.
 | **Raft's election and log rules, in `rrotord/cluster/`, on our own transport and log** | One mechanism everywhere; terms are the fencing tokens; the log above is already Raft's shape (term, seq) | We own its correctness: a deterministic simulation test (below) |
 
 **Chosen: the last.** What it is, exactly: Raft's terms, `RequestVote` with the log-up-to-date rule, `AppendEntries`
-with (term, seq) matching and truncation of a diverged tail, commit by majority of voters (Enterprise), snapshots,
-single-node membership changes. **Voters** are the first five members (by join); the rest are non-voting learners,
-so a large Enterprise cluster's commits wait on five, not on all.
+with (term, seq) matching and truncation of a diverged tail, commit by majority of voters (with
+`RROTOR_CLUSTER_HA=on`), snapshots, single-node membership changes. **Voters** are the first five members (by join);
+the rest are non-voting learners, so a large cluster's commits wait on five, not on all.
 
 **Fencing.** Every entry, forward and apply carries the term. A node refuses anything from a lower term; a head
 that sees a higher term steps down at once, fails its in-flight writing runs (`E_HEAD_LOST`) and, on rejoining,
 discards any entries past the new head's log for the programs they touched by taking those programs' snapshot.
 
-**Split brain.** Enterprise: a head that has not heard from a majority of voters within the election timeout
-(1.5 s) stops accepting writes before any other node can be elected (timeouts 1.5 to 3 s, randomised; heartbeats
-every 250 ms). A partition's minority side serves reads and refuses writes. Pro and Team: there is no automatic
-election, so there is never a second head unless an operator promotes one; `rrotord cluster promote` requires a
-majority of members reachable and asks the operator to confirm the old head is down when it is unreachable (its
-higher term then fences the old head when it returns).
+**Split brain.** With `RROTOR_CLUSTER_HA=on`: a head that has not heard from a majority of voters within the
+election timeout (1.5 s) stops accepting writes before any other node can be elected (timeouts 1.5 to 3 s,
+randomised; heartbeats every 250 ms). A partition's minority side serves reads and refuses writes. With it `off`:
+there is no automatic election, so there is never a second head unless an operator promotes one; `rrotord cluster
+promote` requires a majority of members reachable and asks the operator to confirm the old head is down when it is
+unreachable (its higher term then fences the old head when it returns).
 
-### What HA means, by tier
+### What HA means: `RROTOR_CLUSTER_HA`
+
+A setting, `on` or `off`, the same on every node; `GET /v1/cluster` shows it as `ha`.
 
 | | Head | When the head is lost | Writes need |
 |---|---|---|---|
-| **Pro, Team** | Fixed: the bootstrap head, until moved | The cluster serves reads; writes wait for the head to restart (Kubernetes and `restart: unless-stopped` do this in seconds) or for `rrotord cluster promote <node>` | The head |
-| **Enterprise** | Elected | Another voter is elected in 1.5 to 3 s; writes resume | A majority of voters |
+| **`off`** (the default) | Fixed: the bootstrap head, until moved | The cluster serves reads; writes wait for the head to restart (Kubernetes and `restart: unless-stopped` do this in seconds) or for `rrotord cluster promote <node>` | The head |
+| **`on`** | Elected | Another voter is elected in 1.5 to 3 s; writes resume | A majority of voters |
 
-An Enterprise cluster of two nodes behaves like Pro (no majority survives a loss); three or more voters are
-recommended, an odd number.
+With HA on, a cluster of two nodes elects nothing when one is lost (no majority survives a loss); three or more
+voters are recommended, an odd number.
 
 ### The head's other jobs
 
-It holds the runtime's **link** (followers do not link: there is one link per runtime, as today, so a follower
-never takes it over); server-sent deploys arrive there. It gathers the followers' `usage` key counts once a minute
+With a server set, it holds the runtime's **link** (followers do not link: there is one link per runtime, as today,
+so a follower never takes it over); server-sent deploys arrive there. It gathers the followers' `usage` key counts once a minute
 and sends one `usage`. It exports the cluster's **drain** ([7](#7-logging-audit-and-drains)) and keeps the cluster's
 audit store. It answers `GET /v1/cluster`. A new head takes all of these over; the link reconnects from it.
 
-## 5. Licensing in a cluster
+## 5. No licensing
 
-- **One key per cluster.** Each node is started with the same key (the packages put it in the cluster's Secret),
-  and the head propagates the newest it holds (from its heartbeat or link) as a `licence` entry. **Every node checks
-  the signature itself**; a node never takes the head's word for a key.
-- **The head checks the limits:** `max_nodes` at join, `cluster_sync_enabled` before anything replicates. A key's
-  `max_precedents` is Ada Cloud's and is not read ([licensing.md](licensing.md)).
-- **A downgrade:** a key with a smaller `max_nodes` makes the head remove the members joined last until the cluster
-  fits (never the head); they become refused nodes, `/data` kept.
-- **Past grace, or Community:** sync stops. The head runs on as a standalone node with Community limits; the
-  followers become `unlicensed` (`E_LICENCE_CLUSTER`), their data kept at their applied seq. A new key resumes the
-  cluster from there.
-- **An unlicensed cluster serves from one node, never from divergent stores** (built). Nodes configured as a cluster
-  (`RROTOR_CLUSTER=on`, behind one load balancer) with no key that allows sync would otherwise each serve their own
-  store. Exactly one serves, the designated head: the cluster's head as the node last knew it; else
-  `RROTOR_CLUSTER_HEAD`; else the lowest node id among the peers (an address's host or first label; an IP address
-  stands for itself, matched against the node's advertised address). Every other node is `unlicensed`: `/readyz` 503
-  (`unlicensed`, `E_LICENCE_CLUSTER`), the API 503 `E_LICENCE_CLUSTER` ("This cluster has no licence key with sync:
-  only `<head>` serves; add a Pro, Team or Enterprise key.") but for `/healthz`, `/readyz`, the health and `GET
-  /v1/cluster`, no link, `/data` kept, logged at error once. The listener still never starts; the key files are read
-  again every 10 s while the gate is closed, so a key with sync dropped in clusters the nodes.
-- **Every node heartbeats** with its `node_id`, `cluster_id` and `role` ([licensing.md](licensing.md#5-the-heartbeat)),
-  so the server sees every node, synced or not.
+This section decided how a licence key gated a cluster: a node cap at join, sync only with a key that allowed it, an
+unlicensed cluster serving from one node, a `licence` entry in the log, and a heartbeat from every node. All of it is
+removed. A cluster of any number of nodes starts with no key; no node is ever `unlicensed`; nothing is sent to a
+server but the head's link, when the customer sets one.
 
 ## 6. Transport
 
@@ -279,15 +267,14 @@ and a fixed CA certificate; at start each node makes its own key and issues itse
 in the SAN) from that CA, with `cryptography` (a dependency already). Both ends require a certificate from the
 cluster CA and check the peer's node id. So: mutual TLS between every pair, no certificate to issue or rotate by
 hand, and rotation is a new secret, rolled node by node with `RROTOR_CLUSTER_SECRET_PREVIOUS` accepted meanwhile.
-Anyone with the secret can join (up to `max_nodes`), which is the point of it: keep it as the runtime token is
-kept. **Never a runtime key:** runtime keys are callers' credentials; a node-to-node request carries the caller's
+Anyone with the secret can join, which is the point of it: keep it secret. **Never a runtime key:** runtime keys are callers' credentials; a node-to-node request carries the caller's
 identity as data, inside the cluster's own TLS.
 
 ## 7. Logging, audit and drains
 
 **Everything stays on the rrotor by default.** Nothing below leaves it unless the customer sets a drain (their
-collector) or turns on server-side logging (Glyphh). The heartbeat and the link's `usage` are licensing, not
-telemetry, and keep their fixed fields.
+collector) or, with a server of their own, turns on server-side logging. The link's `usage` (with a server) is not
+telemetry, and keeps its fixed fields.
 
 ### What rrotor logs
 
@@ -297,7 +284,7 @@ level `RROTOR_LOG_LEVEL`. Added to every line: `node_id`, and `cluster_id` and `
 container runtime: the packages set Docker's `json-file` driver to `max-size: 10m`, `max-file: 5`; on Kubernetes the
 kubelet rotates. A run's own `ctx.log` lines stay in `runs/<id>/log.jsonl` as today.
 
-### Audit events (Enterprise)
+### Audit events
 
 One per thing that happened, who did it and how it ended:
 
@@ -313,25 +300,24 @@ One per thing that happened, who did it and how it ended:
 | `run.call`, `run.continue`, `run.cancel`, `run.end` | Every call, by any route (REST, MCP, the link); `run.end` with the final status |
 | `program.deploy`, `program.activate`, `program.remove`, `program.deploy_failed` | Every deploy and its outcome |
 | `keys.changed` | The runtime keys' list changed (counts and the hashes added and removed) |
-| `licence.changed`, `licence.expired`, `licence.bad` | A key taken, past grace, refused |
 | `cluster.join`, `cluster.refused`, `cluster.leave`, `cluster.head` | Membership and head changes, with the term |
 | `access.denied` | A 401 or 403, with the code |
 | `config.server_logs` | Server-side logging turned on or off |
 
 `actor.type` is `key` (its SHA-256, never the key), `sign-in` (the subject the server's introspection names), `local`,
-`server` (a link `deploy`) or `rrotor` (its own work, a licence key read from its environment). `client` is the request's address (the last
+`server` (a link `deploy`) or `rrotor` (its own work: a run expired, a schedule fired). `client` is the request's address (the last
 `X-Forwarded-For` hop the packages' proxy sets), kept locally and in the customer's drain only.
 
 **Kept** in `/data/audit/<YYYY-MM-DD>.jsonl`, one file a day, appended and fsynced per event; deleted past
 `RROTOR_AUDIT_RETENTION_DAYS` (90) or when the folder passes `RROTOR_AUDIT_MAX_MB` (1024), oldest first, which
 itself is logged. In a cluster each node keeps its own and sends its events to the head, which keeps the cluster's
-in the same form under `/data/audit/cluster/`. `GET /v1/audit` reads the head's. Below Enterprise there is no audit
-store: the same events are ordinary log lines (`logger: rrotor.audit`) and are not kept by rrotor.
+in the same form under `/data/audit/cluster/`. `GET /v1/audit` reads the head's. The store is always kept, for
+everyone: there is no mode in which audit events are only log lines.
 
 ### Drains: OpenTelemetry to the customer's collector
 
 The recommended setup: each rrotor (or the head, for the cluster) exports logs, metrics, traces and audit events by
-**OTLP** to the customer's own collector, never through Glyphh.
+**OTLP** to the customer's own collector, through nobody else.
 
 - **The protocol:** OTLP over HTTP with protobuf (`http/protobuf`), with the OpenTelemetry Python SDK and its
   `opentelemetry-exporter-otlp-proto-http` exporter (pure Python, a few MB). OTLP over gRPC is not offered: it needs
@@ -358,19 +344,19 @@ The recommended setup: each rrotor (or the head, for the cluster) exports logs, 
   signal, sent in batches every 5 s with retry and backoff; when full the **oldest** are dropped, counted in
   `rrotor.drain.dropped` and logged once a minute. **Audit events are never dropped from the drain:** the export
   reads the audit files from a cursor (`/data/audit/.cursor`) and resumes there, so an endpoint that is down for a
-  day gets the day's events when it is back, as long as retention still holds them. Below Enterprise the audit
-  events are log records and follow the log rule.
+  day gets the day's events when it is back, as long as retention still holds them.
 
 ### Opt-in server-side logging
 
 `RROTOR_SERVER_LOGS=on` (default `off`) sends the same OTLP signals, in addition to any drain, to
-`{RROTOR_SERVER}/v1/otlp/v1/{logs,metrics,traces}` with the runtime token, so the platform can show them. At every
-start and in `GET /v1/health` rrotor says plainly:
+`{RROTOR_SERVER}/v1/otlp/v1/{logs,metrics,traces}` with the runtime token, so the server can show them. At every
+start and in `GET /v1/health` rrotor says plainly, naming the server's host:
 
 > Server-side logging is on: this rrotor's logs, metrics, traces and audit events are sent to Glyphh
-> (api.glyphh.ai) and leave your infrastructure. Set RROTOR_SERVER_LOGS=off to keep them here.
+> (`<RROTOR_SERVER's host>`) and leave your infrastructure. Set RROTOR_SERVER_LOGS=off to keep them here.
 
-It is refused with the link off (`E_CONFIG`: an air-gapped rrotor sends nothing). It never sends what the next
+It is refused without a server, or with the link off (`E_CONFIG`: a rrotor with no link sends nothing to any
+server). It never sends what the next
 section keeps back, and never `client` addresses, even when the customer's own drain gets them. In a cluster the
 head sends it for the cluster.
 
@@ -401,32 +387,30 @@ local or head-only per route.
 
 | Case | What happens |
 |---|---|
-| The head dies mid-write | The run is lost with it; the caller gets a dropped connection or `E_HEAD_LOST` (never retried: it may have been applied). Enterprise: an uncommitted entry is gone from the cluster; the old head discards it on rejoin (snapshot of the programs it touched). Pro and Team: entries the followers did not get are lost if another node is promoted; kept if the head restarts |
-| The head dies between runs | Enterprise: a new head in 1.5 to 3 s. Pro and Team: writes 503 until it restarts or is promoted |
-| A network partition | Enterprise: the majority side elects (or keeps) a head and takes writes; the minority side serves reads at its last applied seq and refuses writes; on healing the minority catches up. Pro and Team: the side without the head serves reads only |
+| The head dies mid-write | The run is lost with it; the caller gets a dropped connection or `E_HEAD_LOST` (never retried: it may have been applied). HA on: an uncommitted entry is gone from the cluster; the old head discards it on rejoin (snapshot of the programs it touched). HA off: entries the followers did not get are lost if another node is promoted; kept if the head restarts |
+| The head dies between runs | HA on: a new head in 1.5 to 3 s. HA off: writes 503 until it restarts or is promoted |
+| A network partition | HA on: the majority side elects (or keeps) a head and takes writes; the minority side serves reads at its last applied seq and refuses writes; on healing the minority catches up. HA off: the side without the head serves reads only |
 | A follower falls behind or restarts | Catches up from the log, or from a snapshot past `RROTOR_CLUSTER_LOG_KEEP`; not ready until within a second of the head |
-| A node past `max_nodes` | Refused at join (`E_CLUSTER_FULL`), not ready, data kept, asks again every minute |
+| The cluster's listener cannot start (its port taken) | Logged; tried again every 10 s |
 | Two nodes with one node id | The second is refused (`E_CLUSTER_NODE_ID`) |
 | A node of another architecture | Refuses the first `deploy` entry (`E_CLUSTER_ARCH`), not ready |
 | The cluster secret differs on one node | Its TLS handshakes fail; it logs `cluster: peer certificate not from this cluster` and stays not ready |
-| The licence expires mid-run | Runs in flight finish. Within 14 days nothing changes. Past grace: sync stops, the head runs alone on Community limits, followers are `unlicensed`, out of the load balancer (data kept) |
-| Nodes configured as a cluster without a key that allows sync (none, Free, no `cluster_sync_enabled`, past grace) | No listener. One node serves, the designated head (the cluster's head as last known, else `RROTOR_CLUSTER_HEAD`, else the lowest node id); every other answers `/readyz` 503 `unlicensed` and the API 503 `E_LICENCE_CLUSTER` naming it, data kept, no link. A key with sync arriving clusters them; never two stores behind one load balancer |
 | A function marked `"writes": false` writes | `E_READ_ONLY` on a follower; its folders are untouched |
 | The disk fills on a follower | Apply fails; the node stops applying, goes not ready and logs it; the head keeps its entries until it returns or is evicted |
 | The drain's endpoint is down | Logs, metrics, traces buffered to `RROTOR_DRAIN_BUFFER` per signal, oldest dropped and counted; audit events resume from the cursor when it is back |
 | The head is down, `RROTOR_DRAIN_AT=head` | Followers buffer as above; the new head (or the old one, restarted) takes the batches |
-| Glyphh unreachable | Nothing in the cluster changes: no part of replication, election or drains uses the server. The key holds to its expiry plus grace |
+| The server unreachable, or none set | Nothing in the cluster changes: no part of replication, election or drains uses a server |
 
 ## 10. Settings and interfaces
 
 ### Settings
 
-Every new variable (the licence's are in [licensing.md](licensing.md#where-it-is-read)). A setting missing or
-malformed stops rrotor at start with `E_CONFIG`, naming it.
+Every new variable. A setting missing or malformed stops rrotor at start with `E_CONFIG`, naming it.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `RROTOR_CLUSTER` | `off` | `on`: join or make a cluster (needs a key with `cluster_sync_enabled`) |
+| `RROTOR_CLUSTER` | `off` | `on`: join or make a cluster, of any number of nodes (a self-hosted rrotor only) |
+| `RROTOR_CLUSTER_HA` | `off` | `on`: the cluster elects its head by a majority of voters; `off`: manual failover with `rrotord cluster promote` |
 | `RROTOR_NODE_ID` | the hostname | This node's name in the cluster: `[a-z0-9-]{1,63}` |
 | `RROTOR_CLUSTER_PEERS` | | `host:port,…`: where the members are (Compose, Terraform) |
 | `RROTOR_CLUSTER_DNS` | | A name whose A/AAAA records are the members (Kubernetes' headless Service); one of this and `PEERS` |
@@ -437,12 +421,12 @@ malformed stops rrotor at start with `E_CONFIG`, naming it.
 | `RROTOR_CLUSTER_HEAD` | the lowest node id | Which node makes the cluster at bootstrap |
 | `RROTOR_CLUSTER_LOG_KEEP` | `1g` | The log kept for catch-up before a snapshot is needed |
 | `RROTOR_CLUSTER_EVICT_AFTER` | `24h` | A member unseen this long is removed by the head |
-| `RROTOR_AUDIT_RETENTION_DAYS` | `90` | Days of audit kept (Enterprise) |
+| `RROTOR_AUDIT_RETENTION_DAYS` | `90` | Days of audit kept |
 | `RROTOR_AUDIT_MAX_MB` | `1024` | Size of the audit folder, oldest deleted first |
 | `RROTOR_DRAIN_SIGNALS` | `logs,metrics,traces,audit` | What the drain sends |
 | `RROTOR_DRAIN_AT` | `head` in a cluster | `head` or `node` |
 | `RROTOR_DRAIN_BUFFER` | `10000` | Records held per signal while the endpoint is down |
-| `RROTOR_SERVER_LOGS` | `off` | `on`: also send them to Glyphh, with the warning above |
+| `RROTOR_SERVER_LOGS` | `off` | `on`: also send them to the server (`RROTOR_SERVER`, and its link), with the warning above |
 | `RROTOR_LOG_PAYLOADS` | `off` | `on`: inputs and results in the customer's drain |
 | `OTEL_EXPORTER_OTLP_*`, `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | | The drain, as OpenTelemetry defines them |
 
@@ -450,10 +434,10 @@ malformed stops rrotor at start with `E_CONFIG`, naming it.
 
 | Call | Does |
 |---|---|
-| `GET /readyz` (open) | 200 when this node may take traffic: standalone and up; or a member applied to within a second of the head. 503 with the reason otherwise (`joining`, `catching_up`, `refused`, `no_cluster`, `unlicensed`) |
-| `GET /v1/cluster` | `{cluster_id, node_id, role, head, term, commit_seq, applied_seq, tier, max_nodes, ha, members: [{node_id, address, role, voter, applied_seq, lag, last_seen, version}], refused: [{node_id, at, code}]}`; standalone: `{role: "standalone"}`; the cluster on without a key that allows sync: `{role: "standalone", node_id, status: "standalone" \| "unlicensed", reason, serving, refusal}` |
-| `GET /v1/audit?since&until&kind&actor&program&run_id&limit&cursor` | The cluster's audit events, newest first, paged; on a follower, answered by the head; Enterprise only (403 `E_NOT_IN_PLAN` otherwise) |
-| `GET /v1/health` | Adds `cluster` (as above, short), `drains` (per signal: `state`, `buffered`, `dropped`, `last_export_at`), `server_logs` (on or off, with the warning), the licence as [licensing.md](licensing.md#replacing-todays-licence-the-migration) shows it |
+| `GET /readyz` (open) | 200 when this node may take traffic: standalone and up; or a member applied to within a second of the head. 503 with the reason otherwise (`joining`, `catching_up`, `refused`, `no_cluster`) |
+| `GET /v1/cluster` | `{cluster_id, node_id, role, status, head, term, commit_seq, applied_seq, ha, members: [{node_id, address, role, voter, applied_seq, lag, last_seen, version}], refused: [{node_id, at, code}], refusal}`; with the cluster off: `{role: "standalone"}` |
+| `GET /v1/audit?since&until&kind&actor&program&run_id&limit&cursor` | The cluster's audit events, newest first, paged; on a follower, answered by the head |
+| `GET /v1/health` | Adds `cluster` (as above, short), `drains` (per signal: `state`, `buffered`, `dropped`, `last_export_at`), `server_logs` (on or off, with the warning) |
 | MCP `cluster_status` | `GET /v1/cluster` |
 | MCP `audit_query` `{since?, until?, kind?, program?, run_id?, limit?}` | `GET /v1/audit` |
 
@@ -461,15 +445,14 @@ Not on the API, on purpose: joining, leaving and promoting. They are `rrotord cl
 <node> [--force]`, run on a node (`docker compose exec`, `kubectl exec`) and authenticated by the cluster secret,
 so no runtime key can change the cluster.
 
-### The link and the heartbeat
+### The link
 
-- **`hello`** gains `node_id`, `cluster_id` and `role`. Only a standalone node or a head opens the link. The
-  server's `welcome` and the heartbeat's answer gain `license_key`.
+Only with a server set (`RROTOR_SERVER`); without one there is no link.
+
+- **`hello`** gains `node_id`, `cluster_id` and `role`. Only a standalone node or a head opens the link.
 - **`usage`** from the head carries the cluster's key counts (summed from the followers each minute).
-- **The heartbeat**, from every node: `node_id`, `cluster_id`, `role` ([licensing.md](licensing.md#5-the-heartbeat)).
-- **The server** needs: `license_key` in `welcome` and the heartbeat's answer; the heartbeat's new fields stored per
-  node (`node_id` within the runtime) and shown; a subject in the introspection answer for audit (`sub`); the
-  OTLP receiver for server-side logging.
+- **The server** needs: a subject in the introspection answer for audit (`sub`); the OTLP receiver for server-side
+  logging.
 
 ## 11. Build order
 
@@ -477,24 +460,23 @@ Each step ships on its own, keeps 100% coverage, and leaves a standalone rrotor 
 
 | # | Step | Tests | Proves |
 |---|---|---|---|
-| 1 | **The licence key** ([licensing.md](licensing.md)): the format, the embedded public key, every source, Community, grace, newest-wins, hourly re-read and `SIGHUP`, the heartbeat's `license_key`, the legacy mapping | `test_licence_key.py`, `test_heartbeat.py`, `test_daemon.py` | A node runs on no key, a bad key, a good key and an expired one, never crashing |
+| 1 | **The licence key**: built, then removed (rrotor is fully open: no key, no tier, no heartbeat) | | |
 | 2 | **The precedent cap per node**: built, then removed with Ada (Ada and its limits live in Ada Cloud) | | |
-| 3 | **Structured logs and audit events**: the fields, the audit store, rotation and retention, `GET /v1/audit`, `audit_query`, Enterprise-gated | `test_audit.py`, routes, MCP | Who called what is recorded, kept and queried locally; nothing redacted leaks (a test feeds secrets and payloads and greps every output) |
+| 3 | **Structured logs and audit events**: the fields, the audit store, rotation and retention, `GET /v1/audit`, `audit_query` | `test_audit.py`, routes, MCP | Who called what is recorded, kept and queried locally; nothing redacted leaks (a test feeds secrets and payloads and greps every output) |
 | 4 | **Drains**: the OTel SDK, OTLP over HTTP, the resource attributes, buffer and drop, the audit cursor, `RROTOR_SERVER_LOGS` with its warning | `test_drain.py` against an in-process fake collector | Signals reach a collector; a down endpoint loses only the oldest logs and no audit event |
-| 5 | **The cluster's skeleton**: settings, node id, the `:7778` listener, the derived CA and mTLS, `hello`, peers by list and DNS, bootstrap, join with `max_nodes`, `/readyz`, `GET /v1/cluster`, `cluster_status`, sync gated by the key. Nothing replicates yet | `tests/daemon/cluster/` with N daemons in one event loop | Nodes find and authenticate each other; a foreign secret is refused; the node past `max_nodes` is refused; Community never listens |
-| 6 | **Replication with a fixed head**: the `writes` manifest key, read-only follower runs, programs with data on the head only, forwarding, run-id holders, the log, apply, `Rrotor-Cluster-Seq`, snapshots and catch-up, `deploy`, `keys` and `licence` entries, the head-only link and summed `usage` (the Ada store's change capture, built here, went with Ada) | Two and three daemons with fake sandboxes | A write on any node runs on the head; a read stays local; a new node catches up; a follower never writes |
-| 7 | **Manual failover (Pro, Team)**: terms and fencing, `rrotord cluster promote`, lag shown, `--force`, a rejoining old head discarding its tail | The simulation (below) | Writes resume on the promoted node; no node accepts a lower term |
-| 8 | **Elected heads (Enterprise)**: votes, timeouts, majority commit, voters and learners, `E_NOT_COMMITTED`, `E_NO_HEAD` with `Retry-After`, SDK retries | A deterministic simulation: a seeded scheduler over in-memory transports, crashes, partitions, delays and restarts across thousands of seeds; it checks one head per term, no committed entry lost, every replica equal at the end | Raft's safety on our transport, not by argument |
+| 5 | **The cluster's skeleton**: settings, node id, the `:7778` listener, the derived CA and mTLS, `hello`, peers by list and DNS, bootstrap, join, `/readyz`, `GET /v1/cluster`, `cluster_status`. Nothing replicates yet | `tests/daemon/cluster/` with N daemons in one event loop | Nodes find and authenticate each other; a foreign secret is refused; a node of another cluster, or with a member's id, is refused |
+| 6 | **Replication with a fixed head**: the `writes` manifest key, read-only follower runs, programs with data on the head only, forwarding, run-id holders, the log, apply, `Rrotor-Cluster-Seq`, snapshots and catch-up, `deploy` and `keys` entries, the head-only link and summed `usage` (the Ada store's change capture, built here, went with Ada) | Two and three daemons with fake sandboxes | A write on any node runs on the head; a read stays local; a new node catches up; a follower never writes |
+| 7 | **Manual failover (`RROTOR_CLUSTER_HA=off`)**: terms and fencing, `rrotord cluster promote`, lag shown, `--force`, a rejoining old head discarding its tail | The simulation (below) | Writes resume on the promoted node; no node accepts a lower term |
+| 8 | **Elected heads (`RROTOR_CLUSTER_HA=on`)**: votes, timeouts, majority commit, voters and learners, `E_NOT_COMMITTED`, `E_NO_HEAD` with `Retry-After`, SDK retries | A deterministic simulation: a seeded scheduler over in-memory transports, crashes, partitions, delays and restarts across thousands of seeds; it checks one head per term, no committed entry lost, every replica equal at the end | Raft's safety on our transport, not by argument |
 | 9 | **The aggregate drain**: followers' `telemetry` to the head, `RROTOR_DRAIN_AT`, the cluster audit store | Three daemons and a fake collector | One endpoint sees every node's signals with each node's identity |
 | 10 | **The packages** (below) and the self-hosting docs | CI's `deploy` job: `helm template` with `cluster.enabled`, Compose `config`, `terraform validate` | They render; a three-node Compose cluster comes up in the image job |
 
-Outside this repo, before step 1: `license_key` from the server. Before step 4's
-server-side logging: the server's OTLP receiver.
+Outside this repo, before step 4's server-side logging: a server's OTLP receiver.
 
 ## 12. The packages
 
-- **Helm:** `cluster.enabled`, `replicas` (default 3; refused above the key's `max_nodes` only by rrotor, not by
-  the chart), `cluster.secret` or `cluster.existingSecret` (the chart generates one with `randAlphaNum` on install
+- **Helm:** `cluster.enabled`, `replicas` (default 3), `cluster.ha` (`RROTOR_CLUSTER_HA`), `cluster.secret` or
+  `cluster.existingSecret` (the chart generates one with `randAlphaNum` on install
   and keeps it with `lookup`). The StatefulSet with `podManagementPolicy: Parallel`, a pod anti-affinity across
   nodes and zones, the readiness probe on `/readyz`, the liveness on `/healthz`, `RROTOR_NODE_ID` from
   `metadata.name`, `RROTOR_CLUSTER_DNS` set to the headless Service, which gains port `cluster: 7778` and
@@ -506,25 +488,21 @@ server-side logging: the server's OTLP receiver.
   with a health check on `/readyz`: for trying a cluster, not for HA. For HA, `docker-compose.node.yml` on each of N
   machines, `RROTOR_CLUSTER_PEERS` naming their private addresses, 7778 open between them only, a load balancer in
   front.
-- **Terraform:** `node_count` (default 1; 3 for a cluster) VMs across zones, each running the node Compose file;
+- **Terraform:** `node_count` (default 1; 3 for a cluster) VMs across zones, `cluster_ha` (`RROTOR_CLUSTER_HA`), each running the node Compose file;
   the cluster secret in AWS Secrets Manager or Google Secret Manager; a security group or firewall rule for 7778
   between the nodes only; with `node_count` above 1, a load balancer (an AWS NLB with ACM, or Google's external
   HTTPS load balancer with a managed certificate) health-checking `/readyz`, and Caddy dropped from the VMs.
 - **Ports:** 7777 (the API, to the load balancer), 7778 (the cluster, node to node only, never public).
-- **Secrets the operator holds:** the runtime token (as today), the licence key, the cluster secret.
+- **Secrets the operator holds:** the cluster secret, and with a server of their own the runtime token.
 
 ## 13. Open questions for Chris
 
-1. Should a key be bound to one runtime (a `runtime_id` in the payload)? Unbound, one customer's key serves any
-   number of clusters, each held to `max_nodes`; bound, a key per runtime and more for the server to issue.
+1. (Closed: there is no licence key to bind.)
 2. (Closed: Team's precedents per node were Ada's, now Ada Cloud's, not rrotor's.)
-3. HA as defined here: Pro and Team fail over by restart or by hand, Enterprise automatically. Or automatic for
-   Team too?
-4. Is the audit log Enterprise only, as decided, while drains (of logs, metrics and traces) are on every plan,
-   Free included?
-5. Air-gapped Pro and Team: monthly keys mean pasting a key each month. Issue air-gapped customers a key for the
-   term they paid (a year), or keep monthly?
-6. Server-side logging: on every plan, or only where the platform can show it (Pro and up)? And its retention on
-   the server.
+3. (Closed: HA is a setting, `RROTOR_CLUSTER_HA`, for everyone: `off` fails over by restart or by hand, `on`
+   automatically.)
+4. (Closed: the audit log is kept for everyone, and so are drains.)
+5. (Closed: there is no key to paste, air-gapped or not.)
+6. (Closed: server-side logging is for anyone with a server of their own.) Its retention is that server's.
 7. OTLP over gRPC: is "use a collector" acceptable for customers whose backend wants gRPC, against about 30 MB of
    `grpcio` in the image?

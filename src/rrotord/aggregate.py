@@ -7,7 +7,7 @@
   `rrotor.node.role`), so the customer's collector sees one endpoint and the customer opens one egress. Across the
   hop the rule is the drain's: buffered, the oldest dropped and counted, on the follower while there is no head and
   on the head while its endpoint is down.
-- **Audit events (Enterprise) are never dropped.** Every member keeps its own in `/data/audit/`; the head keeps the
+- **Audit events are never dropped.** Every member keeps its own in `/data/audit/`; the head keeps the
   cluster's, in the same form, under `/data/audit/cluster/` (`ClusterAudit`): its own events copied in, and each
   follower's sent by the follower from a cursor (`/data/audit/.cursor-head`). The head answers each batch with how
   far it holds that node's events (`through`, kept in `/data/audit/cluster/.through.json`) and takes each event once:
@@ -78,7 +78,6 @@ class ClusterAudit(Audit):
         super().__init__(
             folder,
             own.node_id,
-            tier=own.tier,
             retention_days=own.retention_days,
             max_mb=own.max_bytes >> 20,
             clock=own.clock,
@@ -97,11 +96,11 @@ class ClusterAudit(Audit):
     def take(self, node: str, since: Position | None, events: list[tuple[dict[str, Any], Position]]) -> Position | None:
         """A node's events read from `since`, each with the position after it: those past what is held kept, in
         order. Answers how far it holds that node's now. A batch from past it (`since` ahead) is not taken: the node
-        sends again from the answer. Below Enterprise nothing is kept."""
+        sends again from the answer."""
         with self.lock:
             held = self.through()
             at = held.get(node)
-            if not self.kept or beyond(since, at):
+            if beyond(since, at):
                 return at
             for event, after in events:
                 if beyond(after, at):
@@ -113,8 +112,6 @@ class ClusterAudit(Audit):
 
     def catch_up(self) -> None:
         """The head's own events, copied in."""
-        if not self.kept:
-            return
         with self.lock:
             while True:
                 at = self.through().get(self.own.node_id)
@@ -142,7 +139,7 @@ class Aggregate:
     async def round(self) -> bool:
         """The kept events not yet in the cluster's store put there; answers whether all of them are."""
         role = self.cluster.role
-        if not self.audit.kept or role not in ("head", "follower"):
+        if role not in ("head", "follower"):
             return True
         if role == "head":
             self.store.catch_up()

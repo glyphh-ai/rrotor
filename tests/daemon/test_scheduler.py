@@ -106,7 +106,7 @@ async def test_a_tick_late_by_minutes_fires_once(env):
 
 async def test_a_schedule_still_waiting_is_skipped_and_the_skip_kept(env, tmp_path):
     deploy(env, [{"function": "start", "cron": "* * * * *"}], APPROVE)
-    audit = Audit(tmp_path / "audit", tier=lambda: "enterprise")
+    audit = Audit(tmp_path / "audit")
     env.runner.audit = audit
     clock = Clock(2026, 10, 31, 9, 0, 0)
     s = make(env, clock, audit=audit)
@@ -138,7 +138,7 @@ async def test_a_schedule_still_waiting_is_skipped_and_the_skip_kept(env, tmp_pa
 
 async def test_a_pause_is_kept_across_a_restart(env, tmp_path):
     deploy(env, [{"function": "start", "cron": "*/10 * * * *", "name": "often"}])
-    audit = Audit(tmp_path / "audit", tier=lambda: "enterprise")
+    audit = Audit(tmp_path / "audit")
     clock = Clock(2026, 10, 31, 9, 5, 0)
     s = make(env, clock, audit=audit)
     await s.tick()

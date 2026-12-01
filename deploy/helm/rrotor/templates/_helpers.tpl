@@ -76,7 +76,7 @@ limits:
 {{- $n -}}
 {{- else -}}
 {{- if and .Values.replicas (ne (.Values.replicas | int) 1) -}}
-{{- fail "replicas above 1 is a cluster: set cluster.enabled=true (and a licence key with cluster sync)" -}}
+{{- fail "replicas above 1 is a cluster: set cluster.enabled=true" -}}
 {{- end -}}
 1
 {{- end -}}

@@ -1,8 +1,8 @@
 # One rrotor: one replica, one writer of /data; a second replica outside a cluster would be a second runtime. With
 # cluster.enabled, `replicas` nodes of one runtime, each with its own /data, started together (Parallel): the head
 # is the only writer and ships what it writes to the others (docs/self-hosting/helm.md, "A cluster").
-{{- if and (eq (toString .Values.serverLogs) "on") (eq (toString .Values.link) "off") }}
-{{- fail "serverLogs \"on\" needs the link: an air-gapped rrotor (link \"off\") sends nothing to Glyphh" }}
+{{- if and (eq (toString .Values.serverLogs) "on") (or (not .Values.server) (eq (toString .Values.link) "off")) }}
+{{- fail "serverLogs \"on\" needs a server and its link: a rrotor with no `server`, or link \"off\", sends nothing to any server" }}
 {{- end }}
 apiVersion: apps/v1
 kind: StatefulSet
@@ -60,36 +60,32 @@ spec:
           env:
             - name: RROTOR_MODE
               value: self
-            - name: RROTOR_SERVER
-              value: {{ .Values.server | quote }}
             - name: RROTOR_PUBLIC_HOST
               value: {{ include "rrotor.publicHost" . | quote }}
-            - name: RROTOR_LINK
-              value: {{ .Values.link | quote }}
             - name: RROTOR_DATA
               value: /data
+            {{- if .Values.server }}
+            # Your own server: the link goes to it. Without one there is no link, and rrotor calls nobody.
+            - name: RROTOR_SERVER
+              value: {{ .Values.server | quote }}
+            - name: RROTOR_LINK
+              value: {{ .Values.link | quote }}
+            {{- end }}
+            {{- if or .Values.existingSecret .Values.runtime.id }}
+            # The runtime's credentials on that server, when the Secret holds them.
             - name: RROTOR_RUNTIME_ID
               valueFrom:
                 secretKeyRef:
                   name: {{ include "rrotor.secretName" . }}
                   key: RROTOR_RUNTIME_ID
+                  optional: true
             - name: RROTOR_RUNTIME_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ include "rrotor.secretName" . }}
                   key: RROTOR_RUNTIME_TOKEN
-            - name: GLYPHH_LICENSE_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "rrotor.secretName" . }}
-                  key: GLYPHH_LICENSE_KEY
                   optional: true
-            - name: RROTOR_LICENCE  # an earlier release's name, in a Secret made outside the chart
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "rrotor.secretName" . }}
-                  key: RROTOR_LICENCE
-                  optional: true
+            {{- end }}
             {{- with .Values.runtime.keysSha256 }}
             - name: RROTOR_KEYS_SHA256
               value: {{ join "," . | quote }}
@@ -161,6 +157,8 @@ spec:
                   name: {{ include "rrotor.clusterSecretName" . }}
                   key: RROTOR_CLUSTER_SECRET_PREVIOUS
                   optional: true
+            - name: RROTOR_CLUSTER_HA  # on: the cluster elects its head; off: it is moved by hand (promote)
+              value: {{ ternary "on" "off" (eq (toString .Values.cluster.ha) "true") | quote }}
             {{- with .Values.cluster.evictAfter }}
             - name: RROTOR_CLUSTER_EVICT_AFTER
               value: {{ . | quote }}

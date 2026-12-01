@@ -1,6 +1,6 @@
 """The API's side of audit and drains: who each request was for (the local token, a key's SHA-256, a sign-in's
-subject, from where, by which route); every 401 and 403 an event; `GET /v1/audit` and `audit_query` on Enterprise
-only; the health's drains and server-side logging; a span per request, the caller's traceparent honoured."""
+subject, from where, by which route); every 401 and 403 an event; `GET /v1/audit` and `audit_query` reading the
+log; the health's drains and server-side logging; a span per request, the caller's traceparent honoured."""
 
 from __future__ import annotations
 
@@ -25,24 +25,15 @@ from tests.fakes import DONE_PROGRAM, GitRepo, install, manifest, token
 LOCAL = {"Host": f"127.0.0.1:{PORT}"}
 
 
-class Tier:
-    def __init__(self, tier: str = "enterprise") -> None:
-        self.tier = tier
-
-    def __call__(self) -> str:
-        return self.tier
-
-
 @pytest.fixture
-async def audited(tmp_path: Path, short_dir: Path) -> AsyncIterator[tuple[Api, Tier]]:
+async def audited(tmp_path: Path, short_dir: Path) -> AsyncIterator[Api]:
     api = await open_api(tmp_path, short_dir)
     await api.client.close()
-    tier = Tier()
-    api.services.audit = Audit(tmp_path / "audit", "rrotor-1", tier=tier)
+    api.services.audit = Audit(tmp_path / "audit", "rrotor-1")
     api.services.runner.audit = api.services.audit
     api.client = TestClient(TestServer(make(api.services)), headers=LOCAL)
     await api.client.start_server()
-    yield api, tier
+    yield api
     await api.services.runner.shutdown()
     await api.client.close()
 
@@ -52,8 +43,8 @@ def events(api: Api) -> list[dict[str, Any]]:
     return api.services.audit.read(None, 1000)[0]
 
 
-async def test_the_audit_log_is_read_on_enterprise_only(audited):
-    api, tier = audited
+async def test_the_audit_log_is_read_over_the_api(audited):
+    api = audited
     install(api.services.programs, manifest("sample"), DONE_PROGRAM)
     res = await api.client.post("/v1/runs", json={"program": "sample", "inputs": {"q": 1}}, headers=api.auth())
     run_id = (await res.json())["run_id"]
@@ -69,14 +60,13 @@ async def test_the_audit_log_is_read_on_enterprise_only(audited):
     )
     res = await api.client.get("/v1/audit", params={"limit": "0"}, headers=api.auth())
     assert res.status == 400
-    tier.tier = "pro"
-    res = await api.client.get("/v1/audit", headers=api.auth())
-    assert (res.status, (await res.json())["error"]["code"]) == (403, "E_NOT_IN_PLAN")
 
 
-async def test_without_an_audit_log_the_route_is_not_in_plan(api):
+async def test_without_an_audit_log_the_route_and_the_tool_say_none_is_kept(api):
     res = await api.client.get("/v1/audit", headers=api.auth())
-    assert (res.status, (await res.json())["error"]["code"]) == (403, "E_NOT_IN_PLAN")
+    assert (res.status, (await res.json())["error"]["code"]) == (503, "E_AUDIT")
+    refused = await rpc(api, "audit_query", {})
+    assert refused["isError"] and refused["structuredContent"]["error"]["code"] == "E_AUDIT"
 
 
 async def rpc(api: Api, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -86,18 +76,15 @@ async def rpc(api: Api, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
 
 
 async def test_mcp_calls_are_audited_as_mcp_and_audit_query_reads_them(audited):
-    api, tier = audited
+    api = audited
     install(api.services.programs, manifest("sample"), DONE_PROGRAM)
     await rpc(api, "program_call", {"program": "sample"})
     found = await rpc(api, "audit_query", {"program": "sample", "limit": 10})
     assert not found["isError"] and [e["via"] for e in found["structuredContent"]["events"]] == ["mcp", "mcp"]
-    tier.tier = "team"
-    refused = await rpc(api, "audit_query", {})
-    assert refused["isError"] and refused["structuredContent"]["error"]["code"] == "E_NOT_IN_PLAN"
 
 
 async def test_deploys_and_their_failures_are_audited(audited, tmp_path):
-    api, _ = audited
+    api = audited
     repo = GitRepo(tmp_path / "src")
     sha_ = repo.program(manifest("sample"))
     repo.bare(tmp_path / "github", "owner/sample")
@@ -123,7 +110,7 @@ async def test_deploys_and_their_failures_are_audited(audited, tmp_path):
 
 
 async def test_every_401_and_403_is_an_audit_event_without_the_bearer(audited):
-    api, _ = audited
+    api = audited
     wrong = token()
     assert (await api.client.get("/v1/programs", headers={"Authorization": f"Bearer {wrong}"})).status == 401
     assert (await api.client.get("/v1/programs")).status == 401
@@ -149,7 +136,7 @@ async def hosted(tmp_path: Path, short_dir: Path) -> AsyncIterator[Api]:
     s = services(tmp_path, short_dir, token())
     s.config = dataclasses.replace(s.config, mode="hosted", machine_id=MACHINE, local_token_sha256=None)
     s.access = Access(s.config.data, (sha(key),))
-    s.audit = Audit(tmp_path / "audit", tier=lambda: "enterprise")
+    s.audit = Audit(tmp_path / "audit")
     s.runner.audit = s.audit
     s.introspect = Vouches("signed-in-" + "x" * 20)  # type: ignore[assignment]
     client: TestClient[web.Request, web.Application] = TestClient(TestServer(make(s)), headers={"Host": HOST})
@@ -165,7 +152,7 @@ async def test_a_key_and_a_sign_in_are_named_with_the_forwarded_client(hosted):
     await hosted.client.post("/v1/runs", json={"program": "sample"}, headers=hosted.auth(**forwarded))
     signed = {"Authorization": "Bearer signed-in-" + "x" * 20}
     await hosted.client.post("/v1/runs", json={"program": "sample"}, headers=signed)
-    res = await hosted.client.put("/v1/licence", data="x", headers=hosted.auth())
+    res = await hosted.client.delete("/v1/parts/tools", headers=hosted.auth())
     assert res.status == 403
     calls = [e for e in events(hosted) if e["kind"] == "run.call"]
     assert [(c["actor"], c["client"]) for c in calls] == [

@@ -39,7 +39,7 @@ def test_load_defaults():
     assert c.link_url == "ws://localhost:8080/v1/runtime/link"
     assert (c.runtime_id, c.runtime_token, c.builtin_parts) == (None, None, Path("/opt/parts-builtin"))
     assert (c.public_domain, c.machine_id, c.keys_sha256) == ("glyphh.app", "3d8f1a2b3c4d5e", ())
-    assert c.platform_origin == "https://platform.glyphh.ai"
+    assert c.platform_origin is None and c.ticket_keys == ()  # no platform's page reads it, and no ticket is taken
     assert c.folders == ()  # no folder of the machine is offered until its owner names one
 
 
@@ -60,10 +60,19 @@ def test_the_platforms_origin_is_one_origin_and_may_be_set():
     assert config.load(env | {"RROTOR_PLATFORM_ORIGIN": " http://localhost:5173/ "}).platform_origin == (
         "http://localhost:5173"
     )
-    for bad in ("platform.glyphh.ai", "https://platform.glyphh.ai/bots", "*"):
+    for bad in ("platform.acme.com", "https://platform.acme.com/bots", "*"):
         with pytest.raises(RrotorError) as err:
             config.load(env | {"RROTOR_PLATFORM_ORIGIN": bad})
         assert err.value.code == "E_CONFIG" and "RROTOR_PLATFORM_ORIGIN" in err.value.message
+
+
+def test_the_keys_a_work_ticket_may_be_signed_with_are_given_and_none_is_the_default():
+    env = {"RROTOR_LOCAL_TOKEN_SHA256": DIGEST}
+    one, two = "A" * 43, "B" * 43  # base64url of 32 bytes each
+    assert config.load(env | {"RROTOR_TICKET_PUBLIC_KEYS": f" {one}, {two},"}).ticket_keys == (one, two)
+    with pytest.raises(RrotorError) as err:
+        config.load(env | {"RROTOR_TICKET_PUBLIC_KEYS": "not a key"})
+    assert err.value.code == "E_CONFIG"
 
 
 def test_a_hosted_rrotor_takes_its_runtime_credentials_and_built_in_parts_from_the_environment():
@@ -79,37 +88,40 @@ def test_a_hosted_rrotor_takes_its_runtime_credentials_and_built_in_parts_from_t
     dev = config.load({"RROTOR_SERVER": "http://s", "RROTOR_MODE": "hosted", "RROTOR_PUBLIC_HOST": "X.ngrok-free.app."})
     assert (dev.machine_id, dev.public_host) == (None, "x.ngrok-free.app")
     doorman = config.load({"RROTOR_MODE": "doorman"})
-    assert (doorman.mode, doorman.server, doorman.public_domain) == ("doorman", "http://doorman.invalid", "glyphh.app")
+    assert (doorman.mode, doorman.server, doorman.public_domain) == ("doorman", "", "glyphh.app")
 
 
 RUNTIME = "6F1C2A9E-0000-4000-8000-000000000001"
-SELF = {"RROTOR_MODE": "self", "RROTOR_RUNTIME_ID": RUNTIME, "RROTOR_RUNTIME_TOKEN": "t"} | {
-    "RROTOR_PUBLIC_HOST": "Rr.Acme.com."
-}
+ALONE = {"RROTOR_MODE": "self", "RROTOR_PUBLIC_HOST": "Rr.Acme.com."}  # a self-hosted rrotor with no server at all
+SELF = ALONE | {"RROTOR_SERVER": "https://server.acme.com", "RROTOR_RUNTIME_ID": RUNTIME, "RROTOR_RUNTIME_TOKEN": "t"}
 
 
-def test_a_self_hosted_rrotor_answers_at_its_public_host_with_glyphhs_server_as_the_default():
-    c = config.load(SELF)
-    assert (c.mode, c.server, c.public_host, c.runtime_id, c.runtime_token) == (
+def test_a_self_hosted_rrotor_answers_at_its_public_host_and_needs_no_server():
+    alone = config.load(ALONE)
+    assert (alone.mode, alone.server, alone.public_host, alone.runtime_id, alone.runtime_token) == (
         "self",
-        "https://api.glyphh.ai",
+        "",
         "rr.acme.com",
-        RUNTIME.lower(),
-        "t",
+        None,
+        None,
     )
-    assert c.public and c.link and c.licence_env == () and c.link_url == "wss://api.glyphh.ai/v1/runtime/link"
-    off = config.load(
-        SELF | {"RROTOR_SERVER": "https://glyphh.acme.com", "RROTOR_LINK": "OFF", "RROTOR_LICENCE": " t "}
-    )
-    assert (off.server, off.link, off.licence_env) == ("https://glyphh.acme.com", False, (("RROTOR_LICENCE", "t"),))
-    assert config.load({**SELF, "RROTOR_SERVER": ""}).server == "https://api.glyphh.ai"
+    assert alone.public and not alone.link  # no server: no link, whatever RROTOR_LINK says
+    assert not config.load(ALONE | {"RROTOR_LINK": "on"}).link
+    assert not config.load({"RROTOR_LOCAL_TOKEN_SHA256": DIGEST}).link  # a local rrotor needs none either
+
+
+def test_a_self_hosted_rrotor_links_to_the_server_it_is_given():
+    c = config.load(SELF)
+    assert (c.server, c.runtime_id, c.runtime_token) == ("https://server.acme.com", RUNTIME.lower(), "t")
+    assert c.public and c.link and c.link_url == "wss://server.acme.com/v1/runtime/link"
+    off = config.load(SELF | {"RROTOR_LINK": "OFF"})
+    assert (off.server, off.link) == ("https://server.acme.com", False)
     assert not config.load({"RROTOR_SERVER": "http://s", "RROTOR_LOCAL_TOKEN_SHA256": DIGEST}).public
 
 
-def test_the_licence_key_comes_from_glyphh_license_key_or_its_alias_and_no_public_key_from_the_environment():
-    c = config.load(SELF | {"GLYPHH_LICENSE_KEY": " a.b\n", "RROTOR_LICENCE": "c.d", "RROTOR_LICENCE_PUBLIC_KEY": "x"})
-    assert c.licence_env == (("GLYPHH_LICENSE_KEY", "a.b"), ("RROTOR_LICENCE", "c.d"))
-    assert not hasattr(c, "licence_key")  # the licence's public key is the code's alone
+def test_no_licence_key_is_read_from_the_environment():
+    c = config.load(SELF | {"GLYPHH_LICENSE_KEY": " a.b\n", "RROTOR_LICENCE": "c.d"})
+    assert not hasattr(c, "licence_env") and c == config.load(SELF)
 
 
 def test_the_node_id_is_rrotor_node_id_or_the_hostname_made_one(monkeypatch):
@@ -154,6 +166,8 @@ def test_load_from_the_process_environment(monkeypatch):
         {**SELF, "RROTOR_DRAIN_AT": "everywhere"},
         {**SELF, "RROTOR_LOG_PAYLOADS": "yes"},
         {**SELF, "RROTOR_SERVER_LOGS": "on", "RROTOR_LINK": "off"},
+        {**ALONE, "RROTOR_SERVER_LOGS": "on"},
+        {**ALONE, "RROTOR_RUNTIME_ID": RUNTIME},
         {**SELF, "OTEL_EXPORTER_OTLP_PROTOCOL": "grpc"},
         {**SELF, "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL": "http/json"},
         {**SELF, "OTEL_EXPORTER_OTLP_ENDPOINT": "collector:4318"},
@@ -219,7 +233,7 @@ CLUSTER = SELF | {"RROTOR_CLUSTER": "on", "RROTOR_CLUSTER_SECRET": SECRET_TEXT, 
 def test_the_cluster_is_off_by_default_with_its_settings_defaulted():
     c = config.load(SELF | {"RROTOR_NODE_ID": "rrotor-1"})
     assert (c.cluster, c.cluster_peers, c.cluster_dns, c.cluster_port, c.cluster_secrets) == (False, (), None, 7778, ())
-    assert (c.cluster_head, c.cluster_log_keep, c.cluster_evict_after) == (None, 1 << 30, 86400.0)
+    assert (c.cluster_head, c.cluster_ha, c.cluster_log_keep, c.cluster_evict_after) == (None, False, 1 << 30, 86400.0)
     assert c.advertise == "rrotor-1:7778" and "cluster_secrets" not in repr(c)
 
 
@@ -232,12 +246,13 @@ def test_the_cluster_settings_are_read():
             "RROTOR_CLUSTER_ADVERTISE": "10.0.0.5:7800",
             "RROTOR_CLUSTER_SECRET_PREVIOUS": "b2xkLW9sZC1vbGQtb2xkLW9sZC1vbGQtb2xkLW9sZC1vbGQ=",
             "RROTOR_CLUSTER_HEAD": "rrotor-0",
+            "RROTOR_CLUSTER_HA": "ON",
             "RROTOR_CLUSTER_LOG_KEEP": "512m",
             "RROTOR_CLUSTER_EVICT_AFTER": "90m",
         }
     )
     assert c.cluster and c.cluster_peers == ("rrotor-0:7778", "rrotor-1:7778", "[fd00::2]:7778")
-    assert (c.cluster_port, c.advertise, c.cluster_head) == (7800, "10.0.0.5:7800", "rrotor-0")
+    assert (c.cluster_port, c.advertise, c.cluster_head, c.cluster_ha) == (7800, "10.0.0.5:7800", "rrotor-0", True)
     assert [len(s) for s in c.cluster_secrets] == [34, 35] and c.cluster_secrets[1].startswith(b"old-")
     assert (c.cluster_log_keep, c.cluster_evict_after) == (512 << 20, 5400.0)
     dns = config.load(CLUSTER | {"RROTOR_CLUSTER_DNS": "Rrotor-Headless.rrotor.svc.cluster.local."})
@@ -267,6 +282,7 @@ def test_the_cluster_settings_are_read():
         ({"RROTOR_CLUSTER_PEERS": "a:1", "RROTOR_CLUSTER_SECRET": "!!not base64!!"}, "RROTOR_CLUSTER_SECRET is"),
         ({"RROTOR_CLUSTER": "off", "RROTOR_CLUSTER_SECRET": "", "RROTOR_CLUSTER_SECRET_PREVIOUS": SECRET_TEXT}, "goes"),
         ({"RROTOR_CLUSTER_PEERS": "a:1", "RROTOR_CLUSTER_HEAD": "Head_0"}, "RROTOR_CLUSTER_HEAD"),
+        ({"RROTOR_CLUSTER_PEERS": "a:1", "RROTOR_CLUSTER_HA": "maybe"}, "RROTOR_CLUSTER_HA"),
         ({"RROTOR_CLUSTER_PEERS": "a:1", "RROTOR_CLUSTER_LOG_KEEP": "1t"}, "RROTOR_CLUSTER_LOG_KEEP"),
         ({"RROTOR_CLUSTER_PEERS": "a:1", "RROTOR_CLUSTER_LOG_KEEP": "0g"}, "RROTOR_CLUSTER_LOG_KEEP"),
         ({"RROTOR_CLUSTER_PEERS": "a:1", "RROTOR_CLUSTER_EVICT_AFTER": "soon"}, "RROTOR_CLUSTER_EVICT_AFTER"),

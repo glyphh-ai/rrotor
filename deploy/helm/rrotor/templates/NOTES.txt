@@ -2,17 +2,24 @@
 {{- if .Values.cluster.enabled }}
 rrotor {{ .Values.image.tag | default .Chart.AppVersion }} is starting: a cluster of {{ include "rrotor.replicas" . }}, {{ $name }}-0 to {{ $name }}-{{ sub (include "rrotor.replicas" . | int) 1 }}, each with its own volume
 (data-{{ $name }}-<n>). {{ .Values.cluster.head | default (printf "%s-0" $name) }} makes the cluster and is its head; the others join it and are
-ready once they have caught up. It needs a licence key with cluster sync and at most its max_nodes replicas: a
-node past it is refused and stays not ready. The cluster secret is in the Secret {{ include "rrotor.clusterSecretName" . }}.
+ready once they have caught up. {{ if eq (toString .Values.cluster.ha) "true" }}The cluster elects its head (cluster.ha): when the head is lost, another voter
+takes over.{{ else }}The head is moved by hand (rrotord cluster promote <pod>); cluster.ha=true makes the cluster
+elect it.{{ end }} The cluster secret is in the Secret {{ include "rrotor.clusterSecretName" . }}.
 {{- else }}
 rrotor {{ .Values.image.tag | default .Chart.AppVersion }} is starting: one replica, its data on the volume data-{{ $name }}-0.
 {{- end }}
 
-The Glyphh connector:
+The connector:
 
   https://{{ .Values.publicHost }}/mcp
 
-Add it in Claude (Settings, Connectors) or give it to any MCP client. Point {{ .Values.publicHost }}'s DNS at the
+{{ if .Values.server -}}
+Its link goes to {{ .Values.server }}{{ if eq (toString .Values.link) "off" }} (off: link "off"){{ end }}.
+{{- else -}}
+No server is set: rrotor has no link and calls nobody. Callers use runtime keys (runtime.keysSha256).
+{{- end }}
+
+Give it to any MCP client{{ if .Values.server }}, or add it in Claude (Settings, Connectors){{ end }}. Point {{ .Values.publicHost }}'s DNS at the
 Ingress's address{{ if not .Values.ingress.enabled }} (the Ingress is off: put your own load balancer in front of the Service {{ include "rrotor.fullname" . }}, port {{ .Values.service.port }}, terminating TLS and passing the Host header through){{ end }}.
 
 Check it:

@@ -6,27 +6,21 @@ machine, cluster or cloud account, at your own address; Glyphh does not host it.
 Glyphh server.
 
 A self-hosted rrotor is **one box** unless you make it a [cluster](#a-cluster): one container, one `/data`, one
-public host. A second copy of the same runtime outside a cluster is not a replica, it takes the link over from the
-first. There is no autoscaling.
+public host. A second copy of the same runtime outside a cluster is not a replica: each keeps its own programs and
+data (and with a server, the second takes the link over from the first). There is no autoscaling.
 
-## The plans
+**Nothing is licensed and nothing is gated.** There is no licence key, no plan and no limit on a cluster's nodes: a
+cluster of any size, the audit log and elected heads are there for everyone. rrotor needs no server either: with no
+`RROTOR_SERVER` it has no link and calls nobody, and its callers use runtime keys. A server of your own that speaks
+the link protocol ([architecture, section 6](../architecture.md#6-the-link-protocol-3)) is optional
+([With your own server](#with-your-own-server)).
 
-| | Free | Pro, $99/month | Team, $299/month | Enterprise, by contract |
-|---|---|---|---|---|
-| Nodes in one cluster | 1 | 3 | 10 | unlimited |
-| Sync between nodes | no | yes | yes | yes, with high availability |
-| Air-gapped | no | optional | optional | yes |
-| Audit log | no | no | no | yes |
-
-**Built:** the signed licence key that carries these limits, and Community (Free's limits) without one
-([Licensing](#licensing)); structured logs, the audit log (Enterprise) and log drains
-([Logs, audit and drains](#logs-audit-and-drains)); a cluster: nodes that find and authenticate each
-other, a head, the key's node cap at join, sync gated by the key, replication from the head (the programs, keys and
-licence; writes and every call of a program with data forwarded to it, other reads on every node), manual failover (`rrotord cluster promote`), on
-Enterprise high availability (an elected head), and the cluster's drain and audit log gathered at the head
-([A cluster](#a-cluster)), and each package running one. The
-decided design is [`specs/licensing.md`](../specs/licensing.md) and [`specs/cluster.md`](../specs/cluster.md); prices are the
-server's (`glyphh-ai/server`, `docs/architecture.md`).
+**Built:** structured logs, the audit log and log drains ([Logs, audit and drains](#logs-audit-and-drains)); a
+cluster: nodes that find and authenticate each other, a head, replication from the head (the programs and the
+runtime keys; writes and every call of a program with data forwarded to it, other reads on every node), manual
+failover (`rrotord cluster promote`), elected heads (`RROTOR_CLUSTER_HA=on`), and the cluster's drain and audit log
+gathered at the head ([A cluster](#a-cluster)), and each package running one. The decided design is
+[`specs/cluster.md`](../specs/cluster.md).
 
 ## The three ways
 
@@ -38,12 +32,10 @@ server's (`glyphh-ai/server`, `docs/architecture.md`).
 
 Each starts the same way:
 
-1. **Register the runtime** on the platform (`https://platform.glyphh.ai`, Getting started): a name and the public
-   host it will answer at, e.g. `rrotor.acme.com`. The platform shows the runtime id and token **once**, and the
-   snippet for the way you chose, filled in.
-2. **Deploy** with that snippet.
-3. **Add the connector** in Claude (Settings, Connectors) or any MCP client: `https://<public host>/mcp`. Signing in
-   to Glyphh there is enough; a runtime key works too.
+1. **Make a runtime key:** any long random string, e.g. `openssl rand -hex 32`. rrotor holds only its SHA-256
+   (`printf %s "$KEY" | sha256sum`), which goes in `RROTOR_KEYS_SHA256`; the key itself goes to the caller.
+2. **Deploy** with the public host it will answer at, e.g. `rrotor.acme.com`, and the keys' hashes.
+3. **Add the connector** in any MCP client: `https://<public host>/mcp`, with a runtime key as its bearer token.
 
 ## The environment
 
@@ -52,56 +44,69 @@ What rrotor reads in `self` mode. Each package sets these for you.
 | Variable | Required | Meaning |
 |---|---|---|
 | `RROTOR_MODE=self` | yes | A self-hosted rrotor |
-| `RROTOR_RUNTIME_ID`, `RROTOR_RUNTIME_TOKEN` | yes, together | From registering the runtime on the platform. The token is this rrotor's identity to Glyphh: keep it secret |
 | `RROTOR_PUBLIC_HOST` | yes | The exact host it answers at, e.g. `rrotor.acme.com`. Any other `Host` is refused (421 `E_HOST`) |
-| `RROTOR_SERVER` | no, default `https://api.glyphh.ai` | The Glyphh server |
-| `GLYPHH_LICENSE_KEY` | no | The licence key, for air-gapped use (normally it arrives over the link or the heartbeat; without one, Community's limits). `RROTOR_LICENCE` is its alias; also read from `/etc/rrotor/license.key` or `/data/licence.token`, at start, hourly and on `SIGHUP` (`PUT /v1/licence` is for a local rrotor only) |
-| `RROTOR_LINK` | no, default `on` | `off` for air-gapped: no link and no heartbeat; rrotor runs on its licence key from the variable or the file |
-| `RROTOR_KEYS_SHA256` | air-gapped | The SHA-256 of each runtime key that may call it, comma-separated (`printf %s "$KEY" \| sha256sum`). With the link on, the keys come down the link and this is not needed. With the link off there is no Glyphh sign-in either: runtime keys are the only way in |
+| `RROTOR_KEYS_SHA256` | without a server | The SHA-256 of each runtime key that may call it, comma-separated (`printf %s "$KEY" \| sha256sum`). Without a server, runtime keys are the only way in. Read while `/data/access.json` holds no key (the first start): after that the list kept there is used, so to change it without a server, stop rrotor, delete `/data/access.json` and start it with the new list. With a server and its link, the keys come down the link and this is not needed |
+| `RROTOR_SERVER` | no, default none | Your own server, `http(s)://host[:port]`: where the link goes. None: no link at all, and rrotor calls nobody ([With your own server](#with-your-own-server)) |
+| `RROTOR_RUNTIME_ID`, `RROTOR_RUNTIME_TOKEN` | no; together | The runtime's id (a UUID) and token on that server: the link's credentials. They matter only with a server. The token is this rrotor's identity to it: keep it secret |
+| `RROTOR_LINK` | no, default `on` | `off`: no link even with a server set. Without a server there is none either way |
 | `RROTOR_DATA` | no, default `/data` | The persistent volume. One rrotor writes it, never two |
-| `RROTOR_FOLDERS` | no, default none | The folders of this machine a bot may be given, absolute paths joined by `:` (e.g. `/srv/shared:/home/ana/Documents`). Mount each into the container at the same path. None by default: a bot's run then sees nothing of the machine but its own workspace, and the platform's folder picker lists nothing. Never `/`, the data volume, or a system path |
-| `RROTOR_PLATFORM_ORIGIN` | no, default `https://platform.glyphh.ai` | The one web origin whose pages may read this rrotor from the browser (the folder picker, `GET /v1/folders`), with a read ticket from Glyphh |
+| `RROTOR_FOLDERS` | no, default none | The folders of this machine a bot may be given, absolute paths joined by `:` (e.g. `/srv/shared:/home/ana/Documents`). Mount each into the container at the same path. None by default: a bot's run then sees nothing of the machine but its own workspace, and a folder picker lists nothing. Never `/`, the data volume, or a system path |
+| `RROTOR_PLATFORM_ORIGIN` | no, default none | The one web origin whose pages may read this rrotor from the browser (`GET /v1/folders`, `/v1/work`). None: no web origin may |
+| `RROTOR_TICKET_PUBLIC_KEYS` | no, default none | The keys a work ticket may be signed with, comma-separated, each the base64 of a raw 32-byte Ed25519 public key. A work ticket is how such a page gets in ([architecture, 7.1](../architecture.md#71-the-work-read-from-the-browser)). None: no ticket is taken |
 
 What it logs and where that goes are [below](#logs-audit-and-drains).
 
 rrotor listens on port **7777**, plain HTTP: TLS is ended in front of it (Caddy, an Ingress, a load balancer), which
 must pass the `Host` header through unchanged. `GET /healthz` is open and answers while the process is up;
-`GET /v1/health` (authenticated) reports the link, each sandbox layer, the licence, each drain and whether
+`GET /v1/health` (authenticated) reports the link, each sandbox layer, the cluster, each drain and whether
 server-side logging is on.
+
+### With your own server
+
+A server is optional. Set `RROTOR_SERVER` to one that speaks the link protocol
+([architecture, section 6](../architecture.md#6-the-link-protocol-3)), with the runtime's id and token there, and
+rrotor opens **the link** to it: one outbound WebSocket, authenticated with the runtime token. The server never
+connects in. What it adds:
+
+- **The runtime keys** come down the link (the whole list, whenever it changes), so `RROTOR_KEYS_SHA256` is not
+  needed.
+- **Sign-in:** rrotor names the server as its OAuth authorization server, so an MCP client such as Claude signs a
+  person in there instead of holding a key. rrotor asks the server whether each sign-in is good for it
+  (`POST /v1/runtime/introspect`, with the token the caller presented) and keeps the answer a minute. Apps
+  (`/apps/…`) are served to people signed in this way.
+- **Deploys and calls from the server**, and what goes up: `hello` (the protocol, rrotor's version, its mode, the
+  runtime id, the versions deployed), `deployed` after each deploy (the program, version, commit SHA, repo and
+  manifest), an `event` for a deploy the server asked for that failed, a run's `result` for a run the server
+  called, and `usage` at most once a minute (for each runtime key used: its SHA-256, a count of calls and when it
+  was last used).
+
+A run called at rrotor's own address stays on it: its inputs and results never go up the link. With no server, or
+`RROTOR_LINK=off`, none of this happens.
 
 ## A cluster
 
 Several self-hosted rrotors of one runtime, each with its own volume, behind your load balancer: they find each
 other, authenticate each other with mutual TLS derived from one secret you make, and one of them, the **head**,
-admits the others up to your key's `max_nodes`. The head is the only writer: it holds the runtime's link, and ships
-the deployed programs, the runtime keys and the licence key to every other node, which serves reads from its own copy
+admits the others, however many. The head is the only writer: it holds the runtime's link (when there is a server),
+and ships the deployed programs and the runtime keys to every other node, which serves reads from its own copy
 and sends writes (functions marked `"writes": true`, deploys) to the head. A program with data (`"data": true`) keeps
 it on the head alone, never synced, so every call of it runs there. While the head
-is down the others go on serving reads and answer writes 503 `E_NO_HEAD` (with `Retry-After: 2`): on Enterprise
-until another node is elected, in 1.5 to 3 seconds ([High availability](#high-availability-enterprise)); on Pro and
-Team until it restarts (Kubernetes and `restart: unless-stopped` do that in seconds) or you promote another node
-([Failover](#failover-pro-and-team)).
+is down the others go on serving reads and answer writes 503 `E_NO_HEAD` (with `Retry-After: 2`): with
+`RROTOR_CLUSTER_HA=on` until another node is elected, in 1.5 to 3 seconds
+([Elected heads](#elected-heads-rrotor_cluster_haon)); with it `off`, the default, until the head restarts
+(Kubernetes and `restart: unless-stopped` do that in seconds) or you promote another node
+([Manual failover](#manual-failover-rrotor_cluster_haoff)).
 
-**Without a key that allows sync** (none, Free, a key without cluster sync, or a key more than 14 days past its
-expiry) the nodes never connect to each other, so they cannot share programs, keys or data. Rather than let your load
-balancer spread callers across nodes that hold different things, **exactly one node serves**: the cluster's head if there was one, else
-`RROTOR_CLUSTER_HEAD`, else the lowest node id among the peers (an IP address in `RROTOR_CLUSTER_PEERS` counts as
-itself, so set `RROTOR_CLUSTER_ADVERTISE` or `RROTOR_CLUSTER_HEAD` there). Every other node answers `/readyz` 503
-`{"reason": "unlicensed", "code": "E_LICENCE_CLUSTER"}`, so the load balancer leaves it out, and the API 503
-`E_LICENCE_CLUSTER`: "This cluster has no licence key with sync: only rrotor-0 serves; add a Pro, Team or Enterprise
-key." It logs that at error once, keeps its `/data`, and does not open the link. `/v1/health` and `GET /v1/cluster`
-answer on every node with `status` (`standalone` on the node that serves, `unlicensed` on the rest) and `serving`.
-Put a key with sync on every node (the environment, or `/etc/rrotor/license.key`, which a waiting node reads again
-every 10 seconds) and they cluster within seconds; when a key stops allowing sync, the head serves alone again and
-the others turn `unlicensed`.
+A cluster needs no key and has no node limit: with `RROTOR_CLUSTER=on` the cluster's transport starts with the node.
+A listener that cannot start (its port taken, say) is logged and tried again every 10 seconds.
 
 - **The port:** **7778** (`RROTOR_CLUSTER_PORT`), node to node only. Open it between the nodes and nowhere else;
   never put it behind the public load balancer.
-- **The secret:** `openssl rand -base64 32`, the same on every node, kept as you keep the runtime token: anyone with
-  it can join (up to `max_nodes`). To change it, set the new one in `RROTOR_CLUSTER_SECRET` and the old one in
-  `RROTOR_CLUSTER_SECRET_PREVIOUS` on each node in turn, then remove the old one.
+- **The secret:** `openssl rand -base64 32`, the same on every node, kept secret: anyone with it can join. To change
+  it, set the new one in `RROTOR_CLUSTER_SECRET` and the old one in `RROTOR_CLUSTER_SECRET_PREVIOUS` on each node in
+  turn, then remove the old one.
 - **Readiness:** `GET /readyz` (open) is 200 while a node may take traffic and 503 with the reason (`joining`,
-  `catching_up`, `no_cluster`, `refused`, `unlicensed`) otherwise: point the load balancer's health check at it, and liveness at
+  `catching_up`, `no_cluster`, `refused`) otherwise: point the load balancer's health check at it, and liveness at
   `/healthz`. A new node is `catching_up` until it has taken the head's snapshot and log.
 - **One architecture:** every node runs the same image on the same CPU architecture; a node of another refuses the
   head's programs (`E_CLUSTER_ARCH`) and stays not ready.
@@ -110,10 +115,12 @@ the others turn `unlicensed`.
   that writes fails `E_READ_ONLY` on another node (its folders are read-only there).
 - **Logs, metrics, traces and audit:** the head exports the whole cluster's to your collector, each node's with its
   own identity, and keeps the cluster's audit log ([below](#logs-audit-and-drains)); only the head needs the egress.
-- **The node past `max_nodes`** is refused (`E_CLUSTER_FULL`), logged at error, kept out of the load balancer (it
-  answers 503 to everything but `/healthz` and `/readyz`), keeps its `/data`, and asks again every minute.
-- **Looking at it:** `GET /v1/cluster` (or the MCP tool `cluster_status`): the cluster's id, the head, every member,
-  the nodes refused. The health has a short `cluster`.
+- **A node the head refuses** (its node id is a connected member's, `E_CLUSTER_NODE_ID`; it belongs to another
+  cluster, `E_CLUSTER_ID`; it left and was not asked back, `E_CLUSTER_LEFT`) logs it at error, is kept out of the
+  load balancer (it answers 503 to everything but `/healthz`, `/readyz`, `/v1/health` and `GET /v1/cluster`), keeps
+  its `/data`, and asks again every minute.
+- **Looking at it:** `GET /v1/cluster` (or the MCP tool `cluster_status`): the cluster's id, the head, whether it
+  elects its head (`ha`), every member, the nodes refused. The health has a short `cluster`.
 - **Removing a node:** `rrotord cluster leave <node id>` on any node (`docker compose exec rrotor rrotord cluster
   leave rrotor-2`, or `kubectl exec`); it does not ask to join again until `rrotord cluster join` is run on it. These
   are not on the API: no runtime key can change the cluster. The head cannot leave: promote another node first.
@@ -122,7 +129,8 @@ the others turn `unlicensed`.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `RROTOR_CLUSTER` | `off` | `on`: join or make a cluster (a key with cluster sync; `RROTOR_MODE=self` only) |
+| `RROTOR_CLUSTER` | `off` | `on`: join or make a cluster (`RROTOR_MODE=self` only) |
+| `RROTOR_CLUSTER_HA` | `off` | `on`: the cluster elects its head by a majority of voters ([below](#elected-heads-rrotor_cluster_haon)). `off`: the head is moved by hand, `rrotord cluster promote` ([below](#manual-failover-rrotor_cluster_haoff)). Set it the same on every node |
 | `RROTOR_NODE_ID` | the hostname | This node's name, `[a-z0-9-]{1,63}`: the pod name on Kubernetes |
 | `RROTOR_CLUSTER_PEERS` | | `host:port,…` of every node, the same on each (Compose, Terraform). One of this and `RROTOR_CLUSTER_DNS` |
 | `RROTOR_CLUSTER_DNS` | | A name whose A/AAAA records are the nodes: a headless Service with `publishNotReadyAddresses: true` (Kubernetes); resolved every 10 s |
@@ -134,8 +142,7 @@ the others turn `unlicensed`.
 | `RROTOR_CLUSTER_EVICT_AFTER` | `24h` | A member unseen this long is removed by the head (`s`, `m`, `h`, `d`) |
 | `RROTOR_CLUSTER_LOG_KEEP` | `1g` | The replication log kept for catch-up (`k`, `m`, `g`); a node further behind takes a snapshot |
 
-Each package sets these for you; you choose the number of nodes (at most your key's `max_nodes`) and keep the
-secret:
+Each package sets these for you; you choose the number of nodes and keep the secret:
 
 | | Nodes | Found by | The secret | In front |
 |---|---|---|---|---|
@@ -144,9 +151,10 @@ secret:
 | Helm ([helm.md](helm.md#a-cluster)) | `cluster.enabled`, `replicas` (default 3) | `RROTOR_CLUSTER_DNS`, the headless Service | Made on install and kept, or `cluster.existingSecret` | The Service and Ingress, ready pods only |
 | Terraform ([terraform.md](terraform.md#a-cluster)) | `node_count`, across zones | `RROTOR_CLUSTER_PEERS`, fixed private addresses | `cluster_secret` (or made), in Secrets Manager or Secret Manager | An AWS NLB or Google's HTTPS load balancer |
 
-### High availability (Enterprise)
+### Elected heads (`RROTOR_CLUSTER_HA=on`)
 
-An Enterprise key (`ha: true` in `GET /v1/licence`) makes the cluster elect its own head. The first five members are
+`RROTOR_CLUSTER_HA=on` on every node (`ha: true` in `GET /v1/cluster`; Helm's `cluster.ha`, Terraform's
+`cluster_ha`) makes the cluster elect its own head. The first five members are
 **voters**; any more are learners, which hold everything and serve reads but never vote (so a large cluster's writes
 wait on five, not on all); when a voter leaves, the first learner takes its place.
 
@@ -160,16 +168,16 @@ wait on five, not on all); when a voter leaves, the first learner takes its plac
   within 1.5 s, and that side serves reads at what it has and refuses writes until the network heals, when it
   catches up.
 - **A head that comes back** follows the one elected, taking its copy first.
-- **Run three or more voters, an odd number:** a cluster of two cannot survive a loss (no majority is left), and
-  behaves like Pro.
+- **Run three or more voters, an odd number:** a cluster of two cannot survive a loss (no majority is left), so
+  nothing is elected there.
 
 `rrotord cluster promote <node>` still moves the head on purpose, to a voter whose log is as up to date as most
 voters'; `--force` is refused (`E_CLUSTER_HA`): it could lose acknowledged writes.
 
-### Failover (Pro and Team)
+### Manual failover (`RROTOR_CLUSTER_HA=off`)
 
-Pro and Team move the head by hand; nothing elects one on its own, so there is never a second head unless you make
-one. On any node:
+With `RROTOR_CLUSTER_HA=off`, the default, you move the head by hand; nothing elects one on its own, so there is
+never a second head unless you make one. On any node:
 
 ```
 docker compose exec rrotor rrotord cluster promote rrotor-1      # or: kubectl exec rrotor-1 -- rrotord cluster promote rrotor-1
@@ -200,25 +208,24 @@ it restarts; `promote` shows the lag so you can choose.
 
 ## Logs, audit and drains
 
-**Everything stays on rrotor by default.** Nothing leaves it unless you set a drain (your own collector) or turn on
-server-side logging (Glyphh). The heartbeat and the link's usage are licensing, not telemetry, and keep their fixed
-fields.
+**Everything stays on rrotor by default.** Nothing leaves it unless you set a drain (your own collector) or, with a
+server of your own, turn on server-side logging.
 
 - **Logs:** JSON lines on stdout, one per event, tokens masked; every line names the node (`node_id`, and in a
   cluster `cluster_id` and `role`), and the run
   (`run_id`, `program`, `version`, `function`) and the trace (`trace_id`, `span_id`) where there is one. Docker keeps
   them rotated (the Compose package: 10 MB a file, five files); on Kubernetes the kubelet rotates them. A run's own
   `ctx.log` lines stay in its log on `/data` (`GET /v1/runs/{id}/log`).
-- **The audit log** (Enterprise): one event per call (REST, MCP or the link) and its end, deploy, change to the
-  runtime keys, licence key taken, expired or refused, 401 or 403, server-side logging turned on or off, and a
+- **The audit log**, always kept: one event per call (REST, MCP or the link) and its end, deploy, change to the
+  runtime keys, 401 or 403, server-side logging turned on or off, and a
   cluster made, joined, refused or left; who did
-  it (a runtime key's SHA-256, never the key; a Glyphh sign-in's subject; the local token; Glyphh; rrotor itself),
-  from which address, and how it ended. Kept in `/data/audit/<YYYY-MM-DD>.jsonl`, one file a day, each event fsynced;
+  it (a runtime key's SHA-256, never the key; a sign-in's subject; the local token; the server, over the link;
+  rrotor itself), from which address, and how it ended. Kept in `/data/audit/<YYYY-MM-DD>.jsonl`, one file a day,
+  each event fsynced;
   read with `GET /v1/audit` (`since`, `until`, `kind`, `actor`, `program`, `run_id`, `limit`, `cursor`; newest first)
-  or the MCP tool `audit_query`. Below Enterprise the same events are log lines (`logger: rrotor.audit`), not kept,
-  and `GET /v1/audit` is 403 `E_NOT_IN_PLAN`.
+  or the MCP tool `audit_query`.
 - **A drain** to your own OpenTelemetry collector: logs, metrics, traces and audit events by OTLP over HTTP with
-  protobuf, never through Glyphh. Set `OTEL_EXPORTER_OTLP_ENDPOINT` (and OpenTelemetry's other variables as you need
+  protobuf, through nobody else. Set `OTEL_EXPORTER_OTLP_ENDPOINT` (and OpenTelemetry's other variables as you need
   them); with none, there is no drain. Metrics: `rrotor.runs`, `rrotor.run.seconds`,
   `rrotor.link.state`, `rrotor.drain.dropped`, and in a cluster `rrotor.cluster.term` and
   `rrotor.cluster.lag` (each follower's seqs behind the head); traces: a span per API request (your `traceparent`
@@ -233,14 +240,15 @@ fields.
   `rrotor.cluster.id`): your collector sees one sender and you open one egress, from the head. A follower without its
   head holds its signals as for a collector that is down (the oldest dropped and counted), and its audit events stay
   in its own `/data/audit` until the head has them. The head keeps the cluster's audit log under
-  `/data/audit/cluster/` (Enterprise; each node keeps its own as well), and `GET /v1/audit` on any node reads it.
+  `/data/audit/cluster/` (each node keeps its own as well), and `GET /v1/audit` on any node reads it.
   `RROTOR_DRAIN_AT=node`: each node exports itself, to the same settings; give every node the egress.
-- **Server-side logging** (`RROTOR_SERVER_LOGS=on`): the same signals also go to Glyphh, so the platform can show
-  them. rrotor says so plainly at every start and in its health. Refused with the link off. In a cluster only the
+- **Server-side logging** (`RROTOR_SERVER_LOGS=on`): the same signals also go to your server (`RROTOR_SERVER`).
+  rrotor says so plainly at every start and in its health. It needs a server and the link: with no `RROTOR_SERVER`,
+  or `RROTOR_LINK=off`, rrotor stops at start (`E_CONFIG`). In a cluster only the
   head sends it, for every node, whatever `RROTOR_DRAIN_AT` says; set it on every node alike.
 - **Never sent anywhere, never logged:** a program's inputs and outputs, `ctx.log`'s fields, secrets, tokens and keys,
   request bodies. `RROTOR_LOG_PAYLOADS=on` adds inputs and results (4 KB each) to the run's spans and its `run.end`
-  audit event, for your own drain only; Glyphh never gets them, nor your callers' addresses.
+  audit event, for your own drain only; server-side logging never carries them, nor your callers' addresses.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -253,8 +261,8 @@ fields.
 | `RROTOR_DRAIN_BUFFER` | `10000` | Records held per signal while the collector is down |
 | `RROTOR_DRAIN_AT` | `head` | In a cluster: `head`, the followers' signals go by the head, which exports for every node; `node`, each node exports itself. A node on its own exports itself either way. Set it, and the drain's other settings, the same on every node: the head's say where the cluster's go |
 | `RROTOR_LOG_PAYLOADS` | `off` | `on`: inputs and results in your drain |
-| `RROTOR_SERVER_LOGS` | `off` | `on`: also to Glyphh (`{RROTOR_SERVER}/v1/otlp/v1/…`, with the runtime token). Not with `RROTOR_LINK=off` |
-| `RROTOR_AUDIT_RETENTION_DAYS` | `90` | Days of audit log kept (Enterprise); on a cluster's head, of the cluster's too |
+| `RROTOR_SERVER_LOGS` | `off` | `on`: also to your server (`{RROTOR_SERVER}/v1/otlp/v1/…`, with the runtime token). Needs `RROTOR_SERVER` and the link |
+| `RROTOR_AUDIT_RETENTION_DAYS` | `90` | Days of audit log kept; on a cluster's head, of the cluster's too |
 | `RROTOR_AUDIT_MAX_MB` | `1024` | The most the audit log may take; past it the oldest day goes (never today's). Each deletion is logged. On a cluster's head the cluster's log has the same again |
 | `RROTOR_LOG_LEVEL` | `INFO` | The log level |
 
@@ -285,26 +293,18 @@ an unprivileged user (uid 10001) on a read-only root filesystem, and its own sec
 
 | To | Why | When |
 |---|---|---|
-| `api.glyphh.ai:443` | The link (a WebSocket, outbound only), the daily licence heartbeat, and checking a Glyphh sign-in | `RROTOR_LINK=on` |
+| Your server (`RROTOR_SERVER`) | The link (a WebSocket, outbound only) and checking a sign-in | `RROTOR_SERVER` set and `RROTOR_LINK` not `off` |
 | `ghcr.io:443` | Pulling the image | Installing and upgrading |
 | Let's Encrypt (`acme-v02.api.letsencrypt.org:443`) | Caddy's certificate | Compose and Terraform, unless you bring your own |
 | `github.com:443` | Fetching a program's commit when one is deployed from its repo | Deploys from git |
 | The hosts a program declares | A run's own egress, port 443 only, through rrotor's proxy | Runs whose manifest asks for them |
 | Your OpenTelemetry collector | The drain: logs, metrics, traces, audit events | `OTEL_EXPORTER_OTLP_ENDPOINT` set |
-| `api.glyphh.ai:443` (`/v1/otlp/v1/…`) | Server-side logging | `RROTOR_SERVER_LOGS=on` |
+| Your server (`/v1/otlp/v1/…`) | Server-side logging | `RROTOR_SERVER_LOGS=on` |
 
-Nothing connects in to rrotor except your callers on 443 (and 80 for the certificate and the redirect), and, in a
-cluster, the other nodes on 7778. The
-Glyphh server never connects to it: everything it sends comes down the link rrotor opened. What crosses that link,
-and what the heartbeat carries, is in [licensing.md](licensing.md).
-
-## Licensing
-
-Without a licence key rrotor runs as Community (Free's limits). A signed key, checked on the node with no network
-request, arrives over the **link** or the **heartbeat** (a small HTTPS call every 24 hours, for networks that block
-WebSockets), or, air-gapped, in `GLYPHH_LICENSE_KEY` or `/etc/rrotor/license.key` (read again hourly and on
-`SIGHUP`). Each key holds for 14 days past its expiry. Where it is read, the exact heartbeat, and what is never sent,
-are in [licensing.md](licensing.md).
+With no `RROTOR_SERVER`, rrotor itself calls nobody: no licence check, no heartbeat, no telemetry. Nothing connects
+in to rrotor except your callers on 443 (and 80 for the certificate and the redirect), and, in a
+cluster, the other nodes on 7778. A server never connects to it: everything it sends comes down the link rrotor
+opened ([With your own server](#with-your-own-server)).
 
 ## Upgrades
 
@@ -321,9 +321,9 @@ nothing is running. Go forwards only: to go back, restore the backup you took be
 
 ## Backups
 
-Everything rrotor keeps is on `/data`: the runtime's id and token (`runtime.json`), each program's deployed versions,
-its own files and data folder, each run's record and log, the parts installed, the licence held,
-and, on Enterprise, the audit log (`/data/audit`).
+Everything rrotor keeps is on `/data`: the runtime's id and token when it has them (`runtime.json`), the runtime
+keys' hashes (`access.json`), each program's deployed versions, its own files and data folder, each run's record and
+log, the parts installed, and the audit log (`/data/audit`).
 Back that up and you can rebuild rrotor anywhere.
 
 - **The simplest consistent copy:** stop rrotor, copy the volume, start it.
@@ -333,6 +333,7 @@ Back that up and you can rebuild rrotor anywhere.
   VolumeSnapshot of the claim `data-<name>-0` (`data-rrotor-0` for a release named `rrotor`). In a cluster, back up
   the head's: only the head holds the programs' data folders, and a new node takes its copy of the rest from the head. A snapshot of a running rrotor is crash-consistent: the
   link's outbox replays what was not acknowledged, and a run that was in flight is lost.
-- **A backup holds the runtime token.** Keep it as you keep the token. Restoring it on a second machine while the
-  first still runs makes two of the same runtime: the newer link takes over, the older stops (`replaced`).
-- **A lost token:** rotate it on the platform and put the new one in the environment; the data stays.
+- **A backup holds the vault's key and, with a server, the runtime token.** Keep it as you keep those. Restoring it
+  on a second machine while the first still runs makes two of the same runtime: with a server, the newer link takes
+  over and the older stops (`replaced`).
+- **A lost token** (with a server): make a new one there and put it in the environment; the data stays.

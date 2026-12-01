@@ -18,7 +18,7 @@ from rrotord.api.app import make
 from rrotord.daemon import Daemon
 from rrotord.deploy import Tools
 from tests.daemon.cluster.conftest import Nodes, node_config
-from tests.fakes import LocalLauncher, install, keys, ready
+from tests.fakes import LocalLauncher, install, ready
 
 KEY = "rk_" + "r" * 30
 KEY_SHA = hashlib.sha256(KEY.encode()).hexdigest()
@@ -122,7 +122,7 @@ class Ring:
         self.clients: dict[str, TestClient[Any, Any]] = {}
         self.runtime_id = str(uuid.uuid4())
 
-    def daemon(self, node_id: str, ids: list[str], licence: str | None = None, **extra: Any) -> Daemon:
+    def daemon(self, node_id: str, ids: list[str], **extra: Any) -> Daemon:
         c = node_config(
             self.nodes.root,
             node_id,
@@ -132,7 +132,6 @@ class Ring:
             runtime_token="tok_" + "t" * 20,
             public_host=HOST,
             keys_sha256=(KEY_SHA,),
-            licence_env=(("GLYPHH_LICENSE_KEY", licence or keys().key()),),
             cluster_head=ids[0],
             **extra,
         )
@@ -147,8 +146,8 @@ class Ring:
         self.daemons[d.config.node_id], self.clients[d.config.node_id] = d, client
         return client
 
-    async def add(self, node_id: str, ids: list[str], licence: str | None = None, **extra: Any) -> Daemon:
-        d = self.daemon(node_id, ids, licence, **extra)
+    async def add(self, node_id: str, ids: list[str], **extra: Any) -> Daemon:
+        d = self.daemon(node_id, ids, **extra)
         await self.start(d)
         return d
 

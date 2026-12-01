@@ -233,3 +233,26 @@ def test_a_harness_without_a_graph_refuses_as_rrotor_does(tmp_path):
         program(start=lambda ctx, inputs: Result.done(ctx.graph.upsert([ACME]))), tmp_path, graph=FakeGraph("read")
     )
     assert reader.call("start").data["code"] == "E_GRAPH_READONLY"
+
+
+def test_a_claim_is_sent_to_rrotor_to_check_and_a_programs_tests_say_what_it_answers(tmp_path):
+    ask = Recorder({"status": "done", "data": {"verdict": "proved"}})
+    graph = Graph("read", ask)
+    assert graph.reason("approved", facts={"amount": 1200}, ruleset="refunds") == {"verdict": "proved"}
+    assert graph.reason(vars={"p": "bool"}, rules=("p",)) == {"verdict": "proved"}
+    assert ask.asked == [
+        {"graph": "reason", "claim": "approved", "facts": {"amount": 1200}, "ruleset": "refunds"},
+        {"graph": "reason", "vars": {"p": "bool"}, "rules": ["p"]},
+    ]
+
+    def start(ctx, inputs):
+        return Result.done(ctx.graph.reason("approved", facts=inputs, ruleset="refunds"))
+
+    fake = FakeGraph("read")
+    h = Harness(program(start=start), tmp_path, graph=fake)
+    assert h.call("start", {"amount": 1200}).data == {"verdict": "unknown"}  # no solver runs in a program's tests
+    fake.reasoned = lambda asked: {"verdict": "proved", "asked": asked}
+    assert h.call("start", {"amount": 1200}).data == {
+        "verdict": "proved",
+        "asked": {"claim": "approved", "facts": {"amount": 1200}, "ruleset": "refunds"},
+    }

@@ -1,17 +1,8 @@
 """This node in its cluster (docs/specs/cluster.md, 3, 4 and 5): membership, and replication with a fixed head
 (replication.py).
 
-**Gated by the licence key.** With `RROTOR_CLUSTER=on` the transport starts only while the key held has
-`cluster_sync_enabled`; under Community (or a key without it, or past grace) the listener never starts and rrotor
-logs `cluster synchronisation disabled under the Community licence` (or `under this licence`) at warning. **An
-unlicensed cluster serves from one node, never from divergent stores:** without sync each node would keep its own
-store behind the one load balancer, so exactly one serves, the designated head (the cluster's head as this node last
-knew it; else `RROTOR_CLUSTER_HEAD`; else the lowest node id among the peers, an IP address standing for itself),
-and every other node is `unlicensed`: `/readyz` 503, everything but `/healthz`, `/readyz`, the health and `GET
-/v1/cluster` 503 `E_LICENCE_CLUSTER` naming the node that serves, the link down, its /data kept, logged at error
-once. A head whose key stops allowing sync tells its followers so. The gate is looked at again every 10 seconds and
-whenever the licence changes, and while it is closed the key files are read again each time (when their text
-changed), so a key with sync dropped in clusters the nodes within seconds, from where their logs stand.
+**Starting.** With `RROTOR_CLUSTER=on` the transport starts with the node: its listener, then its membership. A
+listener that cannot start (its port taken) is logged and tried again every 10 seconds.
 
 **Finding the head.** A node dials every address discovery gives (discovery.py), itself among them, and says hello;
 each answers who it is, its cluster and its head. A node that hears of a head asks it to join. With no cluster
@@ -19,13 +10,12 @@ anywhere, the node named by `RROTOR_CLUSTER_HEAD`, else the lowest node id once 
 the cluster: a new `cluster_id`, term 1, itself head (`cluster.head`). Every other node waits for it (`no_cluster`).
 A node that has ever heard of a cluster never makes one.
 
-**Joining, and `max_nodes`.** The head admits a node unless the cluster already has the key's `max_nodes` members
-(`E_CLUSTER_FULL`), a live member has its id (`E_CLUSTER_NODE_ID`), it belongs to another cluster (`E_CLUSTER_ID`),
-or it left and was not asked back by `rrotord cluster join` (`E_CLUSTER_LEFT`). Each refusal is logged and audited
-(`cluster.refused`) on the head and logged at error on the node, which keeps its `/data`, answers 503 to everything
-but `/healthz` and asks again every minute. A member that rejoins (a restart, a lost connection) is let back in
-without counting again. A key with a smaller `max_nodes` makes the head remove the members joined last until the
-cluster fits; a member unseen for `RROTOR_CLUSTER_EVICT_AFTER` is removed (`cluster.leave`).
+**Joining.** The head admits a node, of any number, unless a live member has its id (`E_CLUSTER_NODE_ID`), it
+belongs to another cluster (`E_CLUSTER_ID`), or it left and was not asked back by `rrotord cluster join`
+(`E_CLUSTER_LEFT`). Each refusal is logged and audited (`cluster.refused`) on the head and logged at error on the
+node, which keeps its `/data`, answers 503 to everything but `/healthz` and asks again every minute. A member that
+rejoins (a restart, a lost connection) is let back in; a member unseen for `RROTOR_CLUSTER_EVICT_AFTER` is removed
+(`cluster.leave`).
 
 **Leaving** is `rrotord cluster leave <node>` (command.py), run on any node and authenticated by the cluster secret:
 a follower passes it to the head. The node removed is told, and does not ask again until `rrotord cluster join` is
@@ -41,8 +31,9 @@ lower term and takes a higher one at once. A head that sees a higher term steps 
 stop, its followers' connections close, its in-flight writing runs fail (`E_NO_HEAD`), and its stores may hold
 writes no log has, so it takes the new head's snapshot before it follows (`stale`).
 
-**Manual failover (Pro, Team):** `rrotord cluster promote <node> [--force] [--yes]` (command.py), on any node: the
-node named asks every member who it is (its term, its log); with a majority of members reachable, a log behind
+**Manual failover (`RROTOR_CLUSTER_HA=off`, the default):** `rrotord cluster promote <node> [--force] [--yes]`
+(command.py), on any node: the node named asks every member who it is (its term, its log); with a majority of
+members reachable, a log behind
 none of theirs (else `E_CLUSTER_LAG` with each member's lag, unless `--force`) and the head either reachable or
 confirmed down (`E_CLUSTER_CONFIRM`, unless `--yes`), it asks every member for its vote at the next term, and a
 majority makes it head (`cluster.head`, `promoted`). A forced vote is given only by a member with the same members
@@ -64,7 +55,7 @@ answers `E_NO_HEAD` (503). What a forward does is the API's own operations (`rro
 `serve_forward`). Each ping of a follower carries its applied seq and its runtime keys' calls since the last, which
 the head adds to its own `usage`.
 
-**Elected heads (HA, Enterprise: `ha` in the licence).** A ticker looks at Raft's clock: a voter whose head has been
+**Elected heads (HA: `RROTOR_CLUSTER_HA=on`).** A ticker looks at Raft's clock: a voter whose head has been
 silent for its election timeout stands (`vote` asked of every other voter on a connection of its own) and, elected,
 leads (`cluster.head`, `elected`); a head out of touch with a majority of voters steps down (`no_majority`). A write
 done on the head is answered once a majority of voters hold it (`committed`: `E_NOT_COMMITTED` after 5 s, the entry
@@ -79,7 +70,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime as dt
-import ipaddress
 import logging
 import time
 import uuid
@@ -94,7 +84,7 @@ from aiohttp import web
 from rrotord import log as logs
 from rrotord.access import Access
 from rrotord.audit import WHO, Audit, Who
-from rrotord.cluster.discovery import Discovery, Resolve, getaddrinfo, joined
+from rrotord.cluster.discovery import Discovery, Resolve, getaddrinfo
 from rrotord.cluster.raft import majority
 from rrotord.cluster.replication import Replication
 from rrotord.cluster.tls import COMMAND, Credentials, peer_name
@@ -113,7 +103,6 @@ from rrotord.cluster.transport import (
 )
 from rrotord.config import NODE_ID, Config
 from rrotord.errors import BadRequest, RrotorError, Unavailable
-from rrotord.licence import Licence
 from rrotord.programs import Programs
 from rrotord.store import read_json, write_json
 
@@ -122,8 +111,8 @@ BIND = "0.0.0.0"  # noqa: S104  (the cluster's port is opened between the nodes 
 RETRY = 2.0  # between tries to find the head or make the cluster
 REJOIN = 60.0  # a refused node asks again
 PING = 5.0  # a follower pings its head, which counts it seen
-GATE = 10.0  # the licence's gate looked at again
-HEAD_EVERY = 5.0  # the head checks the cap and the members unseen
+REOPEN = 10.0  # a listener that could not start is tried again
+HEAD_EVERY = 5.0  # the head checks the members unseen
 SHUTDOWN = 5.0  # seconds the listener waits for its connections' handlers when it stops
 ASKED_WITHIN = 10.0  # `rrotord cluster join` waits this long for the outcome
 REFUSED_KEPT = 50
@@ -134,7 +123,7 @@ RETRY_AFTER = "2"  # E_NO_HEAD's Retry-After: an election takes 1.5 to 3 s
 CHANGE_WITHIN = 5.0  # `rrotord cluster leave` waits this long for the last membership change to be committed
 FORWARD_WITHIN = 3630.0  # a forwarded request's answer: a run's longest seconds (3600) and its end
 READ_YOUR_WRITES = 2.0  # a node waits this long to have applied a seq it was asked to be at
-REFUSALS = frozenset({"E_CLUSTER_FULL", "E_CLUSTER_NODE_ID", "E_CLUSTER_LEFT", "E_CLUSTER_ID"})
+REFUSALS = frozenset({"E_CLUSTER_NODE_ID", "E_CLUSTER_LEFT", "E_CLUSTER_ID"})
 NODE = Who({"type": "rrotor"}, None, "cluster")
 OPERATOR = Who({"type": "local"}, None, "cluster")  # `rrotord cluster ...`, on a node, with the cluster secret
 
@@ -155,25 +144,6 @@ def head_lost(message: str) -> Unavailable:
 
 async def _no_telemetry(node: str, msg: dict[str, Any]) -> dict[str, Any]:
     raise ClusterError("This node takes no telemetry.", code="E_CLUSTER_MESSAGE")
-
-
-def unlicensed(head: str | None) -> str:
-    """What a node an unlicensed cluster does not serve from answers."""
-    return (
-        f"This cluster has no licence key with sync: only {head or 'the node with the lowest id'} serves; "
-        "add a Pro, Team or Enterprise key."
-    )
-
-
-def peer_id(address: str) -> str:
-    """The node id an address stands for: its host's first label (`rrotor-0` of `rrotor-0.rrotor-headless...:7778`),
-    or an IP address's whole address."""
-    host = address.rsplit(":", 1)[0].strip("[]")
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        return host.split(".")[0]
-    return address
 
 
 def names(members: Any) -> list[str]:
@@ -214,7 +184,6 @@ class Cluster:
     def __init__(
         self,
         config: Config,
-        licence: Licence,
         audit: Audit,
         version: str,
         resolve: Resolve = getaddrinfo,
@@ -223,7 +192,7 @@ class Cluster:
         access: Access | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self.config, self.licence, self.audit, self.version, self.wall = config, licence, audit, version, wall
+        self.config, self.audit, self.version, self.wall = config, audit, version, wall
         self.clock = clock
         self.node_id, self.address, self.port = config.node_id, config.advertise, config.cluster_port
         self.discovery = Discovery(config.cluster_peers, config.cluster_dns, config.cluster_port, resolve)
@@ -231,9 +200,8 @@ class Cluster:
         saved = read_json(self.path) if config.cluster else None
         self.state: dict[str, Any] = saved if isinstance(saved, dict) else {}
         self.role = "standalone"  # head or follower while a member; a node that is not one is standalone
-        # ready, joining, no_cluster, refused, standalone; unlicensed: a node an unlicensed cluster does not serve from
+        # ready, joining, no_cluster, refused, standalone
         self.status = "joining" if config.cluster else "standalone"
-        self.serving: str | None = None  # while the key allows no sync: the node the cluster serves from
         self.refusal: dict[str, Any] | None = None  # this node's, while it is refused
         self.refused: list[dict[str, Any]] = []  # the head's: the nodes it refused, the newest last
         self.links: dict[str, Channel] = {}  # the head's: each follower's connection
@@ -246,21 +214,18 @@ class Cluster:
         self.listener: web.AppRunner | None = None
         self.supervisor: asyncio.Task[None] | None = None
         self.membership: asyncio.Task[None] | None = None
-        self.gated: bool | None = None  # whether the key allowed sync when last looked at
-        self.changed = asyncio.Event()  # the licence changed: look at the gate now
         self.wake = asyncio.Event()  # `rrotord cluster join`: ask now
         self.attempted = asyncio.Event()
         self.asked = False
         self.telling: set[asyncio.Task[None]] = set()  # the head telling removed nodes so; a follower answering
         self.access = access or Access(config.data)
-        self.ha: Callable[[], bool] = lambda: licence.limits().ha  # Enterprise: the cluster elects its head
+        self.ha: Callable[[], bool] = lambda: config.cluster_ha  # RROTOR_CLUSTER_HA: the cluster elects its head
         self.replication = Replication(
             config.data / "cluster" / "log",
             config.run_dir / "cluster" / "scratch",
             config.cluster_log_keep,
             programs or Programs(config.data),
             self.access,
-            licence,
             role=lambda: self.role,
             saved=self._applied,
             applied=int(self.state.get("applied_seq") or 0),
@@ -304,7 +269,7 @@ class Cluster:
         return str(cluster_id) if cluster_id else None
 
     def identity(self) -> tuple[str | None, str]:
-        """(cluster_id, role) for the heartbeat."""
+        """(cluster_id, role), as the link's hello and the drain say them."""
         return self.cluster_id, self.role
 
     @property
@@ -326,9 +291,8 @@ class Cluster:
 
     @property
     def unlinked(self) -> bool:
-        """The link stays down here (one link per runtime): a follower, or a node an unlicensed cluster does not
-        serve from."""
-        return self.role == "follower" or self.status == "unlicensed"
+        """The link stays down here (one link per runtime): a follower."""
+        return self.role == "follower"
 
     @property
     def member(self) -> bool:
@@ -379,23 +343,10 @@ class Cluster:
     def _applied_by(self, node: str) -> int:
         return self.replication.log.last if node == self.node_id else self.replication.acked.get(node) or 0
 
-    def _reason(self) -> str:
-        return f"cluster synchronisation disabled under {'the Community' if self.licence.community else 'this'} licence"
-
     def view(self) -> dict[str, Any]:
         """`GET /v1/cluster` and `cluster_status`."""
         if not self.config.cluster:
             return {"role": "standalone"}
-        if self.status in ("standalone", "unlicensed"):
-            return {
-                "role": "standalone",
-                "node_id": self.node_id,
-                "status": self.status,
-                "reason": self._reason(),
-                "serving": self.serving,
-                "refusal": self.refusal,
-            }
-        limits = self.licence.limits()
         return {
             "cluster_id": self.cluster_id,
             "node_id": self.node_id,
@@ -405,8 +356,6 @@ class Cluster:
             "term": self.raft.term,
             "commit_seq": self.replication.commit_seq if self.member else 0,
             "applied_seq": self.replication.applied_seq if self.member else 0,
-            "tier": limits.tier,
-            "max_nodes": limits.max_nodes,
             "ha": self.ha(),
             "members": self._members_view(),
             "refused": list(self.refused) if self.role == "head" else list(self.told.get("refused") or []),
@@ -417,16 +366,6 @@ class Cluster:
         """The health's `cluster`."""
         if not self.config.cluster:
             return {"role": "standalone"}
-        if self.status in ("standalone", "unlicensed"):
-            ready = self.status == "standalone"
-            return {
-                "node_id": self.node_id,
-                "role": "standalone",
-                "status": self.status,
-                "ready": ready,
-                "serving": self.serving,
-                "reason": None if ready else "unlicensed",
-            }
         ready, why, _ = self.ready()
         return {
             "cluster_id": self.cluster_id,
@@ -440,14 +379,10 @@ class Cluster:
             "reason": why,
         }
 
-    def licence_changed(self) -> None:
-        self.changed.set()
-        self.replication.licence_changed()  # the head ships a new key held
-
     # Running
 
     async def start(self) -> None:
-        """With the cluster on: watch the licence's gate, which starts and stops the transport."""
+        """With the cluster on: the transport started (and tried again while it cannot)."""
         if self.config.cluster and self.supervisor is None:
             self.supervisor = asyncio.create_task(self._supervise())
 
@@ -466,21 +401,13 @@ class Cluster:
 
     async def _supervise(self) -> None:
         while True:
-            if self.gated is False:
-                self.licence.fresh()  # a key dropped in while sync is off is taken within GATE seconds
-            enabled = self.licence.limits().cluster_sync_enabled
             try:
-                if enabled != self.gated:
-                    self.gated = enabled
-                    await (self._open() if enabled else self._close())
-                elif not enabled:
-                    await self._unlicensed()  # the node it serves from looked at again (the peers' DNS may move)
+                await self._open()
+                return
             except Exception:
-                log.exception("cluster: the transport could not start" if enabled else "cluster: the gate failed")
-                self.gated = None
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self.changed.wait(), GATE)
-            self.changed.clear()
+                log.exception("cluster: the transport could not start")
+                await self._shut()
+            await asyncio.sleep(REOPEN)
 
     def _save(self) -> None:
         write_json(self.path, self.state)
@@ -504,10 +431,6 @@ class Cluster:
             self.credentials = Credentials(list(self.config.cluster_secrets), self.node_id, folder)
         if self.session is None:
             self.session = aiohttp.ClientSession()
-        if self.refusal is not None and self.refusal["code"] == "E_LICENCE_CLUSTER":
-            self.refusal = None
-        self.status = "joining" if self.refusal is None else "refused"
-        self.serving = None
         app = web.Application()
         app.router.add_get(PATH, self._accept)
         app.router.add_get("/cluster/v2/versions/{program}/{commit}.tar", self._version)
@@ -519,54 +442,6 @@ class Cluster:
         log.info("cluster: listening", extra={"port": self.port, "address": self.address})
         self.membership = asyncio.create_task(self._membership())
         self.ticking = asyncio.create_task(self._elections())
-
-    async def _close(self) -> None:
-        log.warning(self._reason())
-        if self.role == "head":
-            for channel in list(self.links.values()):
-                await self._tell_removed(channel, "E_LICENCE_CLUSTER", unlicensed(self.node_id))
-        self.role = "standalone"
-        await self._shut()
-        await self._unlicensed()
-
-    async def _unlicensed(self) -> None:
-        """The key allows no sync: this node serves alone if it is the designated head, else it is `unlicensed`.
-        Logged once each time that changes."""
-        head, mine = await self._designated()
-        status = "standalone" if mine else "unlicensed"
-        if (status, head) == (self.status, self.serving):
-            return
-        self.status, self.serving = status, head
-        if mine:
-            self.refusal = None
-            log.warning("cluster: no licence key with sync: this node alone serves; the others answer 503")
-        else:
-            self.refusal = {"code": "E_LICENCE_CLUSTER", "message": unlicensed(head), "at": stamp(self.wall())}
-            log.error(f"cluster: this node does not serve. {unlicensed(head)}", extra={"code": "E_LICENCE_CLUSTER"})
-        self._identify()
-
-    async def _designated(self) -> tuple[str | None, bool]:
-        """The node an unlicensed cluster serves from, and whether it is this one: the cluster's head as this node
-        last knew it; else `RROTOR_CLUSTER_HEAD`; else the lowest node id among the peers (an address's host, or its
-        first label; an IP address stands for itself, matched against this node's advertised address, which with
-        DNS-found peers is also resolved). None while no peer is known, and then no node is the one."""
-        head = (self.state.get("head") if self.state.get("cluster_id") else None) or self.config.cluster_head
-        if head:
-            return str(head), head == self.node_id
-        addresses = await self.discovery.addresses()
-        if not addresses:
-            return None, False
-        lowest = min(addresses, key=lambda a: (peer_id(a), a))
-        return peer_id(lowest), peer_id(lowest) == self.node_id or lowest in await self._advertised()
-
-    async def _advertised(self) -> set[str]:
-        """This node's advertised address, and with peers found by DNS the addresses its host resolves to."""
-        mine = {self.address}
-        if self.config.cluster_dns is not None:
-            host = self.address.rsplit(":", 1)[0].strip("[]")
-            with contextlib.suppress(OSError):
-                mine |= {joined(str(info[4][0]), self.port) for info in await self.discovery.resolve(host, self.port)}
-        return mine
 
     async def _shut(self) -> None:
         await self.replication.stop()
@@ -601,11 +476,10 @@ class Cluster:
             if self.role == "head":
                 await self._fence()
                 if self.role == "head":
-                    self._fit()
                     self._evict()
                     self._refresh()
                     return HEAD_EVERY
-            elif self.raft.role == "head" and not self.promoting:  # elected, or a head the gate closed and opens
+            elif self.raft.role == "head" and not self.promoting:  # elected, or a head that stopped and starts again
                 await self._lead("elected" if self.raft.via == "votes" else "resumed")
                 return HEAD_EVERY
             elif self.state.get("head") == self.node_id and self.refusal is None:
@@ -643,7 +517,7 @@ class Cluster:
         self._reconcile()
 
     async def _resume(self) -> bool:
-        """A head restarted (Pro, Team): it leads again in its term unless a member it reaches knows a higher one."""
+        """A head restarted without HA: it leads again in its term unless a member it reaches knows a higher one."""
         answers, _ = await self._survey()
         self._observe(answers)
         if self.state.get("head") != self.node_id:
@@ -765,7 +639,7 @@ class Cluster:
     def _pushed(self, msg: dict[str, Any], box: dict[str, Channel]) -> None:
         kind = msg.get("type")
         if kind == "removed":
-            self._refuse(str(msg.get("code") or "E_CLUSTER_FULL"), str(msg.get("message") or "Removed by the head."))
+            self._refuse(str(msg.get("code") or "E_CLUSTER_LEFT"), str(msg.get("message") or "Removed by the head."))
         elif kind in ("append", "snapshot", "forward") and "head" in box:
             self._spawn(self._answer_head(box["head"], msg))
 
@@ -794,7 +668,7 @@ class Cluster:
 
     def _refuse(self, code: str, message: str) -> None:
         self.refusal = {"code": code, "message": message, "at": stamp(self.wall())}
-        self.role, self.status = "standalone", "unlicensed" if code == "E_LICENCE_CLUSTER" else "refused"
+        self.role, self.status = "standalone", "refused"
         self._identify()
         log.error("cluster: this node is refused", extra={"code": code, "reason": message})
 
@@ -913,7 +787,6 @@ class Cluster:
         self._save()
         self.role, self.status, self.refusal, self.led = "head", "ready", None, self.raft.term
         self._identify()
-        self.replication.lead()
         if reason not in ("restarted", "resumed"):
             log.info("cluster: this node is the head", extra={"term": self.raft.term, "reason": reason})
             self.audit.emit("cluster.head", who=who, node=self.node_id, term=self.raft.term, reason=reason)
@@ -979,13 +852,6 @@ class Cluster:
                 raise self._refused(
                     node, "E_CLUSTER_LEFT", "This node left the cluster: rrotord cluster join on it asks again."
                 )
-            cap = self.licence.limits().max_nodes
-            if cap is not None and len(members) >= cap:
-                raise self._refused(
-                    node,
-                    "E_CLUSTER_FULL",
-                    f"The cluster has {len(members)} members, the licence key's max_nodes ({cap}).",
-                )
             if not self.raft.ready_for_change():
                 raise self._busy()
             self.raft.add(Member(node, address, version, instance, stamp(self.wall())).to_json(), self.clock())
@@ -1030,10 +896,7 @@ class Cluster:
             self.state["left"] = sorted({*(self.state.get("left") or []), node})
             self._save()
         self.seen.pop(node, None)
-        messages = {
-            "E_CLUSTER_LEFT": "This node was removed from the cluster: rrotord cluster join on it asks again.",
-            "E_CLUSTER_FULL": "The licence key's max_nodes is below the cluster's size: the last joined are removed.",
-        }
+        messages = {"E_CLUSTER_LEFT": "This node was removed from the cluster: rrotord cluster join on it asks again."}
         channel = self.links.pop(node, None)
         self.replication.detach(node)
         if channel is not None:
@@ -1046,20 +909,6 @@ class Cluster:
         with contextlib.suppress(Exception):
             await channel.send(frame("removed", code=code, message=message))
         await channel.close()
-
-    def _fit(self) -> None:
-        """A key with a smaller max_nodes: the members joined last go (never the head) until the cluster fits,
-        one change at a time."""
-        limits = self.licence.limits()
-        if not limits.cluster_sync_enabled:
-            self.changed.set()  # the key no longer allows a cluster at all: the gate closes it, nobody is cut
-            return
-        cap = limits.max_nodes
-        members = self.members()
-        if cap is not None and len(members) > cap and self.raft.ready_for_change():
-            last = next(m for m in reversed(members) if m.node_id != self.node_id)
-            self._remove(last.node_id, "E_CLUSTER_FULL", "max_nodes", NODE)
-            self._refused(last.node_id, "E_CLUSTER_FULL", "")
 
     def _evict(self) -> None:
         """A member unseen for RROTOR_CLUSTER_EVICT_AFTER is removed; it may join again when it is back."""

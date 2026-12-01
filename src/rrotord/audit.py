@@ -1,12 +1,11 @@
 """Audit events: one per thing that happened, who did it and how it ended (docs/specs/cluster.md, 7). Every call by
-any route (REST, MCP, the link) and its end, every deploy and its outcome, the runtime keys' changes, the licence
-key taken, past grace or refused, every 401 and 403, server-side logging turned on or off.
+any route (REST, MCP, the link) and its end, every deploy and its outcome, the runtime keys' changes, every 401 and
+403, server-side logging turned on or off.
 
-**Enterprise** (the licence key's tier, while it counts) keeps them in `/data/audit/<YYYY-MM-DD>.jsonl`, one file a
-day, each event appended and fsynced; files past `RROTOR_AUDIT_RETENTION_DAYS` go, and, past `RROTOR_AUDIT_MAX_MB`,
-the oldest first (never today's), each deletion logged. `GET /v1/audit` and MCP's `audit_query` read them newest
-first; a drain reads them forward from its cursor, so none is lost while its endpoint is down. **Below Enterprise**
-there is no store: the same events are log lines (`logger: rrotor.audit`), not kept by rrotor.
+They are kept in `/data/audit/<YYYY-MM-DD>.jsonl`, one file a day, each event appended and fsynced; files past
+`RROTOR_AUDIT_RETENTION_DAYS` go, and, past `RROTOR_AUDIT_MAX_MB`, the oldest first (never today's), each deletion
+logged. `GET /v1/audit` and MCP's `audit_query` read them newest first; a drain reads them forward from its cursor,
+so none is lost while its endpoint is down.
 
 Who did it is the `actor`: `key` (its SHA-256, never the key), `sign-in` (the subject Glyphh's introspection names),
 `local` (the local token), `server` (the link), `rrotor` (its own work: an expired run, a key read from a file), or
@@ -35,14 +34,12 @@ from aiohttp import web
 
 from rrotord.errors import BadRequest
 
-log = logging.getLogger("rrotor.audit")
 notes = logging.getLogger("rrotor")
 DAY_FILE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.jsonl$")
 PAYLOAD_MAX = 4096
 PAYLOADS = ("inputs", "data")  # the fields only the customer's own drain may carry
 BLOCK = 64 * 1024
 LIMIT, LIMIT_MAX = 100, 1000
-ENTERPRISE = "enterprise"
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,28 +150,21 @@ class Audit:
         self,
         folder: Path,
         node_id: str = "rrotor",
-        tier: Callable[[], str] = lambda: "free",
         retention_days: int = 90,
         max_mb: int = 1024,
         payloads: bool = False,
         clock: Callable[[], dt.datetime] = utcnow,
     ) -> None:
-        self.folder, self.node_id, self.tier = folder, node_id, tier
+        self.folder, self.node_id = folder, node_id
         self.retention_days, self.max_bytes, self.payloads, self.clock = retention_days, max_mb << 20, payloads, clock
         self.size: int | None = None  # the folder's bytes, as of the last prune and what was added since
         self.day: str | None = None  # the day last pruned for
         self.cluster_id: str | None = None  # the cluster this node is in, set by rrotord/cluster/node.py
 
-    @property
-    def kept(self) -> bool:
-        """Whether events are kept here: Enterprise only."""
-        return self.tier() == ENTERPRISE
-
     def emit(
         self, kind: str, *, who: Who | None = None, payload: dict[str, Any] | None = None, **detail: Any
     ) -> dict[str, Any]:
-        """One event, kept (Enterprise) or logged; answers it. `payload` (inputs, Result.data) is kept only with
-        RROTOR_LOG_PAYLOADS=on and only in the store, never in a log line."""
+        """One event, kept; answers it. `payload` (inputs, Result.data) is kept only with RROTOR_LOG_PAYLOADS=on."""
         actor = who or current()
         event: dict[str, Any] = {
             "id": str(uuid.uuid4()),
@@ -187,9 +177,6 @@ class Audit:
             "via": actor.via,
             **detail,
         }
-        if not self.kept:
-            log.info(kind, extra={k: v for k, v in event.items() if k not in ("at", "node_id")})
-            return event
         if self.payloads and payload:
             event.update({k: clip(v) for k, v in payload.items()})
         self._append(event)

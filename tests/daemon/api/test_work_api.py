@@ -17,8 +17,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from rrotord.access import Access, digest
 from rrotord.api import forward
 from rrotord.api.app import make
-from rrotord.config import PLATFORM
-from tests.daemon.api.conftest import PORT, Api, services
+from tests.daemon.api.conftest import PLATFORM, PORT, Api, services
 from tests.fakes import b64url, git, keys, token
 
 RUNTIME = "0b0e3a52-6a55-4d0b-9d52-0f6f4f1c2a11"
@@ -91,6 +90,10 @@ async def test_a_work_ticket_lets_the_person_in_on_the_work_routes_only(work):
         assert (status, body["error"]["code"]) == (401, "E_AUTH"), path
     for bad in (ticket(runtime_id="another"), ticket(expires_at="2020-01-01T00:00:00Z"), ticket(kind="x"), token()):
         assert (await got(work, "/v1/work", **bearer(bad)))[0] == 401
+    for raw in (b"not json", b"[1]", b"\xff"):  # signed, but no ticket
+        assert (await got(work, "/v1/work", **bearer(f"{b64url(raw)}.{b64url(keys().private.sign(raw))}")))[0] == 401
+    for until in ("soon", "2999-01-01T00:00:00+02:00", 5):
+        assert (await got(work, "/v1/work", **bearer(ticket(expires_at=until))))[0] == 401, until
     assert (await got(work, "/v1/work"))[0] == 401
     status, body = await got(work, "/v1/work", **bearer(ticket(), Host="evil.example.com"))
     assert (status, body["error"]["code"]) == (403, "E_HOST")  # a ticket does not move the loopback rule
@@ -100,6 +103,39 @@ async def test_a_rrotor_with_no_runtime_id_takes_no_ticket(api):
     assert api.services.credentials.runtime_id is None
     assert (await got(api, "/v1/work", **bearer(ticket())))[0] == 401
     assert (await got(api, "/v1/work", **api.auth())) == (200, {"workspaces": []})
+
+
+async def test_a_rrotor_given_no_ticket_keys_takes_no_ticket(work):
+    assert (await got(work, "/v1/work", **bearer(ticket())))[0] == 200
+    work.services.config = dataclasses.replace(work.services.config, ticket_keys=())
+    client: TestClient[web.Request, web.Application] = TestClient(
+        TestServer(make(work.services)), headers={"Host": f"127.0.0.1:{PORT}"}
+    )
+    await client.start_server()
+    try:
+        assert (await client.get("/v1/work", headers=bearer(ticket()))).status == 401
+        assert (await client.get("/v1/work", headers=work.auth())).status == 200
+    finally:
+        await client.close()
+
+
+async def test_with_no_platform_origin_no_page_reads_from_the_browser(work):
+    work.services.config = dataclasses.replace(work.services.config, platform_origin=None)
+    client: TestClient[web.Request, web.Application] = TestClient(
+        TestServer(make(work.services)), headers={"Host": f"127.0.0.1:{PORT}"}
+    )
+    await client.start_server()
+    try:
+        page = {"Origin": PLATFORM}
+        res = await client.options("/v1/work", headers=page | {"Access-Control-Request-Method": "GET"})
+        assert res.status == 403 and "Access-Control-Allow-Origin" not in res.headers
+        for headers in (bearer(ticket(), **page), work.auth(**page)):
+            res = await client.get("/v1/work", headers=headers)
+            assert res.status == 403 and "Access-Control-Allow-Origin" not in res.headers
+            assert (await res.json())["error"]["code"] == "E_ORIGIN"
+        assert (await client.get("/v1/work", headers=work.auth())).status == 200  # no page: as ever
+    finally:
+        await client.close()
 
 
 async def test_the_platforms_page_reads_from_the_browser_and_no_other_page_does(work):

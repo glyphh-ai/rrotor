@@ -12,7 +12,7 @@ an approval or an input waits for it like any other (and expires the same way).
 - **Paused and resumed** by `{program}/{name}` (the name is the function's unless the schedule names itself),
   kept in `/data/schedules.json` with each schedule's last run and skip, so a pause survives a restart and a new
   version.
-- **In a cluster only the head fires** (or the node an unlicensed cluster serves from); a follower answers the list
+- **In a cluster only the head fires**; a follower answers the list
   from its head and refuses to pause, like the vault. Schedules' state is the head's, node-local like the vault."""
 
 from __future__ import annotations

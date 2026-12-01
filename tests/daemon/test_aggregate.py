@@ -1,7 +1,7 @@
 """The cluster's audit store and a follower's way to it, without a cluster: a follower sends its kept events from a
 cursor and the head takes each once, whatever is sent again; a head behind the follower (a new head, a lost store)
-gets everything again; below Enterprise nothing is kept; what a head refuses; a follower's drain buffering while it
-has no head; the forward and commit-wait spans and the trace carried across the hop."""
+gets everything again; what a head refuses; a follower's drain buffering while it has no head; the forward and
+commit-wait spans and the trace carried across the hop."""
 
 from __future__ import annotations
 
@@ -26,8 +26,6 @@ from rrotord.drain import Drain, Head, SendFailed
 from rrotord.errors import BadRequest
 from rrotord.otel import encoded, log_record, resource
 
-Tier = list[str]
-
 
 class Nowhere:
     """A collector that takes nothing, at once."""
@@ -39,8 +37,8 @@ class Nowhere:
         pass
 
 
-def store(root: Path, node: str, tier: Tier) -> Audit:
-    return Audit(root / node / "audit", node, tier=lambda: tier[0])
+def store(root: Path, node: str) -> Audit:
+    return Audit(root / node / "audit", node)
 
 
 class Link:
@@ -56,11 +54,11 @@ class Link:
         return await self.head.received(self.node, {"type": kind, **fields})
 
 
-def pair(tmp_path: Path, tiers: tuple[Tier, Tier]) -> tuple[Aggregate, Aggregate, Link]:
-    own = store(tmp_path, "h", tiers[0])
+def pair(tmp_path: Path) -> tuple[Aggregate, Aggregate, Link]:
+    own = store(tmp_path, "h")
     head = Aggregate(own, ClusterAudit(own.folder / "cluster", own), cast(Any, SimpleNamespace(role="head")))
     link = Link(head)
-    mine = store(tmp_path, "f", tiers[1])
+    mine = store(tmp_path, "f")
     follower = Aggregate(
         mine,
         ClusterAudit(mine.folder / "cluster", mine),
@@ -74,8 +72,7 @@ def held(head: Aggregate) -> list[tuple[str, int]]:
 
 
 async def test_a_follower_sends_from_its_cursor_and_the_head_takes_each_event_once(tmp_path):
-    tiers: tuple[Tier, Tier] = (["enterprise"], ["enterprise"])
-    head, follower, link = pair(tmp_path, tiers)
+    head, follower, link = pair(tmp_path)
     for n in range(3):
         follower.audit.emit("run.call", n=n)
     head.audit.emit("run.call", n=9)
@@ -94,12 +91,7 @@ async def test_a_follower_sends_from_its_cursor_and_the_head_takes_each_event_on
     assert await follower.round()
     assert held(head) == [("f", n) for n in range(5)]
 
-    tiers[0][0] = "pro"  # a head that keeps nothing takes nothing: the follower holds on to its cursor
     follower.audit.emit("run.call", n=5)
-    assert await follower.round() is False
-    head.store.catch_up()  # below Enterprise: nothing copied
-    tiers[0][0] = "enterprise"
-
     link.fail = ClusterError("gone", code="E_CLUSTER_CLOSED")
     assert await follower.round() is False
     link.fail = None
@@ -108,15 +100,12 @@ async def test_a_follower_sends_from_its_cursor_and_the_head_takes_each_event_on
     follower.cluster.head_channel = link  # type: ignore[assignment]
     assert await follower.round() and held(head)[-1] == ("f", 5)
 
-    tiers[1][0] = "pro"
-    assert await follower.round()  # nothing kept here: nothing to send
-    tiers[1][0] = "enterprise"
     follower.cluster.role = "standalone"
     assert await follower.round()
 
 
 async def test_what_the_head_refuses(tmp_path):
-    head, _, _ = pair(tmp_path, (["enterprise"], ["enterprise"]))
+    head, _, _ = pair(tmp_path)
     bad: list[dict[str, Any]] = [
         {"signal": "audit", "events": "x"},
         {"signal": "audit", "events": [["d", 1]]},

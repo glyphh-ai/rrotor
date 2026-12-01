@@ -19,7 +19,6 @@ from rrotord.cluster import replication as rep
 from rrotord.cluster.replication import Replication
 from rrotord.cluster.transport import ClusterError
 from rrotord.errors import BadRequest, RrotorError
-from rrotord.licence import Licence
 from rrotord.programs import Programs
 from tests.daemon.cluster.conftest import Nodes, until
 from tests.daemon.cluster.ring import Ring, programs
@@ -34,7 +33,6 @@ def follower(tmp_path: Path, role: str = "follower") -> Replication:
         1 << 20,
         Programs(tmp_path),
         Access(tmp_path),
-        Licence(tmp_path),
         role=lambda: role,
         saved=saved.append,
         me="f" if role == "follower" else "h",
@@ -69,12 +67,13 @@ async def test_a_follower_applies_what_is_committed_and_stops_at_what_does_not_a
     r.member = told.append
     sent = [
         entry(1, "keys", hashes=["a" * 64]),
-        entry(2, "licence", key=None),
+        entry(2, "licence", key="a key"),  # an earlier release's licence key: nothing to apply
         entry(3, "remove", program="gone", commit_sha="b" * 40),
         entry(4, "head", node="h"),
         entry(5, "member", op="add", node="f", members=[{"node_id": "h"}, {"node_id": "f"}]),
     ]
     assert await applied(r, append(0, sent, 3)) == 3  # what is committed, and no further
+    assert r.failure is None
     assert r.access.keys == ["a" * 64] and r.raft.ids() == ["h", "f"] and told == []  # members: when held
     assert await applied(r, append(5, [], 5)) == 5 and told[0]["node"] == "f" and r.current()
     assert await applied(r, append(1, [entry(2, "keys", hashes=[])], 5)) == 5  # held already
@@ -159,7 +158,6 @@ async def test_a_snapshot_that_is_not_one_is_refused_and_one_that_is_replaces_wh
         "term": 1,
         "arch": r.arch,
         "keys": [],
-        "licence": None,
         "members": [],
         "programs": {"old": {"active": None, "versions": []}},
     }
@@ -207,7 +205,6 @@ async def test_the_heads_shippers_when_things_go_wrong(tmp_path, caplog):
         assert "did not answer" in caplog.text
     finally:
         rep.IDLE = rep_idle
-    r.lead()
     await r.stop()
 
 

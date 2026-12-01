@@ -20,7 +20,7 @@ from rrotord.audit import Who
 from rrotord.cluster.transport import ClusterError
 from rrotord.daemon import Daemon
 from tests.daemon.cluster.conftest import Nodes, node_config, settled, until
-from tests.fakes import FakeCollector, LocalLauncher, keys, ready
+from tests.fakes import FakeCollector, LocalLauncher, ready
 
 KEY = "rk_" + "k" * 30
 HOST = "rrotor.acme.com"
@@ -32,7 +32,7 @@ class Fleet:
         self.nodes, self.url = nodes, url
         self.daemons, self.clients = list[Daemon](), list[TestClient[Any, Any]]()
 
-    async def add(self, node_id: str, ids: list[str], licence: str, **extra: Any) -> tuple[Daemon, Any]:
+    async def add(self, node_id: str, ids: list[str], **extra: Any) -> tuple[Daemon, Any]:
         c = node_config(
             self.nodes.root,
             node_id,
@@ -42,8 +42,8 @@ class Fleet:
             runtime_token="tok_" + "t" * 20,
             public_host=HOST,
             keys_sha256=(hashlib.sha256(KEY.encode()).hexdigest(),),
-            licence_env=(("GLYPHH_LICENSE_KEY", licence),),
             cluster_head="n0",
+            cluster_ha=True,
             otel=(("OTEL_EXPORTER_OTLP_ENDPOINT", self.url),),
             **extra,
         )
@@ -56,9 +56,8 @@ class Fleet:
         return d, client
 
     async def three(self, **extra: Any) -> list[Daemon]:
-        key = keys().key(tier="enterprise", max_nodes=3)
         for node in IDS:
-            await self.add(node, IDS, key, **extra)
+            await self.add(node, IDS, **extra)
         await until(lambda: settled(self.daemons[0].cluster, [d.cluster for d in self.daemons[1:]]))
         return self.daemons
 

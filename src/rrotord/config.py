@@ -2,8 +2,8 @@
 provisioning, a self-hosting package, or a local caller). Locally no secret comes through here: the runtime token is
 handed in over the local API, and the local token arrives only as its SHA-256. A hosted rrotor's runtime id and token
 are in its machine's secrets, and the parts it ships with are installed from the image at boot. A self-hosted one
-(`self`) is a hosted one its owner runs: the same, at the one exact host it is given, with Glyphh's server as the
-default and, air-gapped, no link at all.
+(`self`) is a hosted one its owner runs: the same, at the one exact host it is given. No server is the default
+anywhere: without `RROTOR_SERVER` there is no link at all, and rrotor calls nobody.
 
 What it logs and where that goes (docs/specs/cluster.md, 7 and 10): the audit store's retention, the drain (the
 OpenTelemetry variables, as OpenTelemetry defines them: only OTLP over HTTP with protobuf), opt-in server-side
@@ -12,8 +12,9 @@ logging (never with the link off) and payloads in the customer's drain.
 The cluster (docs/specs/cluster.md, 4, 6 and 10): `RROTOR_CLUSTER=on` (a self-hosted rrotor only), how the nodes find
 each other (a static `RROTOR_CLUSTER_PEERS` or a Kubernetes headless Service's `RROTOR_CLUSTER_DNS`, one of them), the
 listener's port (never the API's) and the address the others reach it at, the one secret its mutual TLS comes from
-(and the previous one while a new one rolls out), the bootstrap head, the log kept for catch-up and how long a member
-may go unseen. Any of them malformed stops rrotor at start with E_CONFIG, naming it, the cluster on or not."""
+(and the previous one while a new one rolls out), the bootstrap head, whether the cluster elects its head
+(`RROTOR_CLUSTER_HA`), the log kept for catch-up and how long a member may go unseen. Any of them malformed stops
+rrotor at start with E_CONFIG, naming it, the cluster on or not."""
 
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ from pathlib import Path
 
 from rrotord.errors import RrotorError
 from rrotord.folders import roots_of
+from rrotord.keys import public_key
 
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 NODE_ID = re.compile(r"^[a-z0-9-]{1,63}$")
@@ -46,8 +48,6 @@ PROTOCOLS = tuple(
     f"OTEL_EXPORTER_OTLP_{signal}PROTOCOL" for signal in ("", "LOGS_", "METRICS_", "TRACES_")
 )  # each, when set, http/protobuf
 ENDPOINTS = tuple(f"OTEL_EXPORTER_OTLP_{signal}ENDPOINT" for signal in ("", "LOGS_", "METRICS_", "TRACES_"))
-SERVER = "https://api.glyphh.ai"  # Glyphh's server: a self-hosted rrotor's default
-PLATFORM = "https://platform.glyphh.ai"  # Glyphh's platform: the web app whose folder picker reads this rrotor
 ORIGIN = re.compile(r"^https?://[^/\s]+$")
 CLUSTER_PORT = 7778
 SECRET_MIN = 32  # the cluster secret's bytes, at least
@@ -60,15 +60,16 @@ SPANS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 class Config:
     data: Path
     mode: str
-    server: str  # the Cloud's base, http(s)://host[:port]
+    server: str  # the server the link goes to, http(s)://host[:port]; empty: none, and no link
     local_port: int  # where the local API listens in the container
     host_port: int  # where it is published on the host's loopback (for the Host check)
     local_token_sha256: str | None
     sdk: Path  # the rrotor SDK package, mounted into every sandbox
     run_dir: Path  # sockets and scratch, on tmpfs
-    release_key: str | None = None  # Glyphh's release public key: what signs a part
-    runtime_id: str | None = None  # hosted: the runtime this machine is, from its secrets
-    runtime_token: str | None = None  # hosted: its token for the link, from its secrets
+    release_key: str | None = None  # the release public key: what signs a part
+    ticket_keys: tuple[str, ...] = ()  # the public keys a work ticket may be signed with (rrotord/ticket.py); none: no
+    runtime_id: str | None = None  # hosted and self: the runtime this machine is, from its secrets
+    runtime_token: str | None = None  # hosted and self: its token for the link, from its secrets
     builtin_parts: Path = Path("/opt/parts-builtin")  # parts the image carries, installed at boot
     builtin_clis: Path = Path("/usr/local/lib/rrotor-clis")  # the vendors' CLIs the image carries, deployed at boot
     builtin_programs: Path = Path("/usr/local/lib/rrotor-programs")  # Glyphh's programs the image carries (programs/)
@@ -76,28 +77,28 @@ class Config:
     machine_id: str | None = None  # hosted: this machine's id (Fly's FLY_MACHINE_ID), its own address
     keys_sha256: tuple[str, ...] = ()  # hosted: the runtime keys' SHA-256s at first; the Cloud's list after
     public_host: str | None = None  # self (and hosted in development): the one exact Host it answers at
-    link: bool = True  # off: no link and no heartbeat (air-gapped, self): the licence key from its variable or file
-    licence_env: tuple[tuple[str, str], ...] = ()  # (variable, text): GLYPHH_LICENSE_KEY and its alias RROTOR_LICENCE
-    node_id: str = "rrotor"  # this node's name (RROTOR_NODE_ID, else the hostname), sent in the heartbeat
-    audit_retention_days: int = 90  # days of audit kept (Enterprise)
+    link: bool = True  # off (RROTOR_LINK=off, or no RROTOR_SERVER): no link, and nothing sent to any server
+    node_id: str = "rrotor"  # this node's name (RROTOR_NODE_ID, else the hostname)
+    audit_retention_days: int = 90  # days of audit kept
     audit_max_mb: int = 1024  # the audit folder's size, the oldest day deleted first
     drain_signals: tuple[str, ...] = SIGNALS  # what the drain sends
     drain_at: str = "head"  # head or node; a standalone node is its own head, so it exports itself
     drain_buffer: int = 10000  # records held per signal while an endpoint is down, the oldest dropped past it
-    server_logs: bool = False  # on: the same signals to Glyphh too, never payloads or client addresses
+    server_logs: bool = False  # on: the same signals to the server too, never payloads or client addresses
     log_payloads: bool = False  # on: inputs and results in the customer's drain (run spans, run.end)
     otel: tuple[tuple[str, str], ...] = ()  # the OTEL_* variables as set: the drain's endpoint, headers, sampler
-    cluster: bool = False  # on: join or make a cluster (and only with a key whose cluster_sync_enabled is true)
+    cluster: bool = False  # on: join or make a cluster
     cluster_peers: tuple[str, ...] = ()  # host:port of every member, the same list on every node
     cluster_dns: str | None = None  # a name whose A/AAAA records are the members (a headless Service)
     cluster_port: int = CLUSTER_PORT  # the cluster listener, node to node only: never the API's port
     cluster_advertise: str | None = None  # host:port the others reach this node at; None: <node id>:<port>
     cluster_secrets: tuple[bytes, ...] = field(default=(), repr=False)  # the secret, then the previous one if set
     cluster_head: str | None = None  # the node that makes the cluster at bootstrap; None: the lowest node id
+    cluster_ha: bool = False  # on: the cluster elects its head (a majority of voters); off: failover by `promote`
     cluster_log_keep: int = 1 << 30  # bytes of replication log kept for catch-up (replication: not built yet)
     cluster_evict_after: float = 24 * 3600.0  # seconds a member may go unseen before the head removes it
-    # RROTOR_PLATFORM_ORIGIN: the one web origin whose pages read GET /v1/folders (rrotord/api/cors.py)
-    platform_origin: str = PLATFORM
+    # RROTOR_PLATFORM_ORIGIN: the one web origin whose pages read GET /v1/folders (rrotord/api/cors.py); None: none
+    platform_origin: str | None = None
     # RROTOR_FOLDERS: the folders of this machine its owner lets a run be given (rrotord/folders.py); none by default
     folders: tuple[Path, ...] = ()
 
@@ -285,6 +286,7 @@ def cluster(env: Mapping[str, str], mode: str, node_id: str, local_port: int) ->
         "cluster_advertise": address(advertise, "RROTOR_CLUSTER_ADVERTISE") if advertise else None,
         "cluster_secrets": tuple(s for s in (current, previous) if s is not None),
         "cluster_head": head,
+        "cluster_ha": on_off(env, "RROTOR_CLUSTER_HA"),
         "cluster_log_keep": int(amount(env, "RROTOR_CLUSTER_LOG_KEEP", SIZES, 1 << 30, "1g or 512m")),
         "cluster_evict_after": amount(env, "RROTOR_CLUSTER_EVICT_AFTER", SPANS, 24 * 3600.0, "24h or 90m"),
     }
@@ -295,25 +297,20 @@ def load(env: Mapping[str, str] | None = None) -> Config:
     mode = env.get("RROTOR_MODE", "local")
     if mode not in MODES:
         raise RrotorError("RROTOR_MODE must be local, hosted, self or doorman.", code="E_CONFIG")
-    default = {"doorman": "http://doorman.invalid", "self": SERVER}.get(mode, "")
-    server = env.get("RROTOR_SERVER") or default
-    if not re.match(r"^https?://[^/\s]+$", server.rstrip("/")):
-        raise RrotorError("RROTOR_SERVER must be the Glyphh server's address, http(s)://host[:port].", code="E_CONFIG")
+    server = (env.get("RROTOR_SERVER") or "").strip().rstrip("/")
+    if server and not ORIGIN.match(server):
+        raise RrotorError("RROTOR_SERVER must be the server's address, http(s)://host[:port].", code="E_CONFIG")
     digest = env.get("RROTOR_LOCAL_TOKEN_SHA256") or None
     if digest is not None and not HEX64.match(digest):
         raise RrotorError("RROTOR_LOCAL_TOKEN_SHA256 must be 64 lowercase hex digits.", code="E_CONFIG")
     if mode == "local" and digest is None:
         raise RrotorError("A local rrotor needs RROTOR_LOCAL_TOKEN_SHA256 (its mod's local token).", code="E_CONFIG")
     runtime_id, runtime_token = env.get("RROTOR_RUNTIME_ID") or None, env.get("RROTOR_RUNTIME_TOKEN") or None
-    if mode == "hosted" and (runtime_id is None) != (runtime_token is None):
-        raise RrotorError("A hosted rrotor takes RROTOR_RUNTIME_ID and RROTOR_RUNTIME_TOKEN together.", code="E_CONFIG")
-    if mode == "self" and (runtime_id is None or runtime_token is None):
+    if mode in ("hosted", "self") and (runtime_id is None) != (runtime_token is None):
         raise RrotorError(
-            "A self-hosted rrotor needs RROTOR_RUNTIME_ID and RROTOR_RUNTIME_TOKEN (from registering it on the "
-            "platform).",
-            code="E_CONFIG",
+            "A hosted or self-hosted rrotor takes RROTOR_RUNTIME_ID and RROTOR_RUNTIME_TOKEN together.", code="E_CONFIG"
         )
-    if mode == "self":
+    if mode == "self" and runtime_id is not None:
         try:
             runtime_id = str(uuid.UUID(runtime_id))
         except ValueError:
@@ -325,9 +322,7 @@ def load(env: Mapping[str, str] | None = None) -> Config:
             "A self-hosted rrotor needs RROTOR_PUBLIC_HOST: the exact host it answers at (rrotor.example.com).",
             code="E_CONFIG",
         )
-    link = env.get("RROTOR_LINK", "on").strip().lower()
-    if link not in ("on", "off"):
-        raise RrotorError("RROTOR_LINK is on or off.", code="E_CONFIG")
+    link = on_off(env, "RROTOR_LINK", "on") and bool(server)  # no server, no link
     if mode == "hosted" and machine_id is None and public_host is None:
         raise RrotorError(
             "A hosted rrotor needs its machine id (FLY_MACHINE_ID), or RROTOR_PUBLIC_HOST in development.",
@@ -341,19 +336,23 @@ def load(env: Mapping[str, str] | None = None) -> Config:
     if drain_at not in ("head", "node"):
         raise RrotorError("RROTOR_DRAIN_AT is head or node.", code="E_CONFIG")
     server_logs = on_off(env, "RROTOR_SERVER_LOGS")
-    if server_logs and link != "on":
+    if server_logs and not link:
         raise RrotorError(
-            "RROTOR_SERVER_LOGS=on needs the link: an air-gapped rrotor (RROTOR_LINK=off) sends nothing to Glyphh.",
+            "RROTOR_SERVER_LOGS=on needs the link: a rrotor with no RROTOR_SERVER, or RROTOR_LINK=off, sends nothing "
+            "to any server.",
             code="E_CONFIG",
         )
+    ticket_keys = tuple(k.strip() for k in env.get("RROTOR_TICKET_PUBLIC_KEYS", "").split(",") if k.strip())
+    for key in ticket_keys:
+        public_key(key)  # E_CONFIG when it is not an Ed25519 public key
     keys = tuple(k.strip().lower() for k in env.get("RROTOR_KEYS_SHA256", "").split(",") if k.strip())
     if any(not HEX64.match(k) for k in keys):
         raise RrotorError("RROTOR_KEYS_SHA256 is a comma-separated list of SHA-256 hex digests.", code="E_CONFIG")
     import rrotor
 
     port = int(env.get("RROTOR_LOCAL_PORT", "7777"))
-    platform_origin = (env.get("RROTOR_PLATFORM_ORIGIN") or PLATFORM).strip().rstrip("/")
-    if not ORIGIN.match(platform_origin):
+    platform_origin = (env.get("RROTOR_PLATFORM_ORIGIN") or "").strip().rstrip("/") or None
+    if platform_origin is not None and not ORIGIN.match(platform_origin):
         raise RrotorError("RROTOR_PLATFORM_ORIGIN is the platform's origin, http(s)://host[:port].", code="E_CONFIG")
     data = Path(env.get("RROTOR_DATA", "/data"))
     return Config(
@@ -361,13 +360,14 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         folders=roots_of(env.get("RROTOR_FOLDERS", ""), data),
         data=data,
         mode=mode,
-        server=server.rstrip("/"),
+        server=server,
         local_port=port,
         host_port=int(env.get("RROTOR_HOST_PORT", str(port))),
         local_token_sha256=digest,
         sdk=Path(rrotor.__file__).parent,
         run_dir=Path(env.get("RROTOR_RUN_DIR", "/tmp/rrotor")),  # noqa: S108  (tmpfs in the container)
         release_key=env.get("RROTOR_RELEASE_PUBLIC_KEY") or None,
+        ticket_keys=ticket_keys,
         runtime_id=runtime_id,
         runtime_token=runtime_token,
         builtin_parts=Path(env.get("RROTOR_BUILTIN_PARTS", "/opt/parts-builtin")),
@@ -377,10 +377,7 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         machine_id=machine_id.lower() if machine_id else None,
         keys_sha256=keys,
         public_host=public_host,
-        link=link == "on",
-        licence_env=tuple(
-            (name, env[name].strip()) for name in ("GLYPHH_LICENSE_KEY", "RROTOR_LICENCE") if env.get(name, "").strip()
-        ),
+        link=link,
         node_id=node_id,
         audit_retention_days=count(env, "RROTOR_AUDIT_RETENTION_DAYS", 90),
         audit_max_mb=count(env, "RROTOR_AUDIT_MAX_MB", 1024),

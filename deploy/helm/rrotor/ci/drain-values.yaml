@@ -1,7 +1,9 @@
-# A drain to the customer's collector with a header in the Secret, a sampler, and server-side logging on.
+# A server of the owner's own with the runtime's credentials there, a drain to their collector with a header in the
+# Secret, a sampler, and server-side logging on.
 publicHost: rrotor.example.com
+server: https://rrotor-server.example.com
 runtime:
-  id: rt_example
+  id: 00000000-0000-4000-8000-000000000001
   token: example-token
 drain:
   endpoint: http://otel-collector.observability:4318

@@ -6,10 +6,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
-import os
-import signal
 import uuid
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -39,14 +36,8 @@ def test_the_daemon_wires_its_parts(tmp_path, short_dir):
     assert isinstance(d.launcher, SandboxLauncher)
     assert d.link.url == "ws://127.0.0.1:1/v1/runtime/link" and d.runner.notify is not None
     s = d.services()
-    assert (s.runner, s.link, s.credentials, s.parts, s.licence) == (
-        d.runner,
-        d.link,
-        d.link.credentials,
-        d.parts,
-        d.licence,
-    )
-    assert s.fetch is not None and d.parts.key is None and d.licence.state == "none"
+    assert (s.runner, s.link, s.credentials, s.parts) == (d.runner, d.link, d.link.credentials, d.parts)
+    assert s.fetch is not None and d.parts.key is None
     assert s.report == d.handler.report and d.handler.link is d.link
     assert d.deployer.scratch == short_dir / "deploy"
 
@@ -194,6 +185,10 @@ async def test_a_sign_in_is_asked_of_the_cloud_as_json(tmp_path, short_dir):
         )
         assert seen[-1] == ("Bearer r", {"token": "t"})
         assert await d._post(f"{url}/broken", {}, {}) == (502, None)
+        assert d.session is not None
+        await d.session.close()
+        d.session = None
+        assert await d._post(f"{url}/broken", {}, {}) == (502, None)  # its first call opens the session
     finally:
         if d.session is not None:
             await d.session.close()
@@ -360,11 +355,9 @@ async def test_a_self_hosted_daemon_links_and_introspects_unless_its_link_is_off
     assert browser.redirect_uri == "https://rrotor.acme.com/auth/callback" and on.handler.catalogue is on.catalogue
     assert self_daemon(tmp_path / "off2", short_dir, link=False).services().browser is None
     assert Daemon(config(tmp_path, short_dir), ready()).services().browser is None  # local: no sign-in to make
-    assert on.heartbeat is not None and on.services().heartbeat is on.heartbeat
     off = self_daemon(tmp_path / "off", short_dir, link=False)
     assert off.link.credentials.token == TOKEN and not off.link.configured
     assert off.link.view()["state"] == "off" and off.services().introspect is None
-    assert off.heartbeat is None and hosted_daemon(tmp_path / "hosted", short_dir).heartbeat is None
     await off.link.run()  # returns at once: nothing to connect
     off.access.usage.count("a" * 64)
     stop = asyncio.Event()
@@ -373,121 +366,28 @@ async def test_a_self_hosted_daemon_links_and_introspects_unless_its_link_is_off
     assert off.link.outbox.pending == []  # nothing owed to a Cloud it never reaches
 
 
-@pytest.mark.parametrize(
-    ("given", "state", "tier", "nodes"),
-    [
-        (None, "none", "free", 1),
-        ("not-a-key", "bad", "free", 1),
-        (30, "live", "pro", 3),
-        (-2, "grace", "pro", 3),
-        (-20, "expired", "pro", 1),
-    ],
-)
-async def test_a_node_runs_on_no_key_a_bad_key_a_good_key_and_an_expired_one(
-    tmp_path, short_dir, given, state, tier, nodes
-):
-    c = self_daemon(tmp_path / "first", short_dir, link=False).config
-    if isinstance(given, int):
-        expires = (datetime.now(UTC) + timedelta(days=given)).isoformat().replace("+00:00", "Z")
-        given = keys().key(issued_at="2026-01-01T00:00:00Z", expires_at=expires)
-    if given is not None:
-        c = dataclasses.replace(c, licence_env=(("GLYPHH_LICENSE_KEY", given),))
-    d = Daemon(dataclasses.replace(c, data=tmp_path / "data"), ready(), launcher=LocalLauncher())
-    view = d.services().licence.view()
-    assert (view["state"], view["tier"], view["max_nodes"]) == (state, tier, nodes)
+async def test_a_self_hosted_daemon_serves_with_no_server_no_runtime_id_and_no_key_of_any_kind(tmp_path, short_dir):
+    c = Config(
+        tmp_path / "data",
+        "self",
+        "",
+        0,
+        0,
+        None,
+        Path(rrotor.__file__).parent,
+        short_dir,
+        public_host="rrotor.acme.com",
+        link=False,
+        node_id="rrotor-1",
+    )
+    d = Daemon(c, ready(), launcher=LocalLauncher())
+    s = d.services()
+    assert d.link.view()["state"] == "off" and not d.link.configured and d.link.credentials.token is None
+    assert (s.introspect, s.browser) == (None, None) and s.catalogue is not None and not s.catalogue.linked
     stop = asyncio.Event()
     stop.set()
-    await d.serve(stop)  # serves, and stops, whatever the key
-
-
-def test_the_environments_key_and_a_legacy_offline_licence_are_read_at_boot(tmp_path, short_dir):
-    d = self_daemon(tmp_path, short_dir, link=False)
-    runtime_id = d.config.runtime_id
-    offline = keys().licence(["rrotor"], expires="2998-01-01T00:00:00Z", grace_days=14, kind="offline", plan="Team")
-    own = keys().licence(["rrotor"], runtime_id=runtime_id, kind="offline", licence_id="own")
-    c = dataclasses.replace(d.config, data=tmp_path / "booted")
-    booted = Daemon(
-        dataclasses.replace(c, licence_env=(("RROTOR_LICENCE", keys().token(offline)),)),
-        ready(),
-        launcher=LocalLauncher(),
-    )
-    assert booted.licence.limits().tier == "team" and booted.licence.view()["source"] == "RROTOR_LICENCE"
-    again = Daemon(
-        dataclasses.replace(c, data=tmp_path / "again", licence_env=(("RROTOR_LICENCE", keys().token(own)),)),
-        ready(),
-        launcher=LocalLauncher(),
-    )
-    assert again.licence.licence_id == "own" and again.licence.runtime_id == runtime_id
-    both = (("GLYPHH_LICENSE_KEY", keys().key(tier="team", max_nodes=10)), ("RROTOR_LICENCE", keys().token(offline)))
-    keyed = Daemon(dataclasses.replace(c, data=tmp_path / "keyed", licence_env=both), ready(), launcher=LocalLauncher())
-    assert keyed.licence.view()["source"] == "GLYPHH_LICENSE_KEY"  # the key preferred to the legacy licence
-
-
-async def test_the_key_file_is_read_again_every_hour_and_a_failure_is_logged(tmp_path, short_dir, monkeypatch, caplog):
-    monkeypatch.setattr(daemon, "LICENCE_EVERY", 0.01)
-    d = self_daemon(tmp_path, short_dir, link=False)
-    ticks = []
-
-    def tick() -> None:
-        ticks.append(1)
-        if len(ticks) == 1:
-            raise OSError("disk gone")
-
-    monkeypatch.setattr(d.licence, "tick", tick)
-    task = asyncio.create_task(d._licence())
-    for _ in range(200):
-        if len(ticks) >= 2:
-            break
-        await asyncio.sleep(0.01)
-    task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
-    assert len(ticks) >= 2 and "reading the licence key again failed" in caplog.text
-
-
-async def test_sighup_reads_the_key_file_again_while_serving(tmp_path, short_dir, caplog):
-    d = self_daemon(tmp_path, short_dir, link=False)
-    assert d.licence.state == "none"
-    stop = asyncio.Event()
-    serving = asyncio.create_task(d.serve(stop))
-    for _ in range(200):
-        if signal.getsignal(signal.SIGHUP) != signal.SIG_DFL:
-            break
-        await asyncio.sleep(0.01)
-    (d.config.data / "licence.token").write_text(keys().key(tier="team", max_nodes=10))
-    os.kill(os.getpid(), signal.SIGHUP)
-    for _ in range(100):
-        if d.licence.state == "live":
-            break
-        await asyncio.sleep(0.01)
-    assert d.licence.limits().tier == "team"
-
-    def broken() -> None:
-        raise OSError("disk gone")
-
-    d.licence.tick = broken  # type: ignore[method-assign]
-    os.kill(os.getpid(), signal.SIGHUP)
-    for _ in range(100):
-        if "reading the licence key again failed" in caplog.text:
-            break
-        await asyncio.sleep(0.01)
-    stop.set()
-    await asyncio.wait_for(serving, 5)
-    assert "reading the licence key again failed" in caplog.text
-    assert signal.getsignal(signal.SIGHUP) == signal.SIG_DFL  # the handler goes with the daemon
-
-
-async def test_a_self_hosted_daemon_starts_its_heartbeat_with_the_link(tmp_path, short_dir):
-    d = self_daemon(tmp_path, short_dir)
-    started = []
-    stop = asyncio.Event()
-
-    async def run() -> None:
-        started.append(1)
-        stop.set()
-
-    d.heartbeat.run = run  # type: ignore[method-assign,union-attr]
-    await d.serve(stop)
-    assert started == [1]
+    await d.serve(stop)  # serves, and stops, calling nobody
+    assert d.session is None and d.link.outbox.pending == []
 
 
 def test_a_self_hosted_daemon_whose_bwrap_cannot_start_says_what_the_container_lacks(tmp_path, short_dir, caplog):
@@ -503,22 +403,12 @@ def test_a_self_hosted_daemon_whose_bwrap_cannot_start_says_what_the_container_l
     assert Daemon(dataclasses.replace(c, data=tmp_path / "ok"), ready(), launcher=LocalLauncher()).layers.needs == []
 
 
-def enterprise() -> str:
-    return keys().key(tier="enterprise", max_nodes=None, max_precedents=None, issued_at="2026-10-01T00:00:00Z")
-
-
-async def test_an_enterprise_node_keeps_its_audit_events_naming_who_did_each(tmp_path, short_dir):
-    c = dataclasses.replace(
-        self_daemon(tmp_path / "first", short_dir).config,
-        data=tmp_path / "data",
-        licence_env=(("GLYPHH_LICENSE_KEY", enterprise()),),
-    )
-    d = Daemon(c, ready(), launcher=LocalLauncher())
-    assert d.audit.kept and d.services().audit is d.audit and d.runner.audit is d.audit and d.handler.audit is d.audit
+async def test_a_node_keeps_its_audit_events_naming_who_did_each(tmp_path, short_dir):
+    d = self_daemon(tmp_path, short_dir)
+    assert d.services().audit is d.audit and d.runner.audit is d.audit and d.handler.audit is d.audit
     d.access.set_keys(["c" * 64])
-    d.licence.offer("junk.junk", "heartbeat")
     kinds = [(e["kind"], e["actor"]["type"]) for e in d.audit.read(None, 100)[0]]
-    assert kinds == [("licence.changed", "rrotor"), ("keys.changed", "server"), ("licence.bad", "server")]
+    assert kinds == [("keys.changed", "server")]
     assert d.drain is None and d.runner.telemetry is None and d.services().drain is None
 
 
@@ -537,7 +427,7 @@ async def test_a_drain_is_wired_with_its_gauges_and_flushed_at_stop(tmp_path, sh
     level, handlers = root.level, root.handlers[:]
     root.setLevel(logging.INFO)
     try:
-        d = drained(tmp_path, short_dir, url, licence_env=(("GLYPHH_LICENSE_KEY", keys().key()),))
+        d = drained(tmp_path, short_dir, url)
         assert d.drain is not None and d.runner.telemetry is d.drain.telemetry and d.services().drain is d.drain
         stop = asyncio.Event()
         stop.set()
@@ -551,7 +441,7 @@ async def test_a_drain_is_wired_with_its_gauges_and_flushed_at_stop(tmp_path, sh
     assert "rrotor up" in lines and "rrotor stopped" in lines
     assert all(r["node_id"] == "rrotor-1" for r in fake.logs())
     assert "rrotor.link.state" in fake.metrics()
-    standalone = drained(tmp_path / "e", short_dir, url, licence_env=(("GLYPHH_LICENSE_KEY", enterprise()),))
+    standalone = drained(tmp_path / "e", short_dir, url)
     assert standalone.drain is not None
     data = standalone.drain.telemetry.collect()
     assert data is not None
@@ -565,7 +455,6 @@ async def test_server_side_logging_is_said_at_every_start_and_turning_it_on_or_o
 ):
     on = drained(tmp_path, short_dir, "http://127.0.0.1:1", server_logs=True, otel=())
     assert on.drain is not None and on.drain.glyphh is not None and on.drain.collector is None
-    on.audit.tier = lambda: "enterprise"
     with caplog.at_level(logging.WARNING, logger="rrotor"):
         on.server_logs()
         on.server_logs()  # still on: said again, not audited again

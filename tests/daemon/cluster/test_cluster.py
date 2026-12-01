@@ -1,6 +1,6 @@
-"""Nodes find and authenticate each other, the lowest node id makes the cluster, the rest join it up to the licence
-key's max_nodes; the node past it is refused, logged and audited, and asks again; leaving, evicting and a downgrade;
-the key's gate; a restart. Real listeners on 127.0.0.1, real mutual TLS from the cluster secret."""
+"""Nodes find and authenticate each other, the lowest node id makes the cluster, the rest join it, any number of them;
+a node the head refuses is logged and audited, and asks again; leaving and evicting; a listener that cannot start; a
+restart. Real listeners on 127.0.0.1, real mutual TLS from the cluster secret."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import json
 import logging
 import socket
 import uuid
-from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -20,7 +19,6 @@ from rrotord.cluster.transport import ClusterError
 from rrotord.errors import BadRequest
 from rrotord.store import write_json
 from tests.daemon.cluster.conftest import Nodes, free_port, until
-from tests.fakes import keys
 
 
 def audited(c: Cluster, kind: str) -> list[dict[str, Any]]:
@@ -31,7 +29,7 @@ def audited(c: Cluster, kind: str) -> list[dict[str, Any]]:
 
 async def test_three_nodes_find_each_other_the_lowest_makes_the_cluster_and_the_rest_join(nodes: Nodes):
     ids = ["rrotor-0", "rrotor-1", "rrotor-2"]
-    made = [nodes.make(i, ids, tier="enterprise") for i in reversed(ids)]
+    made = [nodes.make(i, ids, cluster_ha=True) for i in reversed(ids)]
     for c in made:
         await c.start()
     await until(lambda: all(c.status == "ready" for c in made) and len(made[-1].members()) == 3)
@@ -48,39 +46,79 @@ async def test_three_nodes_find_each_other_the_lowest_makes_the_cluster_and_the_
     assert (view["role"], view["head"], view["term"]) == ("follower", "rrotor-0", 1)
     await until(lambda: followers[0].view()["applied_seq"] == 4)
     assert sorted(m["node_id"] for m in view["members"]) == ids and all(m["voter"] for m in view["members"])
-    assert head.view()["members"][0]["role"] == "head" and head.view()["tier"] == "enterprise"
+    assert head.view()["members"][0]["role"] == "head" and head.view()["ha"] is True
+    assert sorted(head.view()) == sorted(
+        [
+            "cluster_id",
+            "node_id",
+            "role",
+            "status",
+            "head",
+            "term",
+            "commit_seq",
+            "applied_seq",
+            "ha",
+            "members",
+            "refused",
+            "refusal",
+        ]
+    )
+    assert head.short() == {
+        "cluster_id": head.cluster_id,
+        "node_id": "rrotor-0",
+        "role": "head",
+        "status": "ready",
+        "ready": True,
+        "head": "rrotor-0",
+        "term": 1,
+        "members": 3,
+        "reason": None,
+    }
     assert head.ready() == (True, None, None) and followers[0].identity() == (head.cluster_id, "follower")
+    assert not head.unlinked and followers[0].unlinked  # one link per runtime: the head's
 
 
-async def test_the_node_past_max_nodes_is_refused_logged_audited_and_asks_again(nodes: Nodes, caplog):
+async def test_a_refused_node_is_logged_audited_asks_again_and_is_let_in_once_the_member_with_its_id_left(
+    nodes: Nodes, caplog
+):
     caplog.set_level(logging.INFO)
-    ids = ["a", "b", "c"]
-    a = nodes.make(
-        "a", ids, max_nodes=2, tier="enterprise", cluster_head="a"
-    )  # it makes the cluster without waiting for b and c
+    ids = ["a", "b"]
+    a = nodes.make("a", ids, cluster_head="a")  # it makes the cluster without waiting for b
     await a.start()
     await until(lambda: a.role == "head")
-    b = nodes.make("b", ids, max_nodes=2, tier="enterprise")
+    b = nodes.make("b", ids)
     await b.start()
-    await until(lambda: b.status == "ready")
-    c = nodes.make("c", ids, max_nodes=2, tier="enterprise")
-    await c.start()
-    await until(lambda: c.status == "refused")
-    assert c.ready() == (False, "refused", "E_CLUSTER_FULL") and c.role == "standalone"
-    assert c.refusal is not None and "max_nodes" in c.refusal["message"]
-    assert [r["node_id"] for r in a.view()["refused"]] == ["c"] and a.view()["refused"][0]["code"] == "E_CLUSTER_FULL"
-    assert audited(a, "cluster.refused")[0]["code"] == "E_CLUSTER_FULL"
+    await until(lambda: b.status == "ready" and a.view()["ha"] is False)
+    twin = nodes.make("b", ["a"], folder="b-twin")
+    await twin.start()
+    await until(lambda: twin.status == "refused")
+    assert twin.ready() == (False, "refused", "E_CLUSTER_NODE_ID") and twin.role == "standalone"
+    assert twin.refusal is not None and "already b" in twin.refusal["message"]
+    assert [(r["node_id"], r["code"]) for r in a.view()["refused"]] == [("b", "E_CLUSTER_NODE_ID")]
+    assert audited(a, "cluster.refused")[0]["code"] == "E_CLUSTER_NODE_ID"
     assert any(r.levelname == "ERROR" and r.getMessage() == "cluster: this node is refused" for r in caplog.records)
     refusals = len(audited(a, "cluster.refused"))
     await until(lambda: len(audited(a, "cluster.refused")) > refusals)  # it asked again
     assert len(a.members()) == 2
-    # b leaves: c is let in at its next ask
+    # b leaves: the node with its id is let in when asked to join
     done = await a._command({"kind": "command"}, {"name": "leave", "node": "b"})
     assert done == {"removed": "b", "members": 1}
-    await until(lambda: c.status == "ready" and b.status == "refused")
+    await until(lambda: b.status == "refused")
     assert b.refusal is not None and b.refusal["code"] == "E_CLUSTER_LEFT"
-    assert [m.node_id for m in a.members()] == ["a", "c"] and a.view()["refused"] == []
     assert audited(a, "cluster.leave")[0]["node"] == "b"
+    await b.stop()
+    await until(lambda: twin.refusal is not None and twin.refusal["code"] == "E_CLUSTER_LEFT")
+    answered = await twin._command({"kind": "command"}, {"name": "join"})
+    assert answered["status"] == "ready" and a.view()["refused"] == []
+    assert [(m.node_id, m.instance) for m in a.members()] == [("a", a.state["instance"]), ("b", twin.state["instance"])]
+
+
+async def test_any_number_of_nodes_join(nodes: Nodes):
+    ids = ["a", "b", "c", "d", "e", "f"]
+    made = [nodes.make(i, ids, cluster_head="a") for i in ids]
+    await start(*made)
+    await until(lambda: all(c.status == "ready" for c in made) and len(made[0].members()) == 6)
+    assert made[0].view()["refused"] == [] and audited(made[0], "cluster.refused") == []
 
 
 async def start(*clusters: Cluster) -> None:
@@ -115,7 +153,7 @@ async def test_a_node_with_a_foreign_secret_is_refused_at_the_handshake_and_stay
 
 async def test_a_second_node_with_a_live_members_id_is_refused(nodes: Nodes):
     ids = ["a", "b"]
-    a, b = nodes.make("a", ids, cluster_head="a", tier="enterprise"), nodes.make("b", ids, cluster_head="a")
+    a, b = nodes.make("a", ids, cluster_head="a", cluster_ha=True), nodes.make("b", ids, cluster_head="a")
     await start(a, b)
     await until(lambda: b.status == "ready")
     twin = nodes.make("b", ["a"], cluster_head="a", folder="b-twin")
@@ -132,7 +170,7 @@ async def test_a_second_node_with_a_live_members_id_is_refused(nodes: Nodes):
 
 async def test_a_restarted_follower_and_a_restarted_head_find_each_other_again(nodes: Nodes, caplog):
     ids = ["a", "b"]
-    a, b = nodes.make("a", ids, tier="enterprise"), nodes.make("b", ids)
+    a, b = nodes.make("a", ids, cluster_ha=True), nodes.make("b", ids)
     await start(a, b)
     await until(lambda: b.status == "ready")
     cluster_id = a.cluster_id
@@ -179,7 +217,7 @@ async def test_a_member_whose_disk_was_replaced_takes_its_place_once_the_old_one
 
 async def test_a_member_unseen_past_evict_after_is_removed_and_may_join_again(nodes: Nodes):
     ids = ["a", "b"]
-    a = nodes.make("a", ids, tier="enterprise", cluster_evict_after=0.2)
+    a = nodes.make("a", ids, cluster_ha=True, cluster_evict_after=0.2)
     b = nodes.make("b", ids)
     await start(a, b)
     await until(lambda: b.status == "ready" and a.raft.ready_for_change())  # b holds its joining: a change may go
@@ -191,85 +229,25 @@ async def test_a_member_unseen_past_evict_after_is_removed_and_may_join_again(no
     await until(lambda: b2.status == "ready" and len(a.members()) == 2)
 
 
-async def test_a_key_with_a_smaller_max_nodes_removes_the_members_joined_last(nodes: Nodes):
-    ids = ["a", "b", "c"]
-    a = nodes.make("a", ids, tier="enterprise", max_nodes=3)
-    b, c = nodes.make("b", ids), nodes.make("c", ids)
-    await start(a, b, c)
-    await until(lambda: len(a.links) == 2)
-    last = a.members()[-1].node_id
-    a.licence.offer(keys().key(tier="enterprise", max_nodes=2, issued_at="2026-10-02T00:00:00Z"), "heartbeat")
-    a.licence_changed()
-    by_id = {"b": b, "c": c}
-    await until(lambda: by_id[last].status == "refused")
-    refusal = by_id[last].refusal
-    assert refusal is not None and refusal["code"] == "E_CLUSTER_FULL"
-    assert [m.node_id for m in a.members()] == ["a", "b" if last == "c" else "c"]
-    assert audited(a, "cluster.leave")[0] == audited(a, "cluster.leave")[0] | {"node": last, "reason": "max_nodes"}
-    assert [r["node_id"] for r in a.view()["refused"]] == [last]
-
-
-async def test_community_never_listens_and_says_why(nodes: Nodes, caplog):
-    a = nodes.make("a", ["a"], key=None, cluster_head="a")
-    await start(a)
-    await until(lambda: a.gated is False)
-    assert "cluster synchronisation disabled under the Community licence" in caplog.text
-    assert a.listener is None and a.status == "standalone" and a.ready() == (True, None, None)
-    with socket.socket() as s:
-        assert s.connect_ex(("127.0.0.1", a.port)) != 0  # nothing listens on the cluster port
-    assert a.view() == {
-        "role": "standalone",
-        "node_id": "a",
-        "status": "standalone",
-        "reason": "cluster synchronisation disabled under the Community licence",
-        "serving": "a",
-        "refusal": None,
-    }
-    assert a.short() == {
-        "node_id": "a",
-        "role": "standalone",
-        "status": "standalone",
-        "ready": True,
-        "serving": "a",
-        "reason": None,
-    }
-    assert a.identity() == (None, "standalone")
-    b = nodes.make("b", ["b"], key=keys().key(cluster_sync_enabled=False), cluster_head="b")
-    await start(b)
-    await until(lambda: "cluster synchronisation disabled under this licence" in caplog.text)
-    assert b.listener is None
-
-
 async def test_the_cluster_off_is_standalone_and_never_starts(nodes: Nodes):
     a = nodes.make("a", ["a"], cluster=False)
     await a.start()
     assert a.supervisor is None and a.view() == {"role": "standalone"} and a.short() == {"role": "standalone"}
-    assert a.ready() == (True, None, None)
+    assert a.ready() == (True, None, None) and a.identity() == (None, "standalone") and not a.unlinked
+    with socket.socket() as s:
+        assert s.connect_ex(("127.0.0.1", a.port)) != 0  # nothing listens on the cluster port
 
 
-async def test_past_grace_the_head_runs_alone_the_followers_are_unlicensed_and_a_new_key_resumes(nodes: Nodes):
-    now, fixed = [datetime.now(UTC)], datetime.now(UTC)
-    ids = ["a", "b", "c"]
-    expiring = keys().key(expires_at=(now[0] + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"))
-    a = nodes.make("a", ids, key=expiring, clock=lambda: now[0])
-    b = nodes.make("b", ids, key=expiring, clock=lambda: now[0])
-    c = nodes.make("c", ids, key=expiring, clock=lambda: fixed)  # its own key still counts: the head tells it
-    await start(a, b, c)
-    await until(lambda: b.status == "ready" and c.status == "ready")
-    now[0] += timedelta(days=20)
-    await until(
-        lambda: a.status == "standalone" and b.listener is None and b.serving == "a" and c.status == "unlicensed"
-    )
-    assert a.listener is None and b.listener is None and a.cluster_id is None and c.listener is not None
-    for follower in (b, c):
-        assert follower.refusal is not None and follower.refusal["code"] == "E_LICENCE_CLUSTER"
-        assert follower.refusal["message"] == cluster_node.unlicensed("a")
-        assert "only a serves; add a Pro, Team or Enterprise key." in follower.refusal["message"]
-        assert follower.cluster_id is not None and follower.ready() == (False, "unlicensed", "E_LICENCE_CLUSTER")
-        assert follower.unlinked
-    assert a.ready() == (True, None, None) and not a.unlinked and b.serving == "a"
-    now[0] -= timedelta(days=20)
-    await until(lambda: a.role == "head" and b.status == "ready" and c.status == "ready")
+async def test_the_cluster_on_starts_with_the_node_and_is_never_standalone(nodes: Nodes):
+    a = nodes.make("a", ["a"], cluster_head="a")
+    assert a.status == "joining" and a.ready() == (False, "joining", None) and a.view()["ha"] is False
+    await start(a)
+    await start(a)  # started once
+    await until(lambda: a.role == "head")
+    assert a.supervisor is not None and a.listener is not None
+    await asyncio.gather(a.supervisor)  # the transport is up: nothing more to supervise
+    with socket.socket() as s:
+        assert s.connect_ex(("127.0.0.1", a.port)) == 0
 
 
 async def test_the_transport_that_cannot_start_is_tried_again(nodes: Nodes, caplog):
@@ -284,6 +262,23 @@ async def test_the_transport_that_cannot_start_is_tried_again(nodes: Nodes, capl
     finally:
         taken.close()
     await until(lambda: a.role == "head")
+
+
+async def test_a_transport_that_fails_to_open_is_shut_and_opened_again(nodes: Nodes, monkeypatch, caplog):
+    a = nodes.make("a", ["a"], cluster_head="a")
+    real, calls = a._open, []
+
+    async def flaky() -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            await real()  # everything up, then it fails: what it started is stopped before the next try
+            raise RuntimeError("boom")
+        await real()
+
+    monkeypatch.setattr(a, "_open", flaky)
+    await start(a)
+    await until(lambda: len(calls) == 2 and a.role == "head")
+    assert "cluster: the transport could not start" in caplog.text and a.listener is not None
 
 
 async def test_a_failed_step_is_logged_and_tried_again(nodes: Nodes, monkeypatch, caplog):
@@ -346,7 +341,7 @@ async def test_an_address_that_is_not_the_head_is_not_joined(nodes: Nodes):
 
 async def test_leaving_by_command_through_a_follower_and_joining_again_when_asked(nodes: Nodes):
     ids = ["a", "b", "c"]
-    a, b, c = (nodes.make(i, ids, tier="enterprise") for i in ids)
+    a, b, c = (nodes.make(i, ids, cluster_ha=True) for i in ids)
     await start(a, b, c)
     await until(lambda: b.status == "ready" and c.status == "ready")
     done = await b._command({"kind": "command"}, {"name": "leave", "node": "c"})  # b passes it to the head
@@ -402,7 +397,11 @@ def test_what_a_follower_is_pushed(nodes: Nodes):
     a._pushed({"type": "append"}, {})  # no head connection yet: nothing to answer on
     assert a.refusal is None
     a._pushed({"type": "removed"}, {})
-    assert a.refusal is not None and a.refusal["code"] == "E_CLUSTER_FULL" and a.status == "refused"
+    assert a.refusal is not None and a.refusal["code"] == "E_CLUSTER_LEFT" and a.status == "refused"
+    assert a.refusal["message"] == "Removed by the head." and not a.unlinked
+    a._pushed({"type": "removed", "code": "E_CLUSTER_EVICTED", "message": "Removed from the cluster."}, {})
+    assert (a.refusal["code"], a.refusal["message"]) == ("E_CLUSTER_EVICTED", "Removed from the cluster.")
+    assert sorted(cluster_node.REFUSALS) == ["E_CLUSTER_ID", "E_CLUSTER_LEFT", "E_CLUSTER_NODE_ID"]
     assert cluster_node.Member.of({"node_id": "x"}) is None and cluster_node.names(None) == []
 
 
@@ -431,71 +430,6 @@ async def test_a_follower_whose_head_goes_stops_following_and_says_so(nodes: Nod
     await done
     await b._follow(gone, done)  # type: ignore[arg-type]
     assert gone.closed == 2
-
-
-def test_a_head_whose_key_stops_allowing_a_cluster_cuts_nobody_and_wakes_the_gate(nodes: Nodes):
-    a = nodes.make("a", ["a"], key=None)
-    a.raft.members = [cluster_node.Member(n, "", "", n, "t").to_json() for n in ("a", "b")]
-    a._fit()
-    assert a.changed.is_set() and len(a.members()) == 2
-
-
-def test_the_node_id_an_address_stands_for():
-    assert cluster_node.peer_id("rrotor-0.rrotor-headless.rrotor.svc.cluster.local:7778") == "rrotor-0"
-    assert cluster_node.peer_id("rrotor-2:7778") == "rrotor-2"
-    assert cluster_node.peer_id("10.0.1.10:7778") == "10.0.1.10:7778"
-    assert cluster_node.peer_id("[fd00::1]:7778") == "[fd00::1]:7778"
-    assert "only the node with the lowest id serves" in cluster_node.unlicensed(None)
-
-
-async def test_unlicensed_by_dns_no_peer_known_serves_nothing_until_this_node_is_the_lowest(nodes: Nodes, caplog):
-    answers: list[list[str]] = [[]]
-    failing = [True]
-
-    async def resolve(name: str, port: int) -> list[Any]:
-        if name == "rrotor-headless.rrotor.svc.cluster.local":
-            return [(0, 0, 0, "", (ip, port)) for ip in answers[0]]
-        if failing[0]:
-            raise OSError("no such host")
-        return [(0, 0, 0, "", ("10.0.0.2", port))]
-
-    c = nodes.make(
-        "rrotor-1",
-        [],
-        key=None,
-        cluster_peers=(),
-        cluster_dns="rrotor-headless.rrotor.svc.cluster.local",
-        cluster_port=7778,
-        cluster_advertise="rrotor-1.rrotor-headless.rrotor.svc.cluster.local:7778",
-    )
-    c.discovery.resolve = resolve
-    await start(c)
-    await until(lambda: c.status == "unlicensed")
-    assert c.serving is None and c.ready() == (False, "unlicensed", "E_LICENCE_CLUSTER")
-    assert c.refusal is not None and c.refusal["message"] == cluster_node.unlicensed(None)
-    answers[0] = ["10.0.0.3", "10.0.0.2"]  # the lowest is this node's own address, which its name does not resolve to
-    await until(lambda: c.serving == "10.0.0.2:7778")
-    assert c.status == "unlicensed" and c.listener is None
-    failing[0] = False  # now it does
-    await until(lambda: c.status == "standalone")
-    assert c.serving == "10.0.0.2:7778" and c.refusal is None and c.ready() == (True, None, None)
-    assert caplog.text.count("cluster: this node does not serve.") == 2  # once each time it changed
-
-
-async def test_a_gate_that_fails_is_looked_at_again(nodes: Nodes, caplog, monkeypatch):
-    c = nodes.make("a", ["a"], key=None, cluster_head="a")
-    await start(c)
-    await until(lambda: c.status == "standalone")
-    calls = [0]
-
-    async def broken() -> tuple[str | None, bool]:
-        calls[0] += 1
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(c, "_designated", broken)
-    await until(lambda: "cluster: the gate failed" in caplog.text)
-    monkeypatch.undo()
-    await until(lambda: c.gated is False and calls[0] >= 1 and c.status == "standalone")
 
 
 async def test_stopping_cancels_what_the_node_was_still_telling(nodes: Nodes):

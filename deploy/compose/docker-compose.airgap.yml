@@ -1,12 +1,12 @@
 # The air-gapped variant, laid over docker-compose.yml (docs/self-hosting/compose.md, "Air-gapped"):
 #   docker compose -f docker-compose.yml -f docker-compose.airgap.yml up -d
-# No link and no heartbeat: rrotor runs on its licence key alone (GLYPHH_LICENSE_KEY in .env, or /data/licence.token),
-# and Caddy serves your own certificate from ./certs.
+# rrotor needs nothing from outside: with no RROTOR_SERVER in .env it has no link and calls nobody, and callers use
+# runtime keys (RROTOR_KEYS_SHA256). So this is the ordinary setup but for two things: the link is held off whatever
+# .env says, and Caddy serves your own certificate from ./certs instead of asking Let's Encrypt for one.
 services:
   rrotor:
     environment:
       RROTOR_LINK: "off"
-      GLYPHH_LICENSE_KEY: ${GLYPHH_LICENSE_KEY:-${RROTOR_LICENCE:-}}  # set it in .env: without a key an air-gapped rrotor runs as Community
 
   caddy:
     volumes:

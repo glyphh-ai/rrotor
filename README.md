@@ -1,16 +1,18 @@
 # rrotor
 
 A local runtime for a person's programs: one locked-down, headless Linux image that deploys a program by commit, runs
-each call in a sandbox, and answers over REST and MCP at its own address. Customers run it themselves, at `https://<host>/mcp`
-([self-hosting](docs/self-hosting/README.md)); Glyphh-run hosting is off. It is added to Claude as a
-connector (Glyphh sign-in or a runtime key) and called by apps with the `glyphh` SDKs (`glyphh-ai/glyphh`). Image:
+each call in a sandbox, and answers over REST and MCP at its own address. You run it yourself, at `https://<host>/mcp`
+([self-hosting](docs/self-hosting/README.md)). It is fully open: no licence key, no plans, no limit on a cluster's
+nodes, and no server it must call. With no server set (`RROTOR_SERVER`) it calls nobody and its callers use runtime
+keys; with a server of your own that speaks its link protocol, people can sign in through it too. It is added to an
+MCP client as a connector and called by apps with the `glyphh` SDKs (`glyphh-ai/glyphh`). Image:
 `ghcr.io/glyphh-ai/rrotor`. Ada models do not run here: they run in Ada Cloud, on the Glyphh server.
 
 Everything about a program stays on the runtime: its code, its runs, its secrets, kept encrypted with the runtime's
 own key and read by the program as `ctx.secrets["NAME"]` ([architecture, 5.5](docs/architecture.md#55-secrets)), its
 schedules, cron expressions in its manifest that the runtime fires itself
 ([5.6](docs/architecture.md#56-schedules)), and its SQLite database, a file in its data folder read as `ctx.db`
-([5.3](docs/architecture.md#53-the-sdk-rrotor)). The Glyphh server only grants the licence.
+([5.3](docs/architecture.md#53-the-sdk-rrotor)).
 
 A program can also be a **CLI** (`"kind": "cli"`, [5.7](docs/architecture.md#57-clis)): a command-line tool (the
 glyphh CLI, `gh`) installed at deploy from a pinned, checksummed release tarball, npm or PyPI package, or a binary in
@@ -35,10 +37,30 @@ as nodes and edges with `ctx.graph` (`examples/hubspot_pipeline`). Apps and prog
 search and walk it, and so does Claude (`graph_search`, `graph_schema`, …; `GET /v1/graph`, `POST /v1/graph/{op}`).
 A secret is typed by the person into a form Claude shows (`secrets_form`, an MCP App), never into the chat.
 
+The rrotor **reasons by proof**, with a solver (Z3) and no model ([5.9](docs/architecture.md#59-the-graph)): a claim
+is checked against rules and facts, and the answer is a verdict, not an opinion. A program's rules are kept in the
+graph, as a node of type `ruleset` whose props hold its variables and its rules; a program that audits another asks
+whether what is true now still follows from them:
+
+```python
+# the rules, kept once (graph_upsert, or a pipeline): {"type": "ruleset", "key": "refunds", "props": {
+#   "vars": {"amount": "int", "approved": "bool", "tier": ["gold", "silver"]},
+#   "rules": ["implies(amount > 1000, approved)", "implies(tier == 'gold', amount <= 5000)"]}}
+ctx.graph.reason("approved", facts={"amount": 1200}, ruleset="refunds")       # {"verdict": "proved"}
+ctx.graph.reason(facts={"amount": 9000, "tier": "gold"}, ruleset="refunds")   # {"verdict": "contradiction",
+#   "rules": ["implies(tier == 'gold', amount <= 5000)"], "facts": ["amount", "tier"]}: what drifted, and from what
+```
+
+A verdict is `proved`, `refuted` (with a counterexample), `undetermined` (a case each way), `contradiction` (the
+rules and the facts that cannot all hold), `consistent` (no claim asked: the facts fit the rules) or `unknown` (the
+solver did not settle it in 5 seconds). A rule is a condition as Python writes one, parsed and never run: names,
+numbers, words in quotes, `+ - *`, comparisons, `and`, `or`, `not`, `implies(a, b)`, `iff(a, b)`. Programs ask with
+`ctx.graph.reason` (`"graph": "read"`), Claude with `reason_check`, anything else with `POST /v1/graph/reason`.
+
 | Where | What |
 |---|---|
-| [`docs/architecture.md`](docs/architecture.md) | How it works: the modes, the sandbox, the API and MCP, the link, the licence, parts, CI |
-| [`docs/self-hosting/`](docs/self-hosting/README.md) | Running your own: Docker Compose, Helm, Terraform; privileges, licensing, backups |
+| [`docs/architecture.md`](docs/architecture.md) | How it works: the modes, the sandbox, the API and MCP, the link, parts, the cluster, CI |
+| [`docs/self-hosting/`](docs/self-hosting/README.md) | Running your own: Docker Compose, Helm, Terraform; a cluster, privileges, logs and audit, backups |
 | `src/rrotord/`, `src/rrotor/` | The daemon; the program SDK every sandbox imports |
 | `examples/` | `daily_sales`, a program with its tests; `hubspot_pipeline`, a pipeline into the graph with its tests; `cli_gh` and `cli_glyphh`, CLIs' manifests (placeholder pins) |
 | `scripts/part.py` | Building and signing a part |

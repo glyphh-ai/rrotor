@@ -24,7 +24,7 @@ def deploy(api: Api) -> None:
 
 async def test_set_list_call_and_delete_over_rest(api, tmp_path):
     deploy(api)
-    api.services.audit = Audit(tmp_path / "audit", "n1", tier=lambda: "enterprise")
+    api.services.audit = Audit(tmp_path / "audit", "n1")
     status, listed = await send(api, "GET", "/v1/programs/sample/secrets")
     assert (status, listed) == (
         200,

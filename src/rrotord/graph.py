@@ -8,6 +8,11 @@ an app's functions (`"graph": "read"`) and Claude (`graph_search`, `graph_node`,
 passage and, when asked, the nodes it is linked to: the passages a model is given to answer from. No embeddings: no
 model runs here.
 
+**Reasoning** (`reason`, rrotord/reason.py): a node of type `ruleset` holds, in its props, `vars` and `rules`; a
+claim is checked against them and the facts given, by proof: proved, refuted, undetermined, or a contradiction
+naming the rules the facts break. A program that audits another keeps that program's intent as a ruleset and asks
+whether what it now does still follows.
+
 A write is one transaction: a batch is kept whole or not at all. A node is its `(type, key)`: writing it again
 replaces what the write names (title, props, text) and keeps the rest, so a pipeline can run again and again. An edge
 to a node not written yet makes that node, empty, to be filled when its own pipeline runs.
@@ -28,6 +33,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from rrotord import reason as reasons
 from rrotord.errors import BadRequest, NotFound
 from rrotord.manifest import NAME
 
@@ -44,7 +50,8 @@ LINKS = 20  # the linked nodes a search's hit or a node's side shows
 SAMPLE = 200  # the nodes of a type its property names are read from
 WAYS = (("src", "dst"), ("dst", "src"))  # an edge followed out of a node, and into it
 WRITES = frozenset({"upsert", "delete"})
-OPS = WRITES | {"search", "node", "nodes", "neighbours", "schema"}
+OPS = WRITES | {"search", "node", "nodes", "neighbours", "schema", "reason"}
+RULESET = "ruleset"  # the type of a node whose props hold `vars` and `rules` (rrotord/reason.py)
 
 SCHEMA = """
 create table if not exists nodes (
@@ -450,6 +457,16 @@ class Graph:
             }
         return {"types": types, "relations": relations, **counts}
 
+    def reason(
+        self, ruleset: Any = None, vars: Any = None, rules: Any = None, facts: Any = None, claim: Any = None
+    ) -> dict[str, Any]:
+        """Whether `claim` follows from the rules and `facts`, by proof (rrotord/reason.py): the rules of the
+        `ruleset` node named (its props' `vars` and `rules`), with any `vars` and `rules` given here added to them.
+        With no claim, whether the facts fit the rules."""
+        held = self.node(RULESET, ruleset)["props"] if ruleset is not None else {}
+        variables = {**reasons.named(held.get("vars"), "vars"), **reasons.named(vars, "vars")}
+        return reasons.check(variables, reasons.listed(held.get("rules")) + reasons.listed(rules), facts, claim)
+
     def do(self, op: str, a: dict[str, Any], source: str = "") -> dict[str, Any]:
         """One operation by its name, its arguments as the API, an MCP tool or a program's ctx.graph sent them; a
         write is marked with `source`, the program that made it (none: Claude, or a caller of the API)."""
@@ -469,6 +486,8 @@ class Graph:
                 return self.neighbours(a.get("type"), a.get("key"), rel, way, depth, a.get("limit"))
             case "schema":
                 return self.schema()
+            case "reason":
+                return self.reason(a.get("ruleset"), a.get("vars"), a.get("rules"), a.get("facts"), a.get("claim"))
         raise refused(f"There is no graph operation {op!r}: {', '.join(sorted(OPS))}.")
 
     async def call(self, op: str, args: dict[str, Any], source: str = "") -> dict[str, Any]:

@@ -4,7 +4,7 @@ from a snapshot first.
 
 **On the head.** A version made active (any deploy or activation, by the API, its MCP or the link) is a `deploy`
 entry {program, version, commit_sha, manifest}; a version removed, `remove`; the runtime keys' list changed, `keys
-{hashes}`; the licence key held changed, `licence {key}`. No program's state is in the log: a program with data keeps
+{hashes}`. No program's state is in the log: a program with data keeps
 it in its data folder on the head, and every call of it runs there (`head_only`). Each follower has a shipper: it
 sends `append {term, entries, commit_seq}` past what the follower acknowledged, and waits for new entries when it is
 in step; a follower that is new, or behind the log the head still holds (`RROTOR_CLUSTER_LOG_KEEP`), is sent
@@ -13,18 +13,18 @@ in step; a follower that is new, or behind the log the head still holds (`RROTOR
 **Raft's rules** (raft.py) decide what is sent and what is taken: each append names the entry before it (`prev_seq`,
 `prev_term`) and the follower takes it only if its log holds that entry; a diverged tail it has not applied is
 dropped, one it applied (a deposed head's) makes it ask for a snapshot. Every request and answer carries the term,
-and a lower one is refused. **Commit:** without HA (Pro, Team) an entry is committed once on the head's disk; with
-HA (Enterprise) once a majority of voters hold it.
+and a lower one is refused. **Commit:** without HA an entry is committed once on the head's disk; with HA
+(`RROTOR_CLUSTER_HA=on`) once a majority of voters hold it.
 
 **On a follower.** An `append`'s entries are appended to its own log, and those committed applied one by one:
 `deploy` by fetching the version from the head (`GET /cluster/v2/versions/<program>/<commit>.tar`: its `src/` and
 `venv/`, the head's build; a node of another architecture refuses it, `E_CLUSTER_ARCH`) and making it active,
-`remove`, `keys` (the access list), `licence` (offered to its own licence, which checks the signature itself),
-`member` (the members, which Raft took when the entry arrived), `head` (nothing), and `rows` (nothing: an earlier
-release's Ada store entry, still in a log written before the upgrade). `applied_seq` is kept in
+`remove`, `keys` (the access list), `member` (the members, which Raft took when the entry arrived), `head`
+(nothing), and `rows` and `licence` (nothing: an earlier release's Ada store entry and licence key, still in a log
+written before the upgrade). `applied_seq` is kept in
 `cluster/state.json`. An entry that does not apply (a full disk, an unknown kind) stops the applying there: the node
 goes not ready, logs it, and tries again with the head's next append. `snapshot`: the follower fetches `GET
-/cluster/v2/snapshot` (one tar: every version, the keys, the licence, the seq and term it stands at, the members),
+/cluster/v2/snapshot` (one tar: every version, the keys, the seq and term it stands at, the members),
 installs it and starts its log after that seq; a snapshot of another term than the head's request is refused. A
 follower is ready once it has applied all the head had committed when it last heard, and stays ready unless it has
 been behind for more than a second. A node made head applies all its log holds before it leads (`own`).
@@ -55,7 +55,6 @@ from rrotord.cluster.log import Log
 from rrotord.cluster.raft import Raft, Timing
 from rrotord.cluster.transport import Channel, ClusterError
 from rrotord.errors import RrotorError
-from rrotord.licence import Licence
 from rrotord.programs import Programs, Version
 
 log = logging.getLogger("rrotor.cluster")
@@ -86,7 +85,6 @@ class Replication:
         keep: int,
         programs: Programs,
         access: Access,
-        licence: Licence,
         role: Callable[[], str],
         saved: Callable[[int], None],
         applied: int = 0,
@@ -99,7 +97,7 @@ class Replication:
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.log = Log(folder, keep)
-        self.scratch, self.programs, self.access, self.licence = scratch, programs, access, licence
+        self.scratch, self.programs, self.access = scratch, programs, access
         self.role, self.saved, self.wall, self.clock, self.ha = role, saved, wall, clock, ha
         self.raft = Raft(me, self.log, state or {}, ha=ha, save=persist, now=clock(), applied=applied, timing=TIMING)
         self.moved: Callable[[], None] = lambda: None  # Raft's role, term or head may have changed: the node looks
@@ -110,7 +108,6 @@ class Replication:
         self.synced = False  # a follower's: it has applied what the head had when it last heard
         self.behind_since: float | None = None
         self.failure: dict[str, Any] | None = None  # a follower's: the entry that did not apply
-        self.shipped_licence: Any = None
         self.heard = 0  # a follower's: the head's commit_seq as it last said
         programs.on_change = self.version_changed
         self.fetch: Fetch | None = None  # the follower's way to the head's listener (node.py)
@@ -167,17 +164,6 @@ class Replication:
     def keys_changed(self) -> None:
         if self.role() == "head":
             self._append("keys", hashes=list(self.access.keys))
-
-    def licence_changed(self) -> None:
-        held = self.licence.held
-        if self.role() == "head" and held is not None and held.raw != self.shipped_licence:
-            self.shipped_licence = held.raw
-            self._append("licence", key=held.raw)
-
-    def lead(self) -> None:
-        """This node became the head: what it holds is what syncs from here."""
-        held = self.licence.held
-        self.shipped_licence = held.raw if held is not None else None
 
     async def stop(self) -> None:
         tasks = list(self.shippers.values())
@@ -299,7 +285,6 @@ class Replication:
                     for v in versions:
                         tar.add(v.src, f"versions/{name}/{v.commit_sha}/src")
                         tar.add(v.venv, f"versions/{name}/{v.commit_sha}/venv")
-                held = self.licence.held
                 about = {
                     "seq": seq,
                     "seq_term": self.log.term_at(seq),
@@ -308,7 +293,6 @@ class Replication:
                     "members_at": list(self.raft.members_at),
                     "arch": self.arch,
                     "keys": list(self.access.keys),
-                    "licence": held.raw if held is not None else None,
                     "programs": described,
                 }
                 meta = work / "snapshot.json"
@@ -388,12 +372,9 @@ class Replication:
                 self.programs.remove(found)
         elif kind == "keys":
             self.access.set_keys(list(entry.get("hashes") or []))
-        elif kind == "licence":
-            if entry.get("key") is not None:
-                self.licence.offer(entry["key"], "cluster")
         elif kind == "member":
             self.member(entry)
-        elif kind not in ("head", "rows"):  # a head's first entry in its term, an earlier release's rows: nothing
+        elif kind not in ("head", "rows", "licence"):  # a head's first entry in its term, an earlier release's: nothing
             raise RrotorError(f"An entry of a kind this node does not know: {kind!r}.", code="E_CLUSTER_KIND")
 
     async def _deploy(self, entry: dict[str, Any]) -> None:
@@ -497,6 +478,4 @@ class Replication:
             if active is not None:
                 self.programs.activate(active)
         self.access.set_keys(list(about.get("keys") or []))
-        if about.get("licence") is not None:
-            self.licence.offer(about["licence"], "cluster")
         return about

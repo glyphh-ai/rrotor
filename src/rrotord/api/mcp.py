@@ -29,7 +29,7 @@ INSTRUCTIONS = (
     "program_call runs a function and answers its Result (done, needs_input, needs_approval or failed, with data); "
     "program_continue answers a run waiting for input; run_status and run_log read a run; approvals lists the steps "
     "waiting for the person; program_deploy deploys a commit of a program's GitHub repo; audit_query reads the audit "
-    "log (Enterprise); cluster_status shows the runtime's cluster; secrets_form shows the person a form to set a "
+    "log; cluster_status shows the runtime's cluster; secrets_form shows the person a form to set a "
     "program's secrets themselves (call it whenever a program needs a secret set, and never ask for a secret's value "
     "in the chat); secrets_list, secret_set and secret_delete keep them (values are never shown back); "
     "schedules_list, schedule_pause and schedule_resume show and "
@@ -47,7 +47,9 @@ INSTRUCTIONS = (
     "source with its secrets and writes nodes and edges with ctx.graph. graph_schema shows what the graph holds (read "
     "it before writing a pipeline or an app); graph_search finds nodes by their words and answers the passages to "
     "answer from; graph_node, graph_nodes and graph_neighbours read it; graph_upsert and graph_delete write it "
-    'directly. An app whose functions read it says "graph": "read" and uses ctx.graph.'
+    'directly. An app whose functions read it says "graph": "read" and uses ctx.graph. reason_check checks a claim '
+    "against rules and facts by proof (a solver, no model): keep a program's rules as a ruleset node (graph_upsert, "
+    "type ruleset, props {vars, rules}) and ask whether what is true now still follows."
 )
 # MCP 2026-07-28: these results carry ttlMs and cacheScope (a client's SDK refuses a resources/read without them);
 # never reused, since what they hold changes.
@@ -278,6 +280,26 @@ GRAPH_TOOLS: tuple[Tool, ...] = (
         _obj({"nodes": {"type": "array", "items": NODE_REF}, "edges": {"type": "array", "items": EDGE}}),
         graph_tool("delete"),
     ),
+    Tool(
+        "reason_check",
+        "Check a claim against rules and facts by proof (a solver, no model). vars names each variable bool, int, "
+        "real or the list of words it may be; a rule or the claim is a condition as Python writes one (and, or, not, "
+        "comparisons, + - *, implies(a, b), iff(a, b)); facts give some variables their value now. ruleset names a "
+        "node of type ruleset whose props hold vars and rules (those given here are added to them). Answers a "
+        "verdict: proved; refuted (a counterexample); undetermined (an example and a counterexample); contradiction "
+        "(the rules and facts that cannot all hold); consistent (no claim: the facts fit the rules); unknown.",
+        _obj(
+            {
+                "claim": {"type": "string"},
+                "facts": {"type": "object"},
+                "ruleset": {"type": "string"},
+                "vars": {"type": "object"},
+                "rules": {"type": "array", "items": {"type": "string"}},
+            }
+        ),
+        graph_tool("reason"),
+        True,
+    ),
 )
 RUN = _obj({"run_id": {"type": "string"}}, ["run_id"])
 SCHEDULE_ARGS = _obj({"program": {"type": "string"}, "name": {"type": "string"}}, ["program", "name"])
@@ -377,7 +399,7 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         "audit_query",
-        "The audit log, newest first: who called what and how it ended, deploys, key and licence changes (Enterprise).",
+        "The audit log, newest first: who called what and how it ended, deploys and key changes.",
         _obj(
             {
                 "since": {"type": "string", "format": "date-time"},

@@ -34,7 +34,7 @@ def ready(ring: Ring, *ids: str) -> bool:
 
 
 def watch(d: Any) -> list[dict[str, Any]]:
-    """The cluster's audit events on a node, as emitted (Pro keeps none: they are log lines)."""
+    """The cluster's audit events on a node, as emitted."""
     seen: list[dict[str, Any]] = []
     emit = d.cluster.audit.emit
 
@@ -177,6 +177,9 @@ async def test_a_head_that_hears_of_a_higher_term_steps_down(ring: Ring, monkeyp
     await three(ring)
     zero, one = ring.daemons["n0"], ring.daemons["n1"]
     # a forward from a follower that knows a later term: the head is deposed, the caller told there is no head
+    for node in ("n1", "n2"):  # nothing shipped meanwhile: an append answered at the later term would end the
+        zero.cluster.replication.detach(node)  # follower's connection with its forward still in hand (E_HEAD_LOST)
+    await asyncio.sleep(0.1)
     one.cluster.raft.term = 5
     with pytest.raises(RrotorError) as caught:
         await one.cluster.forward("approvals", {})

@@ -1,7 +1,7 @@
 # A three-node rrotor cluster on one machine, for trying a cluster, not for high availability: one machine is still
 # one failure (docs/self-hosting/compose.md, "A cluster"). Each node is the rrotor of docker-compose.yml with its
-# own volume and node id; Caddy balances over the ready ones. Needs a licence key with cluster sync, and
-# RROTOR_CLUSTER_SECRET in .env (openssl rand -base64 32).
+# own volume and node id; Caddy balances over the ready ones. Needs RROTOR_CLUSTER_SECRET in .env (openssl rand
+# -base64 32); RROTOR_CLUSTER_HA=on there makes the nodes elect their head.
 #   docker compose -f docker-compose.cluster.yml up -d
 name: rrotor-cluster
 

@@ -143,14 +143,15 @@ def gate(
     for, at this machine's address), which a self-hosted rrotor uses too. A browser's session (rrotord/browser.py)
     is taken on the apps' paths only, its access token introspected like a bearer; a page asked for with no
     session is sent to sign in (docs/architecture.md, 5.8). On the work routes, and only there, both gates also take
-    a work ticket Glyphh signed for this runtime (`runtime_id` says which it is now; rrotord/ticket.py), and a page
+    a work ticket signed for this runtime (`runtime_id` says which it is now; rrotord/ticket.py), and a page
     of the platform may be the one asking (rrotord/api/cors.py)."""
     hosts = {f"{name}:{port}" for name in ("127.0.0.1", "localhost") for port in (config.host_port, config.local_port)}
     origins = {f"http://{h}" for h in hosts}
 
     def ticketed(request: web.Request, token: str) -> dict[str, Any] | None:
         """The sign-in a work ticket names, on a path a ticket opens; None for anything else."""
-        sub = ticket.subject(token, runtime_id()) if token and ticket.covers(request.path) else None
+        good = token and ticket.covers(request.path)
+        sub = ticket.subject(token, runtime_id(), config.ticket_keys) if good else None
         return None if sub is None else {"type": "sign-in", "sub": sub}
 
     @web.middleware

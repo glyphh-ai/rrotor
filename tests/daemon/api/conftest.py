@@ -20,7 +20,6 @@ from rrotord.api.routes import Services
 from rrotord.config import Config
 from rrotord.deploy import Deployer, Tools
 from rrotord.graph import Graph
-from rrotord.licence import Licence
 from rrotord.link.credentials import Credentials
 from rrotord.link.handler import LinkHandler
 from rrotord.parts import Parts
@@ -33,6 +32,7 @@ from rrotord.vault import Vault
 from tests.fakes import FakeLink, LocalLauncher, keys, ready, token
 
 PORT = 7777
+PLATFORM = "https://platform.glyphh.ai"  # the one origin whose pages read this rrotor (none is the default)
 
 
 class LinkView:
@@ -61,11 +61,12 @@ def services(root: Path, sock: Path, local_token: str, fetch: Any = None) -> Ser
         local_token_sha256=hashlib.sha256(local_token.encode()).hexdigest(),
         sdk=Path(rrotor.__file__).parent,
         run_dir=root / "run",
+        platform_origin=PLATFORM,
+        ticket_keys=(keys().public_url,),
     )
     programs = Programs(config.data)
     layers = ready()
     parts = Parts(config.data, keys().public, "arm64")
-    licence = Licence(config.data)
     runner = Runner(
         programs=programs,
         records=Records(config.data),
@@ -91,7 +92,6 @@ def services(root: Path, sock: Path, local_token: str, fetch: Any = None) -> Ser
         LinkView(),
         layers,
         parts,
-        licence,
         fetch,
         scheduler=Scheduler(programs, runner, config.data),
     )

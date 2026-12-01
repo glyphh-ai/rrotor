@@ -72,7 +72,7 @@ Files go in and out through a per-call working folder, not the person's filesyst
 
 - Not a shell: there is no way to run a command the manifest does not name.
 - Not root and not the host: the same unprivileged sandbox programs use; no Docker socket.
-- Nothing goes through the Glyphh server: it only licenses the runtime.
+- Nothing goes through a server: a command runs on the rrotor and its answer goes back to its caller.
 
 ## Build order
 

@@ -23,7 +23,7 @@ DONE = "from rrotor import Result\n\ndef start(ctx, inputs):\n    return Result.
 @pytest.fixture
 async def env(tmp_path, short_dir):
     e = Env(tmp_path / "data", short_dir)
-    e.runner.audit = Audit(tmp_path / "audit", "rrotor-1", tier=lambda: "enterprise", payloads=True)
+    e.runner.audit = Audit(tmp_path / "audit", "rrotor-1", payloads=True)
     yield e
     await e.runner.shutdown()
 
