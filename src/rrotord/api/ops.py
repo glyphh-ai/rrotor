@@ -5,11 +5,14 @@ from __future__ import annotations
 
 import base64
 import binascii
+import datetime as dt
 import json
 import tempfile
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from rrotord import ada as adas
 from rrotord import apps, clis
 from rrotord import graph as graphs
 from rrotord import reason as reasons
@@ -229,6 +232,28 @@ async def cli_login(s: Services, data: dict[str, Any], caller: str = "claude") -
     return answer(run)
 
 
+async def cli_agent(s: Services, data: dict[str, Any], caller: str = "claude") -> dict[str, Any]:
+    """A session with a CLI as an agent (the Agent Client Protocol), opened by a caller with its first prompt:
+    `needs_input` with the agent's reply once its turn ends, answered by a continue with the next prompt (or `{"end":
+    true}`); on the cluster's head, as every CLI run is. Only where the rrotor's owner turned it on
+    (`RROTOR_AGENT_SESSIONS=on`): by default an agent is run by a program (`ctx.agent`), never by a caller."""
+    cli = data.get("cli")
+    if not isinstance(cli, str) or not cli:
+        raise BadRequest("Send {cli, prompt, files?}.")
+    if not s.config.agent_sessions:
+        raise Forbidden(
+            "On this rrotor an agent is run by a program (ctx.agent), not by a caller: its owner opens sessions to "
+            "callers with RROTOR_AGENT_SESSIONS=on.",
+            code="E_AGENT_SESSIONS",
+        )
+    if forward.follower(s):
+        return await forward.relayed(s, "cli_agent", {"data": data, "caller": caller})
+    term = forward.leading(s)
+    run = await s.runner.cli_agent(cli=cli, prompt=data.get("prompt"), files=data.get("files"), caller=caller)
+    await forward.committed(s, term)
+    return answer(run)
+
+
 async def resume(s: Services, run_id: str, value: Any) -> dict[str, Any]:
     far, node = forward.elsewhere(s, run_id)
     if far:
@@ -361,6 +386,44 @@ async def graph(s: Services, op: str, data: dict[str, Any]) -> dict[str, Any]:
     if op in graphs.WRITES and s.audit is not None:
         s.audit.emit(f"graph.{op}", nodes=done["nodes"], edges=done["edges"], outcome={"status": "done", "code": None})
     return done
+
+
+async def ada(s: Services, op: str, data: dict[str, Any]) -> dict[str, Any]:
+    """One operation of the rrotor's Ada (rrotord/ada.py): the models listed, made, described and deleted, cases
+    recorded, graded and forgotten, a case decided. The models are the head's, as the graph is: a follower sends the
+    call to it. A case recorded here says who recorded it (the sign-in; none: `api`), and a write is an audit event
+    with its model and counts, never a case, a spec or an outcome."""
+    if forward.follower(s):
+        return await forward.relayed(s, "ada", {"ada": op, "data": data})
+    if s.runner.ada is None:
+        raise Unavailable("This rrotor keeps no Ada models.", code="E_ADA")
+    done = await s.runner.ada.call(op, data, clis.subject_of(current().actor) or "")
+    if op in adas.WRITES and s.audit is not None:
+        kind, detail = adas.noted(op, data, done)
+        s.audit.emit(kind, **detail, outcome={"status": "done", "code": None})
+    return done
+
+
+async def ada_job(s: Services, kind: str, name: str) -> dict[str, Any]:
+    """learn or calibrate as Ada Cloud answered them, a Job: here one that has ended, since the work runs to its end
+    within the call (a refusal is the call's own, never a failed job)."""
+    began = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+    result = await ada(s, kind, {"model": name})
+    return {
+        "id": str(uuid.uuid4()),
+        "model": name,
+        "kind": kind,
+        "state": "done",
+        "percent": 100.0,
+        "args": {},
+        "result": result,
+        "error": None,
+        "created_at": began,
+        "started_at": began,
+        "finished_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+        "made_by": clis.subject_of(current().actor),
+        "stage": None,
+    }
 
 
 async def _rulesets(s: Services) -> dict[str, dict[str, Any]]:

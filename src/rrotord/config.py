@@ -86,6 +86,9 @@ class Config:
     drain_buffer: int = 10000  # records held per signal while an endpoint is down, the oldest dropped past it
     server_logs: bool = False  # on: the same signals to the server too, never payloads or client addresses
     log_payloads: bool = False  # on: inputs and results in the customer's drain (run spans, run.end)
+    # RROTOR_AGENT_SESSIONS: on, a caller opens a session with an agent itself (agent_start); off, the default, only
+    # a program does (ctx.agent): programs are what runs here
+    agent_sessions: bool = False
     otel: tuple[tuple[str, str], ...] = ()  # the OTEL_* variables as set: the drain's endpoint, headers, sampler
     cluster: bool = False  # on: join or make a cluster
     cluster_peers: tuple[str, ...] = ()  # host:port of every member, the same list on every node
@@ -386,6 +389,7 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         drain_buffer=count(env, "RROTOR_DRAIN_BUFFER", 10000),
         server_logs=server_logs,
         log_payloads=on_off(env, "RROTOR_LOG_PAYLOADS"),
+        agent_sessions=on_off(env, "RROTOR_AGENT_SESSIONS"),
         otel=otel(env),
         **cluster(env, mode, node_id, port),  # type: ignore[arg-type]
     )

@@ -19,6 +19,7 @@ from aiohttp import web
 from rrotord import VERSION
 from rrotord import log as logs
 from rrotord.access import Access
+from rrotord.ada import Ada
 from rrotord.aggregate import Aggregate, ClusterAudit
 from rrotord.api.app import make
 from rrotord.api.routes import Services
@@ -146,6 +147,7 @@ class Daemon:
             readonly=lambda: self.cluster.role == "follower",
             vault=Vault(c.data),
             graph=graph,
+            ada=Ada(c.data),
             folders=Folders(c.folders),
             rules=Rules(graph),
         )

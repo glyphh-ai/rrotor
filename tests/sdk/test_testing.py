@@ -1,4 +1,5 @@
 import types
+from typing import Any
 
 import pytest
 
@@ -137,3 +138,68 @@ def test_harness_answers_ctx_cli_with_fake_clis(tmp_path):
         ("gh", ["pr", "merge", "1"], "why"),
         ("tool", ["x"], None),
     ]  # claude ran once: the resumed run read its checkpoint
+
+
+def test_harness_answers_ctx_agent_with_fake_agents(tmp_path):
+    from rrotor import AgentTurn, CliError
+    from rrotor.testing import FakeCli
+
+    def start(ctx, inputs):
+        agent = ctx.agent("gemini", approve=True)
+        assert agent.end() == {}  # never opened: nothing to end
+        first = agent.prompt("Summarise it.", files={"notes.txt": "n"})
+        ctx.ask_approval("send", "Send it?")
+        second = agent.prompt("Shorter.")
+        fixed = ctx.agent("claude").prompt("hi")
+        refused = []
+        for name in ("gone", "tool", "nowhere"):
+            try:
+                ctx.agent(name)
+            except CliError as err:
+                refused.append(err.code)
+        return Result.done([first.reply, second.reply, fixed.reply, agent.end(), refused, first.tools])
+
+    clis = {
+        "gemini": FakeCli(agent=lambda prompt: prompt.upper(), made={"out.md": "made"}),
+        "claude": FakeCli(agent="always this"),
+        "tool": FakeCli("a command, no agent"),
+        "gone": None,
+    }
+    h = Harness(module(start=start), tmp_path, clis=clis, approvals={"start": {"send"}})
+    assert h.call("start").status == "needs_approval"
+    done = h.resume({"approved": True})
+    refused = ["E_CLI_MISSING", "E_CLI_AGENT", "E_CLI_UNDECLARED"]
+    assert done == Result.done(["SUMMARISE IT.", "SHORTER.", "always this", {"out.md": "made"}, refused, []])
+    # the first turn was sent once: the resumed run read what the agent answered
+    assert h.agent_calls == [("gemini", "Summarise it."), ("gemini", "Shorter."), ("claude", "hi")]
+    assert AgentTurn.from_json({}) == AgentTurn("", [], None)
+
+
+def test_an_agent_that_fails_a_turn_or_cannot_end_raises_with_its_code():
+    from rrotor import Agent, CliError
+
+    said: list[dict[str, Any]] = [
+        {"status": "failed", "data": {"code": "E_AGENT_AUTH", "reason": "not signed in"}},
+        {"status": "needs_input", "data": {"reply": "ok"}, "run_id": "r1"},
+        {"status": "failed", "data": None},
+    ]
+    answers = iter(said)
+    asked: list[dict[str, Any]] = []
+
+    def request(ask: dict[str, Any]) -> dict[str, Any]:
+        asked.append(ask)
+        return next(answers)
+
+    agent = Agent("gemini", False, request, lambda key, fn: fn())
+    with pytest.raises(CliError, match=r"gemini \(agent\): not signed in") as refused:
+        agent.prompt("hello", files={"a": "b"})
+    assert refused.value.code == "E_AGENT_AUTH"
+    assert agent.prompt("hello").reply == "ok"
+    with pytest.raises(CliError, match="the session ended failed") as ended:
+        agent.end()
+    assert ended.value.code == "E_AGENT"
+    assert asked[0] == {
+        "cli": "gemini",
+        "agent": {"session": None, "approve": False, "prompt": "hello", "files": {"a": "b"}},
+    }
+    assert asked[2] == {"cli": "gemini", "agent": {"session": "r1", "approve": False, "end": True}}

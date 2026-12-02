@@ -18,6 +18,10 @@ A program whose manifest names the graph (`"graph": "read"` or `"write"`) reads 
 (rrotord/graph.py) through `ctx.graph`: its worker asks over its channel (`graph`, answered `graph_result`), the
 runner checks what its manifest allows, and what it writes is marked with the program as its source.
 
+A program whose manifest names Ada (`"ada": "read"` or `"write"`) asks and records to the models this rrotor keeps
+(rrotord/ada.py) through `ctx.ada`, the same way: its worker asks over its channel (`ada`, answered `ada_result`),
+the runner checks what its manifest allows, and a write is an audit event with its counts.
+
 When a run ends, what rrotor observed of it (its status and time, what it asked of the graph and of CLIs, the hosts
 its sandbox reached for) is checked against the rules kept outside it (rrotord/rules.py): facts that break them are
 an audit event `rules.broken` and a line in the run's log. The run's Result is not changed.
@@ -47,8 +51,10 @@ from typing import Any
 from opentelemetry.trace import Span
 
 from rrotor.ctx import RunState, cli_step
+from rrotord import ada as adas
 from rrotord import clis
 from rrotord import log as logs
+from rrotord.ada import Ada
 from rrotord.audit import Audit, current
 from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, RrotorError, Unavailable
 from rrotord.folders import Folders
@@ -132,10 +138,13 @@ class Runner:
         graph: Graph | None = None,
         folders: Folders | None = None,
         rules: Rules | None = None,
+        ada: Ada | None = None,
     ) -> None:
+        self.ada = ada  # the Ada models this rrotor keeps (rrotord/ada.py); none: it keeps none
         self.folders = folders or Folders()  # the machine's folders a call may give its run: none unless offered
         self.rules = rules  # the rules every run's facts are checked against when it ends; none: no check
         self.asked: dict[str, dict[str, int]] = {}  # each run's asks of the graph and of CLIs, counted (its facts)
+        self.sessions: dict[str, set[str]] = {}  # each program's run: the agents' sessions it opened, still open
         self.node, self.readonly, self.vault, self.graph = node, readonly, vault, graph
         self.hidden: dict[str, list[str]] = {}  # each run's secret values, masked in its log lines
         self.programs, self.records, self.proxy, self.launcher = programs, records, proxy, launcher
@@ -285,6 +294,42 @@ class Runner:
         self._audit("run.call", **about(run), command=line, outcome=outcome(run), seconds=round(run.seconds, 3))
         return run
 
+    async def cli_agent(
+        self,
+        *,
+        cli: str,
+        prompt: Any,
+        files: Any = None,
+        caller: str = "claude",
+        origin: str = "local",
+        by: Run | None = None,
+    ) -> Run:
+        """A CLI spoken to as an agent (its manifest's `agent`), a run like any command's: its command started in
+        its Agent Client Protocol mode in the sandbox, in the run's working folder (with `files`, if given) and the
+        caller's private HOME, and sent `prompt`. Each turn ends `needs_input` with the agent's reply and the tools
+        it used, and a continue brings the next prompt; a tool the agent asks permission for is `needs_approval`;
+        `{"end": true}` ends the session, `done`. Never the prompt in the audit log: the command alone. `by`: the
+        program's run that opened it (ctx.agent), in whose person's HOME it runs."""
+        line, opened = None, ({"by": by.id} if by is not None else {})
+        try:
+            found, _ = self._cli_found(cli, [])
+            assert found.manifest.cli is not None  # noqa: S101  (checked by _cli_found)
+            speaks = found.manifest.cli.agent
+            if speaks is None:
+                raise BadRequest(f"{cli} is not spoken to as an agent (no agent in its manifest).", code="E_CLI_AGENT")
+            if not isinstance(prompt, str) or not prompt.strip():
+                raise BadRequest("prompt is what to ask the agent, as text.", code="E_INPUTS")
+            line = clis.command_line(speaks.args)
+            subject = by.subject if by is not None else clis.subject_of(current().actor)
+            run = await self._cli_call(found, speaks.args, line, None, files, caller, origin, subject, agent=prompt)
+        except RrotorError as err:
+            asked = {"program": cli, "version": None, "function": CLI, "run_id": None, "command": line}
+            self._audit("run.call", **asked, **opened, outcome={"status": "refused", "code": err.code})
+            raise
+        took = round(run.seconds, 3)
+        self._audit("run.call", **about(run), command=line, **opened, outcome=outcome(run), seconds=took)
+        return run
+
     def _cli_found(self, cli: str, args: Any) -> tuple[Version, list[str]]:
         if not self.layers.ready:
             raise Unavailable(
@@ -315,10 +360,11 @@ class Runner:
         subject: str | None = None,
         login: bool = False,
         approved: bool = False,
+        agent: str | None = None,
     ) -> Run:
         cli = found.manifest.cli
         assert cli is not None  # noqa: S101  (checked by _cli_found)
-        if not login and not clis.allowed(cli.allow, args):
+        if not login and agent is None and not clis.allowed(cli.allow, args):
             raise Forbidden(
                 f"{found.program} does not allow `{line}`: its allow patterns are {', '.join(cli.allow)}.",
                 code="E_CLI_DENIED",
@@ -331,11 +377,13 @@ class Runner:
         run.inputs = {"args": args, "stdin": text, "files": clis.write_files(work, given)}
         if login:
             run.inputs["login"] = True
+        if agent is not None:
+            run.inputs |= {"agent": True, "prompt": agent}
         if approved:  # a program's command its run's person approved already (program_cli)
             run.state = RunState(approvals={CLI: True}).to_json()
         self.records.save(run)
         called = {"event": "called", "command": line, "caller": caller, "version": found.version}
-        self.records.log(run.id, called | ({"login": True} if login else {}))
+        self.records.log(run.id, called | ({"login": True} if login else {}) | ({"agent": True} if agent else {}))
         with logs.bind(**about(run)):
             async with self._lock(run.id):
                 await self._go(run, found, None)
@@ -347,7 +395,12 @@ class Runner:
         assert cli is not None  # noqa: S101  (a manifest of kind cli has one)
         args = list(run.inputs.get("args") or [])
         sign_in = cli.login if run.inputs.get("login") else None
-        pattern = None if sign_in is not None else clis.matching(cli.approvals, args)
+        speaks = cli.agent if run.inputs.get("agent") else None
+        if speaks is not None and run.pending is not None:  # a continue whose worker is gone: its session with it
+            gone = "The agent's session is gone (it waited too long, or rrotor restarted): start a new one."
+            await self._finish(run, failed(CLI, "E_AGENT_GONE", gone))
+            return
+        pattern = None if sign_in is not None or speaks is not None else clis.matching(cli.approvals, args)
         decided = RunState.from_json(run.state).approvals.get(CLI)
         if pattern is not None and decided is None:
             line = masked(clis.command_line(args), self._hidden_now(found))
@@ -418,6 +471,8 @@ class Runner:
                 "home_files": sign_in.home_files,
                 "listen": sign_in.listen,
             }
+        if speaks is not None:
+            spec["agent"] = {"prompt": run.inputs.get("prompt")}
         await self._start(run, found, mounts, cli=spec, function=CLI, hosts=sorted(hosts), **paths)
 
     def _parts_refused(self, program: str, found: Version) -> dict[str, Any] | None:
@@ -504,6 +559,8 @@ class Runner:
         cli = found.manifest.cli
         if run.inputs.get("login") and cli is not None and cli.login is not None:
             return cli.login.seconds
+        if run.inputs.get("agent") and cli is not None and cli.agent is not None:
+            return cli.agent.seconds
         return found.manifest.limits.seconds
 
     def _left(self, run: Run, found: Version) -> float:
@@ -604,23 +661,68 @@ class Runner:
             sqlite="sqlite" in manifest.databases,
             clis={name: self._cli_patterns(name) for name in manifest.clis},
             graph=manifest.graph,
+            ada=manifest.ada,
             **self.launcher.paths(mounts),
         )
 
-    def _cli_patterns(self, name: str) -> dict[str, list[str]] | None:
-        """What a program's ctx.cli checks first of a CLI it names: its allow and approval patterns (None: not here)."""
+    def _cli_patterns(self, name: str) -> dict[str, Any] | None:
+        """What a program's ctx.cli and ctx.agent check first of a CLI it names: its allow and approval patterns, and
+        whether it is spoken to as an agent (None: not here)."""
         try:
             cli = self.programs.get(name).manifest.cli
         except RrotorError:
             return None
-        return {"allow": cli.allow, "approvals": cli.approvals} if cli is not None else None
+        if cli is None:
+            return None
+        return {"allow": cli.allow, "approvals": cli.approvals, "agent": cli.agent is not None}
+
+    async def program_agent(self, run: Run, name: str, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.agent: one call of a session with a CLI its manifest names, spoken to as an agent. The
+        first opens the session (a run of that CLI, by the program as its caller, in the HOME of the person this run
+        is for); the next ones send it a prompt or end it, and only a session this run opened. A tool the agent
+        asks permission for is answered as the program said (`approve`), never left waiting. Answers the session's
+        Result, with its run's id."""
+        self._count(run, "cli_calls")
+        mine = self.sessions.setdefault(run.id, set())
+        try:
+            found = self.programs.get(run.program, run.version).manifest
+            if name not in found.clis:
+                raise Forbidden(f"{run.program} does not name the CLI {name} in its clis.", code="E_CLI_UNDECLARED")
+            session = ask.get("session")
+            if session is None:
+                caller, prompt = f"program:{run.program}", ask.get("prompt")
+                done = await self.cli_agent(
+                    cli=name, prompt=prompt, files=ask.get("files"), caller=caller, origin="program", by=run
+                )
+                mine.add(done.id)
+            elif session not in mine:
+                raise Forbidden("That is not a session this run opened.", code="E_AGENT_SESSION")
+            else:
+                done = await self.resume(str(session), {"end": True} if ask.get("end") is True else ask.get("prompt"))
+            while done.status == "needs_approval":
+                done = await self.resume(done.id, {"approved": ask.get("approve") is True})
+        except RrotorError as err:
+            return failed(CLI, err.code, err.message)
+        if done.final:
+            mine.discard(done.id)
+        self.records.log(run.id, {"event": "agent", "cli": name, "run_id": done.id, "status": done.status})
+        return {**dict(done.result or {}), "run_id": done.id}
+
+    async def _close_sessions(self, run: Run) -> None:
+        """The agents' sessions a program's run left open, ended with it."""
+        for session in sorted(self.sessions.pop(run.id, ())):
+            with contextlib.suppress(RrotorError):
+                await self.resume(session, {"end": True})
 
     async def program_cli(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
         """A program's ctx.cli: one command of a CLI its manifest names, run as that CLI's own run (its sandbox, the
         HOME of the person this run is for, hosts, secrets, allow patterns, audit), by the program as its caller. A
         command its approval patterns name runs only when this run's own state holds the person's approval of that
-        command's step (the worker asked for it), so a program cannot skip one. Answers the command's Result."""
+        command's step (the worker asked for it), so a program cannot skip one. Answers the command's Result. With
+        `agent` in what it asks, a call of a session with the CLI as an agent (`program_agent`)."""
         name, args, stdin = str(ask.get("cli") or ""), ask.get("args"), ask.get("stdin")
+        if isinstance(ask.get("agent"), dict):
+            return await self.program_agent(run, name, ask["agent"])
         self._count(run, "cli_calls")
         try:
             found = self.programs.get(run.program, run.version).manifest
@@ -671,6 +773,33 @@ class Runner:
             self.records.log(run.id, {"event": "graph", "op": op, **data})
         return {"status": "done", "data": data}
 
+    async def program_ada(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.ada: one call of the rrotor's Ada (rrotord/ada.py), as its manifest's `ada` allows (checked
+        here too, so a program cannot record to models it only asks). It reads with no more clearance than its run
+        was called with; a case it records says the program recorded it; a write is an audit event and a line in
+        the run's log, with its model and counts, never a case. Answers a Result: `done` with what Ada answered."""
+        op, given = str(ask.get("ada") or ""), ask.get("args")
+        args: dict[str, Any] = dict(given) if isinstance(given, dict) else {}
+        try:
+            access = self.programs.get(run.program, run.version).manifest.ada
+            if access is None:
+                raise Forbidden(f"{run.program} does not name ada in its glyphh.json.", code="E_ADA_UNDECLARED")
+            if op in adas.WRITES and access != "write":
+                raise Forbidden(f'{run.program} asks Ada: recording needs "ada": "write".', code="E_ADA_READONLY")
+            if self.ada is None:
+                raise Unavailable("This rrotor keeps no Ada models.", code="E_ADA")
+            asked = args.get("clearance")
+            if not isinstance(asked, int | float) or asked > run.clearance:
+                args["clearance"] = run.clearance
+            data = await self.ada.call(op, args, run.program)
+        except RrotorError as err:
+            return failed("ada", err.code, err.message)
+        if op in adas.WRITES:
+            kind, detail = adas.noted(op, args, data)
+            self.records.log(run.id, {"event": "ada", "op": op, **detail})
+            self._audit(kind, **about(run), **detail, outcome={"status": "done", "code": None})
+        return {"status": "done", "data": data}
+
     async def _start(self, run: Run, found: Version, mounts: bwrap.Mounts, **start: Any) -> None:
         """The run's worker started in its sandbox and sent `start`, then its first Result awaited."""
         manifest = found.manifest
@@ -683,6 +812,7 @@ class Runner:
                     lambda m: self._note(run, m),
                     lambda ask: self.program_cli(run, ask),
                     lambda ask: self.program_graph(run, ask),
+                    lambda ask: self.program_ada(run, ask),
                 )
         except OSError as err:
             await self.proxy.close(run.id)
@@ -750,6 +880,7 @@ class Runner:
         self.current.pop(run.id, None)
         hidden = self.hidden.pop(run.id, None)
         await self.proxy.close(run.id)
+        await self._close_sessions(run)
         if (self.records.folder(run.id) / WORK).is_dir():  # a CLI's run: only it has a working folder
             result = self._cli_ended(run, result, hidden or [])
         result = await self._judged(run, result)
@@ -902,3 +1033,5 @@ class Runner:
         self.workers.clear()
         if self.graph is not None:
             self.graph.close()
+        if self.ada is not None:
+            self.ada.close()

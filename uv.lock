@@ -659,6 +659,19 @@ wheels = [
 ]
 
 [[package]]
+name = "glyphh"
+version = "4.0.0"
+source = { git = "https://github.com/glyphh-ai/glyphh?subdirectory=sdk%2Fpython&rev=5440ac7e8280f61db1906acbeeb0fefb9efef3d4#5440ac7e8280f61db1906acbeeb0fefb9efef3d4" }
+
+[[package]]
+name = "glyphh-kernel"
+version = "3.18.0"
+source = { git = "https://github.com/glyphh-ai/glyphh?subdirectory=kernel&rev=5440ac7e8280f61db1906acbeeb0fefb9efef3d4#5440ac7e8280f61db1906acbeeb0fefb9efef3d4" }
+dependencies = [
+    { name = "numpy" },
+]
+
+[[package]]
 name = "googleapis-common-protos"
 version = "1.75.5"
 source = { registry = "https://pypi.org/simple" }
@@ -1564,6 +1577,7 @@ source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
     { name = "cryptography" },
+    { name = "glyphh-kernel" },
     { name = "jsonschema" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-common" },
@@ -1576,6 +1590,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "glyphh" },
     { name = "mypy" },
     { name = "numpy" },
     { name = "pytest" },
@@ -1589,6 +1604,7 @@ dev = [
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.11" },
     { name = "cryptography", specifier = ">=43" },
+    { name = "glyphh-kernel", git = "https://github.com/glyphh-ai/glyphh?subdirectory=kernel&rev=5440ac7e8280f61db1906acbeeb0fefb9efef3d4" },
     { name = "jsonschema", specifier = ">=4.23" },
     { name = "opentelemetry-api", specifier = "==1.45.1" },
     { name = "opentelemetry-exporter-otlp-proto-common", specifier = "==1.45.1" },
@@ -1601,6 +1617,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "glyphh", git = "https://github.com/glyphh-ai/glyphh?subdirectory=sdk%2Fpython&rev=5440ac7e8280f61db1906acbeeb0fefb9efef3d4" },
     { name = "mypy", specifier = ">=1.14" },
     { name = "numpy", specifier = ">=1.24" },
     { name = "pytest", specifier = ">=8.3" },

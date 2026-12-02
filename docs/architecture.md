@@ -2,7 +2,7 @@
 
 rrotor is a local runtime for a person's programs: one headless Linux image that deploys a program by commit, runs
 each call in a sandbox with no network but the hosts it declares, and answers over REST and MCP at its own address.
-Ada models are not run here: they run in Ada Cloud, on the Glyphh server.
+It also keeps Ada models, on its own volume, and answers the routes Ada Cloud did ([8](#8-ada)).
 rrotor is fully open: it has no licence key, no plans and no node limits, and no server it must call. With no
 `RROTOR_SERVER` set there is no link and rrotor calls nobody.
 This document is how its parts work and call each other. A server it can link to (accounts, the data model,
@@ -251,6 +251,7 @@ There is no s6 and no other process: everything is `rrotord` under `tini`.
 | `programs/<name>/data/` | Its persistent data, outside git (`"data": true`) |
 | `vault/key`, `vault/<name>.json` | The rrotor's own key (32 bytes, 0600, made on first use); a program's secrets, each encrypted with it ([5.5](#55-secrets)) |
 | `graph/graph.sqlite3` | The graph: nodes, edges and the passages search reads ([5.9](#59-the-graph)) |
+| `ada/<name>/model.json`, `ada/<name>/precedents.sqlite3` | An Ada model: its name, id, version, spec and how many precedents it holds; and the kernel's store of them ([8](#8-ada)) |
 | `models/` | An earlier release's name for `programs/`: moved to `programs/` when the daemon starts, if `programs/` is not there; its runs' and audit events' `model` reads as `program` |
 | `runs/<run_id>/` | Each run's `run.json` (with its checkpoints) and `log.jsonl` |
 | `schedules.json` | Each schedule's pause, last run and last skip ([5.6](#56-schedules)) |
@@ -326,6 +327,7 @@ and the arguments it may be run with.
 | `schedules` | Functions the runtime calls by itself: each `{function, cron, tz?, input?, name?}` ([5.6](#56-schedules)) |
 | `clis` | The CLIs on this rrotor its functions run with `ctx.cli` (built in or deployed, [5.7](#57-clis)): a deploy naming one this rrotor does not hold is refused (`E_MANIFEST`); every call runs on a cluster's head, where CLIs run |
 | `graph` | `read` or `write`: the rrotor's graph as `ctx.graph` ([5.9](#59-the-graph)), to search and walk it, or to write it too (a pipeline). Unset, `ctx.graph` refuses (`E_GRAPH_UNDECLARED`). Every call runs on a cluster's head, which keeps the graph. Not for a CLI |
+| `ada` | `read` or `write`: the rrotor's Ada models as `ctx.ada` ([8](#8-ada)), to ask and describe them, or to record, make and delete too. Unset, `ctx.ada` refuses (`E_ADA_UNDECLARED`). Every call runs on a cluster's head, which keeps the models. Not for a CLI |
 | `folders` | `true`: a call of it may carry folders of the machine, mounted for the run and told as `ctx.folders` ([5.11](#511-the-machines-folders)). Unset, a call that carries any is refused (`E_FOLDERS_UNDECLARED`). Not for a CLI |
 | `connectors` | Accepted and kept; nothing uses them yet ([Not built yet](#not-built-yet)) |
 
@@ -360,7 +362,9 @@ ctx.caller                    # who called: "claude", or "schedule" for a run it
 ctx.readonly                  # a cluster follower's run: its folders are read-only
 ctx.secrets["NAME"], ctx.secrets.get("NAME")   # a secret the manifest declares (5.5)
 ctx.cli(name, args, stdin=None) -> CliResult   # a command of a CLI the manifest names: exit_code, stdout, stderr
+ctx.agent(name, approve=False) -> Agent        # a session with a CLI that is an agent (ACP): .prompt(text), .end() (5.7)
 ctx.graph                     # the rrotor's graph ("graph": "read" or "write"): rows, upsert, search, node, … (5.9)
+ctx.ada                       # the rrotor's Ada models ("ada": "read" or "write"): decide, record, models, … (8)
 ctx.folders                   # the machine's folders this run was given: ({"path", "access": "read" | "write"}, …) (5.11)
 rrotor.files.Files(ctx.folders, before=None)   # their files, every path checked: list, read, search, write, move (5.11)
 ctx.log(message, **detail)
@@ -398,7 +402,9 @@ without a `requirements.lock`, and a program that pins its own version gets its 
   declares), `database=<a file>` for `ctx.db`, and `clis={"claude": FakeCli("answer", allow=…, approvals=…)}` for
   `ctx.cli` (stdout, a `CliResult`, or a function of the arguments and stdin; `h.cli_calls` lists what ran), and
   `graph=FakeGraph("write")` for `ctx.graph`: a graph kept in memory (`h.graph.nodes`, `h.graph.edges` hold what the
-  program wrote; its search is by plain words, not BM25).
+  program wrote; its search is by plain words, not BM25), and `ada=FakeAda("write", models={"tickets": spec})` for
+  `ctx.ada`: no kernel runs in a program's tests, so `ctx.ada.decide` answers what the test sets (`h.ada.decided`),
+  and `h.ada.cases` holds what the program recorded.
 - **`load` and `end` are rrotor's:** it calls a program's `load(ctx)` before every run and `end(ctx)` after, so a
   helper of another shape must not take those names (a pipeline's last step is `store`, not `load`).
 
@@ -672,6 +678,50 @@ the wait (`rrotor/_worker/login.py`).
 - **Not enforced** by rrotor: what the command itself does inside the sandbox with the arguments it was allowed
   (a pattern is only as narrow as it is written), and a CLI process's memory is limited per process, so the worker and
   the command each get `limits.memory_mb`.
+
+**Agents** (`agent` in the `cli` block; a program's `ctx.agent`): a CLI that is an agent is spoken to as one, in a
+session, by the Agent Client Protocol (ACP, agentclientprotocol.com). The CLI, started in its own ACP mode, is the
+agent (`rrotor/_worker/agent.py`). **A program is what runs an agent**: the program stays the foundation, and an
+agent is something its logic uses, as it uses a CLI's command.
+
+- **`ctx.agent(name, approve=False)`** ([5.3](#53-the-sdk-rrotor)): a session with a CLI the program's manifest
+  names in `clis` (`E_CLI_UNDECLARED` otherwise; `E_CLI_AGENT` for one that is no agent). Nothing starts until
+  `agent.prompt(text, files=None)`: the first opens the session (with `files`, into its working folder) and each
+  answers an `AgentTurn` (`reply`, `tools`, `stop_reason`); `agent.end()` closes it and answers the files the agent
+  made or changed. rrotor closes one a program left open when its run ends. The session is a run of that CLI, by
+  the program as its caller (`program:<name>`, `by` the program's run in the audit log), in the HOME of the person
+  the program's run is for; a program prompts only a session its own run opened (`E_AGENT_SESSION`). Each turn runs
+  once per run: a resumed run reads what the agent answered (a checkpoint) and goes on with the same session.
+  A tool the agent asks permission for is answered by `approve` (declined unless the program said `True`), never
+  left waiting: a program that wants the person's word asks for it itself (`ctx.ask_approval`) first. A failed
+  turn raises `CliError` with its code. In a program's tests, `FakeCli(agent=…)` answers the prompts.
+- **A caller opens no session itself by default.** `RROTOR_AGENT_SESSIONS=on` lets one: `POST /v1/clis/{name}/agent`
+  and MCP `agent_start`, `agent_prompt`, `agent_stop` (below); off, they answer 403 `E_AGENT_SESSIONS`.
+
+- **The manifest:** `"agent": {"args": ["--acp"], "seconds": 1800}`: the arguments that start the CLI as an ACP agent
+  on its stdin and stdout, and its seconds working over the whole session (30 to 3600; not the time it waits).
+  Built in: gemini (`--acp`), copilot (`--acp`), cursor (`acp`); `clis_list` says `agent: true`. Its allow and
+  approval patterns are its one-shot commands' alone: the session is the manifest's own command.
+- **A session is a run**, like a sign-in: the worker starts the command in the sandbox (the run's working folder,
+  with `files` if given; the caller's private HOME, so a CLI signed in with `cli_login` is signed in here; its
+  hosts, env and secrets) and keeps it up across the waits. It sends `initialize` (protocol 1), `session/new` (the
+  working folder, no MCP servers) and the prompt (`session/prompt`, as text).
+- **A turn's end** is `needs_input`: `data.reply` (the agent's message, 256 KB at most), `data.tools` (each tool it
+  called: `{title, kind, status}`, 200 at most; a line each in the run's log) and `data.stop_reason`. A continue
+  brings the next prompt (text, or `{"prompt": …}`; MCP `agent_prompt`) or `{"end": true}` (`agent_stop`), which
+  stops the command and ends the run `done`, with the files it made or changed, as a command's run has them.
+- **A permission** the agent asks before a tool (`session/request_permission`) is `needs_approval`: what it wants
+  to do, and `data.options` (its choices: `{id, name, kind}`). The answer `{"approved": true}` picks its allow
+  option, anything else its reject option, `{"option": "<id>"}` that one; with no such option the request is
+  answered cancelled, as the protocol has it.
+- **What rrotor offers the agent:** nothing of its own. It advertises no file system and no terminal, so the agent
+  uses its own tools, inside the sandbox, which is what confines them (Landlock, the egress proxy's hosts); a
+  request for one anyway is answered `-32601`.
+- **What ends it:** `{"end": true}`, a cancel, its seconds, or 15 minutes waiting for a prompt. Nothing of a
+  session is kept: an agent that is not signed in is `failed`, `E_AGENT_AUTH` (sign it in with `cli_login`); one
+  that speaks another protocol version, `E_AGENT_PROTOCOL`; one that fails a turn, `E_AGENT`; one that left, or a
+  continue after rrotor restarted, `E_AGENT_GONE`. Never the prompt in the audit log: `run.call` carries the
+  command (`--acp`) alone. A session's run is held to the rules like any other ([5.9](#59-the-graph)).
 
 ### 5.8 Apps
 
@@ -1188,6 +1238,16 @@ is who the audit log names for what the request does, and every 401 and 403 is a
 | `PUT /v1/programs/{name}/secrets/{secret}`, `DELETE …` | `{value}`: a secret set, encrypted with the rrotor's key; deleted. `{program, name, set}` |
 | `GET /v1/graph` | The graph's schema: `{types: [{type, count, props, sources}], relations: [{from, rel, to, count}], nodes, edges, chunks}` ([5.9](#59-the-graph)) |
 | `POST /v1/graph/{op}` | One operation of the graph, its arguments the body: `search` `{query, types?, limit?, expand?}` → `{hits}`; `node` `{type, key}`; `nodes` `{type, where?, limit?, offset?}` → `{nodes, total}`; `neighbours` `{type, key, rel?, direction?, depth?, limit?}` → `{nodes, edges}`; `upsert` `{nodes?, edges?}` and `delete` `{nodes?, edges?}` → `{nodes, edges}` (how many). 400 `E_GRAPH`, 404 `E_GRAPH_NODE` |
+| `GET /v1/ada` | The Ada versions here, one: `{latest_stable, contract, versions: [{name, kernel, status, …, models}]}` ([8](#8-ada)) |
+| `GET /v1/models`, `POST /v1/models` | The Ada models: `{models: [{name, id, version, precedents, created_at, ada}]}`; one made from `{name, spec}`: `201`, the model with its `spec`. 409 `E_CONFLICT`, 422 `E_SPEC` |
+| `GET /v1/models/{name}`, `DELETE /v1/models/{name}?confirm={name}` | One model, with its spec; deleted with every precedent it holds. 404 `E_MODEL_MISSING` |
+| `PUT /v1/models/{name}/spec`, `GET /v1/models/{name}/settings`, `PATCH …/settings` | `{spec, note?}`: the spec replaced where the stored cases read as they are, `{version, active: true, job: null}` (409 `E_NO_CHANGE`, 422 `E_SPEC_READING`, 501 `E_ADA_NOT_HERE` for a change that needs the cases encoded again); every lever, `{version, settings}`; `{changes, note?}`: changed live |
+| `POST /v1/models/{name}/record`, `…/record_many`, `…/grade`, `DELETE /v1/models/{name}/precedents/{id}` | A case `{data, outcome?, outcomes?, ts?}`: `{id, precedents}`; `{cases}` (1,000 at most, all or none): `{ids, added, replaced, precedents}`; `{id, output?, value}`: one output's outcome on a case recorded; a case forgotten. 404 `E_PRECEDENT_MISSING` |
+| `POST /v1/decide`, `POST /v1/models/{name}/decide` | `{model, data, output?, outputs?, include?, clearance?}`: `{outcome, probabilities, expected_cost, ask, receipts, model, version, ada}`; with `outputs`, `{outputs: {name: {…}}, model, version, ada}` |
+| `POST /v1/models/{name}/query`, `…/probabilities`, `…/facts` | `{data, output?, clearance?}`: the nearest precedents' vote; P(outcome); the fact trees (`top?`, `min_score?`), a list |
+| `POST /v1/beam` | `{start, hops: [{model, role, fixed?, output?}], width?, values?, miss?, clearance?}`: `{outcome, p, ends, paths, lost, hops, ada}` |
+| `POST /v1/models/{name}/learn`, `…/calibrate` | Run to its end: a finished job, `{id, model, kind, state: "done", percent: 100, result, …}` |
+| `…/versions`, `…/versions/{n}/activate`, `…/upgrade`, `…/backtest`, `…/imports`, `…/export`, `GET /v1/jobs/{id}`, `POST /v1/jobs/{id}/cancel`, `GET /v1/usage` | Ada Cloud's, not built here: 501 `E_ADA_NOT_HERE`, `what` naming it ([8](#8-ada)) |
 | `GET /v1/schedules` | `{schedules: [{id, program, name, version, function, cron, tz, input, paused, next_at, last, skipped}]}` ([5.6](#56-schedules)) |
 | `POST /v1/schedules/{program}/{name}/pause`, `…/resume` | The schedule paused or resumed, kept across restarts: the schedule as listed |
 | `GET /v1/folders` | `?under=<path>`: `{folders: [{path, name}]}`, the folders of this machine a bot may be given: the roots its owner offers, or the folders inside `under`. The platform's page reads it from the browser ([5.11](#511-the-machines-folders)). 403 `E_FOLDER_REFUSED`, 400 `E_FOLDER` |
@@ -1229,12 +1289,15 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 | `graph_schema`, `graph_search` `{query, types?, limit?, expand?}`, `graph_node` `{type, key}`, `graph_nodes` `{type, where?, limit?, offset?}`, `graph_neighbours` `{type, key, rel?, direction?, depth?, limit?}` | The graph, read: `GET /v1/graph` and `POST /v1/graph/{op}` ([5.9](#59-the-graph)) |
 | `graph_upsert` `{nodes?, edges?}`, `graph_delete` `{nodes?, edges?}` | The graph, written directly: `POST /v1/graph/upsert`, `…/delete` |
 | `reason_check` `{claim?, facts?, ruleset?, vars?, rules?}` | A claim checked against rules and facts by proof: `POST /v1/graph/reason` → `{verdict, …}` ([5.9](#59-the-graph)) |
+| `ada_models` `{model?}`, `ada_decide` `{model, data, output?, outputs?, include?, clearance?}` | The Ada models, read: `GET /v1/models` (with `model`, `GET /v1/models/{name}`) and `POST /v1/decide` ([8](#8-ada)) |
+| `ada_model_create` `{name, spec}`, `ada_record` `{model, cases}`, `ada_model_delete` `{model}` | The Ada models, written: `POST /v1/models`, `POST /v1/models/{name}/record_many`, `DELETE /v1/models/{name}` |
 | `schedules_list`, `schedule_pause` `{program, name}`, `schedule_resume` `{program, name}` | `GET /v1/schedules`; pause and resume ([5.6](#56-schedules)) |
 | `apps_list` | `GET /v1/apps` ([5.8](#58-apps)) |
 | `app_publish` `{name, title, description?, type?, roles?, files, entry?, functions?, program?, …}` | `POST /v1/apps`: what Claude made (a page, a React page, a Markdown document, a diagram, a PDF, an image) published as an app for the org's people, awaiting the catalogue's review |
 | `clis_list` | `GET /v1/clis` ([5.7](#57-clis)) |
 | `cli_run` `{cli, args, stdin?, files?}` | `POST /v1/clis/{name}/run`; a command that needs approval is answered with `program_continue` like a program's run |
 | `cli_login` `{cli}` | `POST /v1/clis/{name}/login`; answered with `program_continue` (the code the page shows) |
+| `agent_start` `{cli, prompt, files?}`, `agent_prompt` `{run_id, prompt}`, `agent_stop` `{run_id}` | Only with `RROTOR_AGENT_SESSIONS=on` (else 403 `E_AGENT_SESSIONS`: a program runs an agent, `ctx.agent`). A session with a CLI as an agent, by the Agent Client Protocol ([5.7](#57-clis)): `POST /v1/clis/{name}/agent`, then `POST /v1/runs/{run_id}/continue` with the next prompt, or `{"end": true}` |
 
 A refusal is a tool error carrying the API's `{error}`.
 
@@ -1298,8 +1361,82 @@ travel node to node: a follower answers 409 `E_HEAD_ONLY`, and the caller asks t
 
 ## 8. Ada
 
-rrotor runs no Ada models. Ada lives in Ada Cloud, one multi-tenant service on the Glyphh server. There is no Ada
-SDK, part, precedent store or precedent cap here.
+rrotor keeps Ada models itself (`rrotord/ada.py`). An Ada model decides from precedents, with no LLM: cases recorded
+with their outcomes, in the shape its **spec** gives them (layers, segments, roles), and a new case answered with the
+outcome of least expected cost, its calibrated probabilities, whether a person should decide instead (`ask`) and the
+precedents it stands on (`receipts`). The engine is Glyphh's kernel (`glyphh-kernel`: `glyphh_spec` and
+`glyphh_kernel`, pure Python and numpy), a dependency pinned by commit in `pyproject.toml` and `uv.lock`. Ada Cloud,
+the service that ran the models before, is shut down: there is no Postgres, no Redis and no other server here.
+
+**On the volume.** Each model is a folder, `/data/ada/<name>/`: `model.json` (its name, id, version, when it was
+made, its spec and how many precedents it holds, written whole and renamed into place) and `precedents.sqlite3`,
+the kernel's own store (the precedents, what the model learned, its temperatures and its settings). A name is
+`^[a-z0-9][a-z0-9_.-]{0,62}$`. Bounds: 200 models, a spec of 64 KB and a dimension of 8192 (`E_SPEC_LIMIT`), 1,000
+cases a write, 64 KB a case.
+
+**One thread.** The kernel holds a model's precedents in memory and its SQLite connection belongs to the thread that
+opened it, so every call runs on one thread of Ada's own, one at a time, off the event loop. The eight models asked
+last stay open; another is opened again when asked.
+
+**What is here** is what the kernel does in one call:
+
+| Operation | Does |
+|---|---|
+| `models`, `model`, `create`, `delete` | The models listed; one, with its spec; one made from a spec the kernel checks (`E_SPEC`, with `path`: where it is wrong), version 1, empty; one deleted with every precedent |
+| `record`, `record_many` | A case, or up to 1,000, all or none: `{data, outcome?, outcomes?, ts?}`. A case whose key parts name one held already replaces it. A model whose settings say `refresh_every` learns again by itself as it crosses each multiple |
+| `grade`, `forget` | One output's outcome on a case recorded, added, replaced or taken away; a case removed |
+| `decide` | `{outcome, probabilities, expected_cost, ask, receipts}`, with the model, its version and the Ada version; `outputs` decides several named outputs at once (a union's branch not taken answers `applies: false`); `include: ["facts"]` adds the nearest fact tree; `clearance` (0 to 1) reads only what it may see |
+| `query`, `probabilities`, `facts` | The nearest precedents' vote; P(outcome), calibrated; the fact trees, best first |
+| `beam` | A chain of models, one model's outcome the next one's question |
+| `learn`, `calibrate` | The weights from the graded precedents (ten at least, with two outcomes), then the temperature; the temperature alone. Run to their end within the call |
+| `settings`, `configure` | Every lever as it stands; levers changed live (the kernel's `configure`: a learning lever moved relearns there and then), written into the spec's `settings` |
+| `spec` | The spec replaced where the stored cases read as they are: outputs, costs and asking, weights, security, the report, settings |
+
+A spec or settings change makes the model's next `version`, a number: the version before it is not kept.
+
+**What is not here** is what Ada Cloud did with its job queue, its version store and its plans. Each answers 501
+`E_ADA_NOT_HERE`, with `what` naming it, and nothing is made up in its place:
+
+- a model's kept versions, their notes and diffs, and a rollback to one (`…/versions`, `…/activate`);
+- a re-encode: a spec that changes what a stored case carries (the dimension, the seed, roles added or removed,
+  declared pairs) needs every case encoded again, so it is refused; make a new model and record the cases into it.
+  A role read another way (`numeric_config`, `text_encoding`, `key_part`) is 422 `E_SPEC_READING`, as it was;
+- an upgrade between Ada versions: one runs here, the kernel the image was built with, named by its release
+  (`ada-3-18` is kernel 3.18). `GET /v1/ada` lists it alone, and a model made with another `ada` is 422
+  `E_ADA_UNKNOWN`. A new kernel comes with a new image, and reads the stores as the kernel's own releases allow;
+- backtests, imports of a file, exports, and jobs kept to be read or cancelled (`GET /v1/jobs/{id}`): `learn` and
+  `calibrate` answer their job already finished, and a refusal is the call's own, never a failed job;
+- usage against a plan, and the cap on precedents: rrotor has neither;
+- `Idempotency-Key`: not kept, so a write sent twice is made twice (a case with key parts replaces itself);
+- the thread (`predict`, `lookback`), which the kernel has and no route here answers yet.
+
+**The API** is Ada Cloud's, path for path and shape for shape ([7](#7-the-api)), behind rrotor's own gate: the
+`glyphh` SDK works against a rrotor with `GLYPHH_ADA_URL` its address and `GLYPHH_API_KEY` a credential the gate
+takes (a runtime key, or the local token), and a test drives the real SDK against the real app
+(`tests/daemon/api/test_ada_sdk.py`). Refusals keep the contract's codes where it has one (`E_MODEL_MISSING`,
+`E_PRECEDENT_MISSING`, `E_SPEC`, `E_SPEC_LIMIT`, `E_SPEC_READING`, `E_NO_CHANGE`, `E_CONFLICT`, `E_INVALID`,
+`E_ADA_UNKNOWN`), so the SDK raises its typed errors; rrotor's own are `E_ADA` (a request it cannot read; 503 where
+no models are kept), `E_ADA_NOT_HERE` and `E_ADA_KERNEL` (anything else the kernel raised: 500, never a traceback).
+Every answer carries `Glyphh-Contract` and `Glyphh-Ada`. `POST /v1/runs` stays rrotor's own, a program's run: the
+SDK's 3.0 calls that went through it (`Model.call`, `record`, `query`, `facts`, `probabilities`, `learn`) do not
+reach Ada here.
+
+**Programs** ask with `ctx.ada` (`rrotor/ada.py`): `decide`, `query`, `probabilities`, `facts`, `beam`, `models`,
+`model` and `settings` with `"ada": "read"`; `record`, `record_many`, `grade`, `forget`, `learn`, `calibrate`,
+`create_model`, `delete_model`, `set_spec` and `settings(changes)` with `"ada": "write"`. Nothing of a model is in
+the sandbox: the worker asks the runner over its channel (`ada`, answered `ada_result`), and the runner checks the
+manifest again (`E_ADA_UNDECLARED`, `E_ADA_READONLY`), so a program cannot go around `ctx.ada`. A program reads with
+no more clearance than its run was called with, and a case it records says the program recorded it (a receipt's
+`author`; from the API, the sign-in's subject, else `api`).
+
+**Audit.** A write is an audit event with its model and counts, never a case, a spec or an outcome:
+`ada.model.create`, `ada.model.delete`, `ada.model.spec`, `ada.model.settings` (`model_version`), `ada.record`
+(`cases`, `added`, `replaced`, `precedents`), `ada.grade`, `ada.forget`, `ada.learn`, `ada.calibrate`. A program's
+write is one too, with its run, and a line in the run's log.
+
+**In a cluster** the models are node-local, as the graph is: they are not in the replicated log, so the head keeps
+them. A follower sends the API's Ada calls to its head, and every call of a program that names `ada` runs there
+([14](#14-the-cluster)).
 
 ## 9. Nothing is licensed
 
@@ -1567,9 +1704,9 @@ write to the head.
 - **Which calls write** (`manifest.py`): each function's `"writes"`, default the program's `data`. Every call of a
   program with `"data": true` runs on the head (`head_only`), whatever its functions say: its data folder never
   replicates; so does every call of a program that declares `secrets`, which only the head's vault holds
-  ([5.5](#55-secrets): node-local, a follower refuses to set one), and of one that names the graph, which only the
-  head keeps ([5.9](#59-the-graph)). A follower runs a `false` function of a program
-  without data, secrets or the graph itself, with `/files` mounted read-only
+  ([5.5](#55-secrets): node-local, a follower refuses to set one), and of one that names the graph or Ada, which only the
+  head keeps ([5.9](#59-the-graph), [8](#8-ada)). A follower runs a `false` function of a program
+  without data, secrets, the graph or Ada itself, with `/files` mounted read-only
   (`--ro-bind`, and Landlock read-only; `ctx.readonly` is true): a function marked `false` that writes fails
   `E_READ_ONLY`, naming it, and the folder is untouched.
 - **Forwarding** (`api/forward.py`, `cluster/node.py`): a writing call, a deploy, and continue, cancel, status and

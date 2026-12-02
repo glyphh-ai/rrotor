@@ -15,6 +15,7 @@ dependencies = [
     "opentelemetry-proto==1.45.1",
     "opentelemetry-exporter-otlp-proto-common==1.45.1",
     "z3-solver>=4.13",
+    "glyphh-kernel",
 ]
 
 [project.scripts]
@@ -29,6 +30,7 @@ dev = [
     "ruff>=0.9",
     "types-jsonschema>=4.23",
     "numpy>=1.24",
+    "glyphh",
 ]
 
 [build-system]
@@ -78,3 +80,7 @@ ignore = ["S603", "S607", "ASYNC109", "ASYNC240", "PT018"]
 "tests/**" = ["S101", "S105", "S106", "S108", "S311"]
 "examples/**/tests/**" = ["S101"]
 "programs/**/tests/**" = ["S101", "S105", "S106"]
+
+[tool.uv.sources]
+glyphh-kernel = { git = "https://github.com/glyphh-ai/glyphh", subdirectory = "kernel", rev = "5440ac7e8280f61db1906acbeeb0fefb9efef3d4" }
+glyphh = { git = "https://github.com/glyphh-ai/glyphh", subdirectory = "sdk/python", rev = "5440ac7e8280f61db1906acbeeb0fefb9efef3d4" }

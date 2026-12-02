@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import pytest
@@ -117,3 +118,56 @@ async def test_a_cli_signs_in_over_mcp(api):
     assert done["structuredContent"]["status"] == "done"
     missing = await tool(api, "cli_login", cli="nothing")
     assert missing["isError"] and missing["structuredContent"]["error"]["code"] == "E_PROGRAM_MISSING"
+
+
+async def deploy_agent(api: Api) -> None:
+    from tests.acp import AGENT
+
+    archive = tarball({"bin/tool": AGENT}, {"bin/tool": 0o755})
+    block = {"install": {"url": URL, "sha256": sha(archive)}, "home": True, "agent": {"args": ["--acp"]}}
+    await install_cli(api.services.programs, cli_manifest(cli=block), FakeFetch({URL: archive}))
+    api.services.config = dataclasses.replace(api.services.config, agent_sessions=True)  # its owner opened them
+
+
+async def test_a_caller_opens_no_session_with_an_agent_unless_the_owner_said_so(api):
+    await deploy_agent(api)
+    api.services.config = dataclasses.replace(api.services.config, agent_sessions=False)  # as it is by default
+    status, refused = await send(api, "POST", "/v1/clis/tool/agent", json={"prompt": "hello"})
+    assert (status, refused["error"]["code"]) == (403, "E_AGENT_SESSIONS") and "ctx.agent" in refused["error"][
+        "message"
+    ]
+    said = await tool(api, "agent_start", cli="tool", prompt="hello")
+    assert said["isError"] and said["structuredContent"]["error"]["code"] == "E_AGENT_SESSIONS"
+    assert api.services.runner.records.all() == []  # nothing ran
+
+
+async def test_a_cli_is_spoken_to_as_an_agent_over_rest(api):
+    await deploy_agent(api)
+    assert (await send(api, "GET", "/v1/clis"))[1]["clis"][0]["agent"] is True
+    status, said = await send(api, "POST", "/v1/clis/tool/agent", json={"prompt": "hello"})
+    assert (status, said["status"], said["data"]["reply"]) == (200, "needs_input", "You said: hello")
+    path = f"/v1/runs/{said['run_id']}/continue"
+    status, asked = await send(api, "POST", path, json={"answer": "write made.txt"})
+    assert (asked["status"], asked["data"]["options"][0]["id"]) == ("needs_approval", "yes")
+    status, wrote = await send(api, "POST", path, json={"answer": {"approved": True}})
+    assert wrote["data"]["tools"] == [{"title": "Write made.txt", "kind": "edit", "status": "completed"}]
+    status, done = await send(api, "POST", path, json={"answer": {"end": True}})
+    assert (done["status"], done["data"]["files"]["made.txt"]) == ("done", "made\n")
+    status, refused = await send(api, "POST", "/v1/clis/tool/agent", json={})
+    assert (status, refused["error"]["code"]) == (400, "E_INPUTS")
+    with pytest.raises(BadRequest, match=r"Send \{cli, prompt"):
+        await ops.cli_agent(api.services, {"prompt": "hello"})
+
+
+async def test_a_cli_is_spoken_to_as_an_agent_over_mcp(api):
+    await deploy_agent(api)
+    said = await tool(api, "agent_start", cli="tool", prompt="hello")
+    assert said["isError"] is False and said["structuredContent"]["data"]["reply"] == "You said: hello"
+    run_id = said["structuredContent"]["run_id"]
+    again = await tool(api, "agent_prompt", run_id=run_id, prompt="and again")
+    assert again["structuredContent"]["data"]["reply"] == "You said: and again"
+    ended = await tool(api, "agent_stop", run_id=run_id)
+    assert (ended["structuredContent"]["status"], ended["structuredContent"]["data"]["ended"]) == ("done", True)
+    late = await tool(api, "agent_prompt", run_id=run_id, prompt="still there?")
+    assert late["isError"] and late["structuredContent"]["error"]["code"] == "E_RUN_STATE"
+    assert (await tool(api, "agent_prompt", run_id=run_id))["isError"]  # a prompt is text

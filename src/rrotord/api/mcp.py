@@ -53,7 +53,12 @@ INSTRUCTIONS = (
     "every run to rules, outside the program: when a run ends, what the runtime observed of it is checked against "
     "the default ruleset and the program's own, and a run that breaks one is recorded (rules.broken). rules_show "
     "reads the rules, the facts a rule may bind and the runs that broke them; rules_set writes the default's or a "
-    "program's; rules_remove removes one."
+    "program's; rules_remove removes one. Ada models run here too: a model decides from precedents (cases recorded "
+    "with their outcomes, in the shape its spec gives them), with no LLM. ada_models lists them (with model, one "
+    "whole, with its spec); ada_model_create makes one from a spec; ada_record records cases with their outcomes; "
+    "ada_decide answers a case with the outcome, its probabilities, whether to ask a person and the precedents it "
+    'stands on; ada_model_delete deletes one. A program decides with ctx.ada when its glyphh.json says "ada": '
+    '"read", and records too with "ada": "write".'
 )
 # MCP 2026-07-28: these results carry ttlMs and cacheScope (a client's SDK refuses a resources/read without them);
 # never reused, since what they hold changes.
@@ -161,6 +166,17 @@ def graph_tool(op: str) -> Callable[[Services, dict[str, Any]], Awaitable[dict[s
     return handler
 
 
+def ada_tool(op: str) -> Callable[[Services, dict[str, Any]], Awaitable[dict[str, Any]]]:
+    async def handler(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+        return await ops.ada(s, op, args)
+
+    return handler
+
+
+async def ada_models(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.ada(s, "model" if args.get("model") else "models", args)
+
+
 async def clis_list(s: Services, _: dict[str, Any]) -> dict[str, Any]:
     return await ops.clis_list(s)
 
@@ -171,6 +187,18 @@ async def cli_run(s: Services, args: dict[str, Any]) -> dict[str, Any]:
 
 async def cli_login(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.cli_login(s, {"cli": ops.text_of(args, "cli")})
+
+
+async def agent_start(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.cli_agent(s, {**args, "cli": ops.text_of(args, "cli")})
+
+
+async def agent_prompt(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.resume(s, ops.run_id_of(args), ops.text_of(args, "prompt"))
+
+
+async def agent_stop(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.resume(s, ops.run_id_of(args), {"end": True})
 
 
 async def apps_list(s: Services, _: dict[str, Any]) -> dict[str, Any]:
@@ -358,6 +386,74 @@ GRAPH_TOOLS: tuple[Tool, ...] = (
         rules_remove,
     ),
 )
+CASE = {
+    "type": "object",
+    "properties": {
+        "data": {"type": "object"},
+        "outcome": {"type": "string"},
+        "outcomes": {"type": "object"},
+        "ts": {"type": "number"},
+    },
+    "required": ["data"],
+}
+ADA_TOOLS: tuple[Tool, ...] = (
+    Tool(
+        "ada_models",
+        "The Ada models this runtime keeps: each one's name, version and how many precedents it holds. With model, "
+        "that one whole, with its spec: the layers, segments and roles a case's data is shaped by, and its outputs. "
+        "Read a model's spec before recording to it or asking it.",
+        _obj({"model": {"type": "string"}}),
+        ada_models,
+        True,
+    ),
+    Tool(
+        "ada_model_create",
+        "Make an Ada model from its spec, checked by the kernel (E_SPEC names where it is wrong): name (lower-case "
+        'letters, digits, _ . -) and spec, {"name", "layers": [{"name", "segments": [{"name", "roles": [{"name", '
+        '"text_encoding": "bag_of_words"?, "numeric_config": {min_value, max_value, bin_width}?, "key_part"?}]}]}], '
+        '"outputs": {name: {"values": [...]}}?, "output": {"costs", "ask"}?, "settings"?}. A case\'s data has the '
+        "same shape by name: {layer: {segment: {role: value}}}. The model starts empty, at version 1.",
+        _obj({"name": {"type": "string"}, "spec": {"type": "object"}}, ["name", "spec"]),
+        ada_tool("create"),
+    ),
+    Tool(
+        "ada_record",
+        "Record cases to an Ada model as its precedents, all of them or none (1,000 a call at most): each {data, "
+        "outcome? (the default output's), outcomes? ({output: value}, for named outputs), ts?}. A case whose key "
+        "parts name one held already replaces it. Answers ids, added, replaced and precedents (how many it holds).",
+        _obj(
+            {"model": {"type": "string"}, "cases": {"type": "array", "items": CASE, "maxItems": 1000}},
+            ["model", "cases"],
+        ),
+        ada_tool("record_many"),
+    ),
+    Tool(
+        "ada_decide",
+        "Ask an Ada model about a case (no LLM: it decides from its precedents): the outcome of least expected "
+        "cost, its calibrated probabilities, ask (true: a person should decide, and the outcome is the best guess "
+        "to show them) and receipts (the precedents it stands on). output names one of the model's outputs, "
+        'outputs several at once; include ["facts"] adds the nearest fact tree; clearance (0 to 1) reads with less.',
+        _obj(
+            {
+                "model": {"type": "string"},
+                "data": {"type": "object"},
+                "output": {"type": "string"},
+                "outputs": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+                "include": {"type": "array", "items": {"type": "string", "enum": ["facts"]}},
+                "clearance": {"type": "number", "minimum": 0, "maximum": 1},
+            },
+            ["model", "data"],
+        ),
+        ada_tool("decide"),
+        True,
+    ),
+    Tool(
+        "ada_model_delete",
+        "Delete an Ada model and every precedent it holds. Not undone.",
+        _obj({"model": {"type": "string"}}, ["model"]),
+        ada_tool("delete"),
+    ),
+)
 RUN = _obj({"run_id": {"type": "string"}}, ["run_id"])
 SCHEDULE_ARGS = _obj({"program": {"type": "string"}, "name": {"type": "string"}}, ["program", "name"])
 FILES = {
@@ -384,7 +480,8 @@ TOOLS: tuple[Tool, ...] = (
         "the org), files (path to text or {base64} for a PDF or an image; 64 and 16 MiB at most), entry (default "
         "index.html, or the one file sent), and, when the page calls functions, functions ({name: {description, "
         "inputs}}) with program (the text of program.py; a function runs as the viewer, with their CLIs; graph: "
-        '"read" lets its functions read this runtime\'s graph with ctx.graph). The app '
+        '"read" lets its functions read this runtime\'s graph with ctx.graph, ada: "read" ask its Ada models with '
+        "ctx.ada). The app "
         "awaits the org's review in Glyphh (an admin or a reviewer approves it), then is served at the url answered. "
         "A new version of an approved app keeps the approved one serving until it is approved.",
         _obj(
@@ -402,6 +499,7 @@ TOOLS: tuple[Tool, ...] = (
                 "secrets": {"type": "array", "items": {"type": "string"}},
                 "clis": {"type": "array", "items": {"type": "string"}},
                 "graph": {"type": "string", "enum": ["read", "write"]},
+                "ada": {"type": "string", "enum": ["read", "write"]},
                 "limits": {"type": "object"},
             },
             ["name", "title", "files"],
@@ -570,7 +668,52 @@ TOOLS: tuple[Tool, ...] = (
         _obj({"cli": {"type": "string"}}, ["cli"]),
         cli_login,
     ),
+    Tool(
+        "agent_start",
+        "Only where this runtime's owner opened agents to callers (else E_AGENT_SESSIONS: here an agent is run by a "
+        "program, with ctx.agent, and a program is what to write). Open a session with a CLI as an agent (one whose "
+        "clis_list entry says agent: true), by the Agent Client Protocol: the agent runs in the sandbox, in a "
+        "working folder of its own (with files, if given: path to text, or {base64}) and your own HOME on the "
+        "rrotor (sign it in first with cli_login), and is sent prompt. "
+        "Answers needs_input when its turn ends, with data.reply (what it said), data.tools (each tool it used and "
+        "how it ended) and data.stop_reason: then agent_prompt sends the next prompt and agent_stop ends the "
+        "session. Answers needs_approval when the agent asks before using a tool (data.options are its choices): "
+        'program_continue with {"approved": true} or {"approved": false} (or {"option": "<an option\'s id>"}). '
+        "A session waits 15 minutes for its next prompt.",
+        _obj(
+            {
+                "cli": {"type": "string"},
+                "prompt": {"type": "string"},
+                "files": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "anyOf": [
+                            {"type": "string"},
+                            _obj({"base64": {"type": "string"}}, ["base64"]),
+                        ]
+                    },
+                },
+            },
+            ["cli", "prompt"],
+        ),
+        agent_start,
+    ),
+    Tool(
+        "agent_prompt",
+        "Send an agent's session its next prompt (the run_id agent_start answered): needs_input again with the "
+        "agent's reply to it, or needs_approval when it asks before using a tool.",
+        _obj({"run_id": {"type": "string"}, "prompt": {"type": "string"}}, ["run_id", "prompt"]),
+        agent_prompt,
+    ),
+    Tool(
+        "agent_stop",
+        "End an agent's session: the agent is stopped and the run answers done, with the files it made or changed "
+        "in its working folder.",
+        RUN,
+        agent_stop,
+    ),
     *GRAPH_TOOLS,
+    *ADA_TOOLS,
 )
 BY_NAME = {t.name: t for t in TOOLS}
 

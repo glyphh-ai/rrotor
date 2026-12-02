@@ -15,6 +15,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 import rrotor
+from rrotord.ada import Ada
 from rrotord.api.app import make
 from rrotord.api.routes import Services
 from rrotord.config import Config
@@ -77,6 +78,7 @@ def services(root: Path, sock: Path, local_token: str, fetch: Any = None) -> Ser
         parts=parts,
         vault=Vault(config.data),
         graph=Graph(config.data),
+        ada=Ada(config.data),
     )
     deployer = Deployer(
         programs,

@@ -6,7 +6,8 @@ each call in a sandbox, and answers over REST and MCP at its own address. You ru
 nodes, and no server it must call. With no server set (`RROTOR_SERVER`) it calls nobody and its callers use runtime
 keys; with a server of your own that speaks its link protocol, people can sign in through it too. It is added to an
 MCP client as a connector and called by apps with the `glyphh` SDKs (`glyphh-ai/glyphh`). Image:
-`ghcr.io/glyphh-ai/rrotor`. Ada models do not run here: they run in Ada Cloud, on the Glyphh server.
+`ghcr.io/glyphh-ai/rrotor`. Ada models run here too, kept on the runtime's own volume
+([8](docs/architecture.md#8-ada)).
 
 Everything about a program stays on the runtime: its code, its runs, its secrets, kept encrypted with the runtime's
 own key and read by the program as `ctx.secrets["NAME"]` ([architecture, 5.5](docs/architecture.md#55-secrets)), its
@@ -17,13 +18,34 @@ schedules, cron expressions in its manifest that the runtime fires itself
 A program can also be a **CLI** (`"kind": "cli"`, [5.7](docs/architecture.md#57-clis)): a command-line tool (the
 glyphh CLI, `gh`) installed at deploy from a pinned, checksummed release tarball, npm or PyPI package, or a binary in
 the image, and run one command at a time in the same sandbox, behind argument patterns, approvals, the vault and the
-egress proxy (`GET /v1/clis` and `POST /v1/clis/{name}/run`; MCP `clis_list` and `cli_run`). One-shot commands only:
-interactive sessions are not built yet. The image carries the vendors' agent CLIs (Claude Code, Codex, Gemini,
+egress proxy (`GET /v1/clis` and `POST /v1/clis/{name}/run`; MCP `clis_list` and `cli_run`). The image carries the vendors' agent CLIs (Claude Code, Codex, Gemini,
 Cursor, Grok, Copilot; pinned in `image/clis.json`), listed without a deploy, each signed in from the person's phone
 with `cli_login` (`POST /v1/clis/{name}/login`): it answers `needs_input` with the address to open, and
 `program_continue` types back the code the page shows; and the `glyphh` CLI with the Glyphh SDK, which every program
 imports without a `requirements.lock`. A program runs a CLI with `ctx.cli(name, args)` (its manifest's `clis`), in
 that CLI's own sandbox and signed-in HOME.
+
+**A program runs agents.** The program is what runs on rrotor; an agent is something a program uses, as it uses a
+CLI. `ctx.agent(name)` opens a session with a CLI that is an agent, by the
+[Agent Client Protocol](https://agentclientprotocol.com) (ACP): the vendor's CLI is started in its own ACP mode
+inside its sandbox and kept up across the turns (Gemini, Copilot and Cursor come ready: `"agent"` in a CLI's manifest
+names the arguments that start it), and the program's logic decides what it is asked and what is done with its
+answers:
+
+```python
+def start(ctx, inputs):                               # glyphh.json: "clis": ["gemini"]
+    agent = ctx.agent("gemini")                       # approve=True: a tool it asks permission for is allowed
+    draft = agent.prompt("Summarise notes.txt in three lines.", files={"notes.txt": inputs["notes"]})
+    if len(draft.reply) > 400:
+        draft = agent.prompt("Shorter.")              # the same session: it remembers
+    return Result.done({"summary": draft.reply, "tools": draft.tools, "files": agent.end()})
+```
+
+One interface for every vendor's agent, and each session a run of that CLI like any other: sandboxed, in the caller's
+signed-in HOME, audited, and held to the rules below. rrotor offers the agent no file system and no terminal of its
+own: its tools are its own, and the sandbox is what confines them. A caller does not open a session itself unless the
+rrotor's owner says so (`RROTOR_AGENT_SESSIONS=on`: then `agent_start`, `agent_prompt` and `agent_stop`, and
+`POST /v1/clis/{name}/agent`); one-shot commands (`cli_run`, `ctx.cli`) are as they were.
 
 A program can also be an **app** (`"kind": "app"`, [5.8](docs/architecture.md#58-apps)): what Claude made (a page,
 a dashboard, a Markdown document, a React page, a diagram, a deck or a design as a PDF or an image), published from
@@ -86,6 +108,57 @@ one), `rules_set` (checked first: rules that do not read or cannot all hold are 
 stays as it was) and `rules_remove`; the same over REST: `GET /v1/rules`, `PUT /v1/rules/{name}`,
 `DELETE /v1/rules/{name}`.
 
+## Ada models
+
+The rrotor keeps **Ada models** ([8](docs/architecture.md#8-ada)). An Ada model decides from precedents, with no
+LLM: cases recorded with their outcomes, in the shape its spec gives them, and a new case answered with the outcome,
+its calibrated probabilities, whether a person should decide instead (`ask`) and the precedents it stands on. The
+engine is Glyphh's kernel (`glyphh-kernel`, pure Python and numpy), and each model is a folder on the volume,
+`/data/ada/<name>/`: its spec and a SQLite file of its precedents. There is no other service, and no database to run.
+
+A program asks a model with `ctx.ada` when its manifest says `"ada": "read"`, and records to it with `"ada": "write"`:
+
+```python
+def start(ctx, inputs):                               # glyphh.json: "ada": "write"
+    ticket = {"ticket": {"body": {"plan": inputs["plan"], "text": inputs["text"]}}}
+    decided = ctx.ada.decide("tickets", ticket)       # {"outcome", "probabilities", "ask", "receipts", ...}
+    if decided["ask"]:                                # not sure enough: a person decides, the best guess shown
+        answer = ctx.needs_input(f"Refund or keep? Ada's guess: {decided['outcome']}", options=["refund", "keep"])
+        ctx.ada.record("tickets", ticket, outcome=answer)   # what they chose is a precedent from now on
+        return Result.done({"outcome": answer, "by": "person"})
+    return Result.done({"outcome": decided["outcome"], "by": "ada"})
+```
+
+Claude has the tools (`ada_models`, `ada_model_create`, `ada_record`, `ada_decide`, `ada_model_delete`), and the REST
+routes are the ones Ada Cloud answered, so the `glyphh` SDK works against a rrotor by its address and a credential
+its gate takes (a runtime key; on a local rrotor, the local token):
+
+```python
+import os
+from glyphh import Ada
+
+os.environ["GLYPHH_ADA_URL"] = "https://rrotor.example.com"   # this rrotor
+os.environ["GLYPHH_API_KEY"] = "<a runtime key>"
+
+ada = Ada()
+tickets = ada.create_model("tickets", spec)                   # POST /v1/models
+tickets.record_many(cases)                                    # POST /v1/models/tickets/record_many
+tickets.learn_job()                                           # the weights and the temperature, run to its end
+decision = ada.decide("tickets", ticket)                      # POST /v1/decide
+```
+
+Here from the SDK: `models`, `create_model`, `delete_model`, `decide`, `beam`, `ada.versions`, and a model's `info`,
+`spec`, `set_spec`, `settings`, `record_many`, `grade`, `forget`, `decide`, `learn_job`, `calibrate` and `delete`.
+Not here, each answered 501 `E_ADA_NOT_HERE`: a model's kept versions and a rollback (`versions`, `activate`),
+`upgrade` (one Ada version runs here: the kernel the image was built with), `backtest`, `import_file`, `export`, kept
+jobs (`job`, `cancel_job`: learn and calibrate answer their finished job at once) and `usage`. A spec is replaced in
+place only where the stored cases read as they are (outputs, costs, weights, security, settings); a change of the
+dimension, the seed, the roles or the declared pairs is 501 too: make a new model and record the cases into it. The
+SDK's 3.0 calls (`Model.call`, `record`, `query`, `facts`, `probabilities`, `learn`) go through `POST /v1/runs`,
+which is rrotor's own route for a program's run, so they do not reach Ada: use `record_many`, `decide` and
+`learn_job`. An `Idempotency-Key` is not kept: a write sent twice is made twice, unless the case's key parts name
+the same precedent.
+
 | Where | What |
 |---|---|
 | [`docs/architecture.md`](docs/architecture.md) | How it works: the modes, the sandbox, the API and MCP, the link, parts, the cluster, CI |
@@ -94,7 +167,7 @@ stays as it was) and `rules_remove`; the same over REST: `GET /v1/rules`, `PUT /
 | `examples/` | `daily_sales`, a program with its tests; `hubspot_pipeline`, a pipeline into the graph with its tests; `cli_gh` and `cli_glyphh`, CLIs' manifests (placeholder pins) |
 | `scripts/part.py` | Building and signing a part |
 | `deploy/` | The self-hosting packages |
-| `benchmarks/` | Ada (Ada Cloud's) measured against LLMs; kept here because other repos read it by path |
+| `benchmarks/` | Ada measured against LLMs; kept here because other repos read it by path |
 
 ## Develop
 
@@ -110,8 +183,8 @@ The sandbox's own tests run inside the image (`image/Dockerfile`, target `sandbo
 
 ## Benchmarks
 
-These measure Ada, which runs in Ada Cloud, not in rrotor; they stay in this repo because other repos read them by
-path.
+These measure Ada, the engine whose models a rrotor keeps ([8](docs/architecture.md#8-ada)). They were measured on
+Ada Cloud, before the models ran here, and stay in this repo because other repos read them by path.
 
 | | Ada alone | Best LLM alone | Ada in front of the LLM |
 |---|---|---|---|

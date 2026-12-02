@@ -19,6 +19,7 @@ from typing import Any, Protocol
 from aiohttp import web
 
 from rrotord import VERSION, apps
+from rrotord import ada as adas
 from rrotord import drain as drains
 from rrotord.access import Access
 from rrotord.aggregate import ClusterAudit
@@ -31,7 +32,7 @@ from rrotord.cluster.node import Cluster
 from rrotord.config import Config
 from rrotord.deploy import Deployer
 from rrotord.drain import Drain
-from rrotord.errors import BadRequest, Forbidden, NotFound, Unavailable
+from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, Unavailable
 from rrotord.introspect import Introspector
 from rrotord.link.credentials import Credentials
 from rrotord.parts import Parts
@@ -41,6 +42,26 @@ from rrotord.sandbox.probe import Layers
 from rrotord.scheduler import Scheduler
 
 BODY_MAX = 96 * 1024 * 1024  # a bundle in base64, with room
+# Ada's API (docs/architecture.md, 8): every answer says the contract it keeps and the Ada version here
+ADA_HEADERS = {"Glyphh-Contract": str(adas.CONTRACT), "Glyphh-Ada": adas.VERSION}
+# what Ada Cloud answered with its job queue and its plans, not built here: 501 E_ADA_NOT_HERE, naming it
+ADA_NOT_HERE = (
+    ("GET", "/v1/models/{model}/versions", "A model's kept versions"),
+    ("GET", "/v1/models/{model}/versions/{version}", "A model's kept versions"),
+    ("PATCH", "/v1/models/{model}/versions/{version}", "A model's kept versions"),
+    ("GET", "/v1/models/{model}/versions/{version}/diff", "A model's kept versions"),
+    ("POST", "/v1/models/{model}/versions/{version}/activate", "A rollback to an earlier version"),
+    ("POST", "/v1/models/{model}/upgrade", "An upgrade to another Ada version (one runs here)"),
+    ("POST", "/v1/models/{model}/backtest", "A backtest"),
+    ("POST", "/v1/models/{model}/imports", "An import of a file of cases (record them with record_many)"),
+    ("GET", "/v1/models/{model}/imports/{job}", "An import of a file of cases (record them with record_many)"),
+    ("POST", "/v1/models/{model}/export", "An export of a model"),
+    ("PUT", "/v1/uploads/{link}", "An import of a file of cases (record them with record_many)"),
+    ("GET", "/v1/downloads/{link}", "An export of a model"),
+    ("GET", "/v1/jobs/{job}", "A kept job (learn and calibrate answer their finished job at once)"),
+    ("POST", "/v1/jobs/{job}/cancel", "A kept job (learn and calibrate answer their finished job at once)"),
+    ("GET", "/v1/usage", "Usage against a plan (rrotor has no plans)"),
+)
 
 
 Handler = Callable[[web.Request], Awaitable[web.Response]]
@@ -196,6 +217,44 @@ def setup(app: web.Application, s: Services) -> None:
     async def rules_remove(request: web.Request) -> web.Response:
         return web.json_response(await ops.rules_remove(s, request.match_info["name"]))
 
+    def ada_said(data: Any, status: int = 200) -> web.Response:
+        """An answer of Ada's API, saying the contract it keeps and the Ada version here, as Ada Cloud's did."""
+        return web.json_response(data, status=status, headers=ADA_HEADERS)
+
+    def ada_op(op: str, status: int = 200, part: str | None = None) -> Handler:
+        """One operation of Ada (rrotord/ada.py): its arguments the body (none: nothing), with what the path names
+        (`model`, a precedent's `id`) over it. `part`: the one part of its answer the route answers."""
+
+        async def handler(request: web.Request) -> web.Response:
+            data = await body(request) if request.can_read_body else {}
+            done = await ops.ada(s, op, {**data, **request.match_info})
+            return ada_said(done if part is None else done[part], status)
+
+        return handler
+
+    async def ada_delete(request: web.Request) -> web.Response:
+        """A model and every precedent it holds, deleted: `confirm` repeats its name. Not undone."""
+        name = request.match_info["model"]
+        if request.query.get("confirm") != name:
+            raise Conflict(
+                "Confirm by sending the model's name as ?confirm=.", code="E_CONFLICT", reason="confirm", model=name
+            )
+        return ada_said(await ops.ada(s, "delete", {"model": name}))
+
+    def ada_job(kind: str) -> Handler:
+        async def handler(request: web.Request) -> web.Response:
+            return ada_said(await ops.ada_job(s, kind, request.match_info["model"]))
+
+        return handler
+
+    def ada_not_here(what: str) -> Handler:
+        """What Ada Cloud answered and this rrotor does not: 501 `E_ADA_NOT_HERE`, naming it."""
+
+        async def refused(_: web.Request) -> web.Response:
+            raise adas.not_here(what)
+
+        return refused
+
     async def schedules(_: web.Request) -> web.Response:
         return web.json_response(await ops.schedules(s))
 
@@ -224,6 +283,10 @@ def setup(app: web.Application, s: Services) -> None:
 
     async def cli_login(request: web.Request) -> web.Response:
         return web.json_response(await ops.cli_login(s, {"cli": request.match_info["name"]}))
+
+    async def cli_agent(request: web.Request) -> web.Response:
+        data = await body(request)
+        return web.json_response(await ops.cli_agent(s, {**data, "cli": request.match_info["name"]}))
 
     async def resume(request: web.Request) -> web.Response:
         data = await body(request)
@@ -367,6 +430,28 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_delete("/v1/programs/{name}/secrets/{secret}", secret_delete)
     app.router.add_get("/v1/graph", graph_schema)
     app.router.add_post("/v1/graph/{op}", graph_op)
+    app.router.add_get("/v1/ada", ada_op("versions"))
+    app.router.add_get("/v1/models", ada_op("models"))
+    app.router.add_post("/v1/models", ada_op("create", 201))
+    app.router.add_get("/v1/models/{model}", ada_op("model"))
+    app.router.add_delete("/v1/models/{model}", ada_delete)
+    app.router.add_put("/v1/models/{model}/spec", ada_op("spec"))
+    app.router.add_get("/v1/models/{model}/settings", ada_op("settings"))
+    app.router.add_patch("/v1/models/{model}/settings", ada_op("configure"))
+    app.router.add_post("/v1/models/{model}/record", ada_op("record"))
+    app.router.add_post("/v1/models/{model}/record_many", ada_op("record_many"))
+    app.router.add_post("/v1/models/{model}/grade", ada_op("grade"))
+    app.router.add_delete("/v1/models/{model}/precedents/{id}", ada_op("forget"))
+    app.router.add_post("/v1/models/{model}/decide", ada_op("decide"))
+    app.router.add_post("/v1/models/{model}/query", ada_op("query"))
+    app.router.add_post("/v1/models/{model}/probabilities", ada_op("probabilities"))
+    app.router.add_post("/v1/models/{model}/facts", ada_op("facts", part="facts"))
+    app.router.add_post("/v1/models/{model}/learn", ada_job("learn"))
+    app.router.add_post("/v1/models/{model}/calibrate", ada_job("calibrate"))
+    app.router.add_post("/v1/decide", ada_op("decide"))
+    app.router.add_post("/v1/beam", ada_op("beam"))
+    for method, path, what in ADA_NOT_HERE:
+        app.router.add_route(method, path, ada_not_here(what))
     app.router.add_get("/v1/rules", rules_show)
     app.router.add_put("/v1/rules/{name}", rules_set)
     app.router.add_delete("/v1/rules/{name}", rules_remove)
@@ -387,6 +472,7 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_get("/v1/clis", clis_list)
     app.router.add_post("/v1/clis/{name}/run", cli_run)
     app.router.add_post("/v1/clis/{name}/login", cli_login)
+    app.router.add_post("/v1/clis/{name}/agent", cli_agent)
     app.router.add_post("/v1/runs", call)
     app.router.add_post("/v1/runs/{run_id}/continue", resume)
     app.router.add_post("/v1/runs/{run_id}/cancel", cancel)

@@ -7,8 +7,12 @@ h = Harness(program, tmp_path, approvals={"start": {"write"}}, http=FakeHttp({"h
 # a SQLite database (ctx.db): database=tmp_path / "db.sqlite3"
 # CLIs (ctx.cli): clis={"claude": FakeCli("sent")} (stdout, a CliResult, or a function of (args, stdin));
 #   FakeCli(..., allow=[...], approvals=[...]) as the CLI's manifest has them; h.cli_calls lists what ran
+# agents (ctx.agent): clis={"gemini": FakeCli(agent="its reply")} (or a function of the prompt; made={path: text}
+#   for the files its session ends with); h.agent_calls lists each prompt sent
 # the graph (ctx.graph): graph=FakeGraph("write") (or "read"), kept in memory; h.graph.nodes and h.graph.edges
 #   hold what the program wrote; ctx.graph.reason answers what h.graph.reasoned says (no solver runs in tests)
+# Ada (ctx.ada): ada=FakeAda("write", models={"tickets": spec}) (or "read"); ctx.ada.decide answers what
+#   h.ada.decided says (no kernel runs in tests); h.ada.cases["tickets"] holds what the program recorded
 # the machine's folders the run is given (ctx.folders): folders=[{"path": str(tmp_path / "docs"), "access": "read"}]
 r = h.call("start", {"day": "2026-10-14"})   # Result needs_approval
 r = h.resume({"approved": True})               # Result done
@@ -22,6 +26,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from rrotor.ada import Ada
 from rrotor.ctx import CliResult, Ctx, RunState, Secrets
 from rrotor.graph import Graph
 from rrotor.http import Http, Response
@@ -83,10 +88,21 @@ CliAnswer = CliResult | str | Callable[[list[str], str | None], "CliResult | str
 
 class FakeCli:
     """A CLI as a program's ctx.cli meets it in tests: its answer (stdout of a command that exits 0, a CliResult, or a
-    function of the arguments and stdin), and the allow and approval patterns its manifest would have."""
+    function of the arguments and stdin), and the allow and approval patterns its manifest would have. With `agent`,
+    it is one spoken to as an agent (ctx.agent): `agent` is what it replies to a prompt (text, or a function of the
+    prompt), and `made` the files its session ends with."""
 
-    def __init__(self, answer: CliAnswer = "", *, allow: Iterable[str] = (), approvals: Iterable[str] = ()) -> None:
+    def __init__(
+        self,
+        answer: CliAnswer = "",
+        *,
+        allow: Iterable[str] = (),
+        approvals: Iterable[str] = (),
+        agent: str | Callable[[str], str] | None = None,
+        made: Mapping[str, str] | None = None,
+    ) -> None:
         self.answer, self.allow, self.approvals = answer, list(allow), list(approvals)
+        self.agent, self.made = agent, dict(made or {})
 
     def run(self, args: list[str], stdin: str | None) -> CliResult:
         got = self.answer(args, stdin) if callable(self.answer) else self.answer
@@ -236,6 +252,106 @@ class FakeGraph:
         return self.reasoned({k: v for k, v in ask.items() if k != "graph"})
 
 
+class _Refused(Exception):
+    """A call FakeAda refuses, as rrotor would: its code and why."""
+
+    def __init__(self, code: str, reason: str) -> None:
+        super().__init__(reason)
+        self.code, self.reason = code, reason
+
+
+class FakeAda:
+    """The rrotor's Ada models as a program's ctx.ada meets them in tests. No kernel runs here (the SDK is standard
+    library only), so nothing is decided: `ctx.ada.decide` answers what `decided` says of the question asked
+    (`{model, data, output?, outputs?, …}`), `ask` with no outcome unless the test sets it. `models` ({name: spec})
+    are the models there, and `cases` ({name: [case]}) hold what was recorded, each with the `id` it was answered
+    (`p1`, `p2`, …). Every other call (query, probabilities, facts, beam, settings, set_spec, learn, calibrate)
+    answers what `said[<its operation>]` says of its arguments, and fails E_ADA when the test set none. `access` is
+    the manifest's `ada`: "write", "read" or None."""
+
+    KEPT = ("models", "model", "create", "delete", "record", "record_many", "grade", "forget", "decide")
+
+    def __init__(self, access: str | None = "write", models: Mapping[str, Mapping[str, Any]] | None = None) -> None:
+        self.access = access
+        self.decided: Callable[[dict[str, Any]], dict[str, Any]] = lambda _: {
+            "outcome": None,
+            "expected_cost": None,
+            "probabilities": {},
+            "ask": True,
+            "receipts": [],
+        }
+        self.said: dict[str, Callable[[dict[str, Any]], Any]] = {}
+        self.models: dict[str, dict[str, Any]] = {name: dict(spec) for name, spec in (models or {}).items()}
+        self.cases: dict[str, list[dict[str, Any]]] = {name: [] for name in self.models}
+        self._recorded = 0
+
+    def ask(self, ask: dict[str, Any]) -> dict[str, Any]:
+        """One call of Ada, answered as rrotor answers the worker."""
+        op, args = str(ask["ada"]), dict(ask["args"])
+        try:
+            if op not in ("models", "create", "beam") and args.get("model") not in self.models:
+                raise _Refused("E_MODEL_MISSING", f"There is no model named {args.get('model')} here.")
+            handler = getattr(self, f"_{op}") if op in self.KEPT else self.said.get(op)
+            if handler is None:
+                raise _Refused("E_ADA", f"FakeAda has no answer for {op}: set said[{op!r}].")
+            return {"status": "done", "data": handler(args)}
+        except _Refused as err:
+            return {"status": "failed", "data": {"code": err.code, "reason": err.reason}}
+
+    def _shown(self, name: str) -> dict[str, Any]:
+        return {"name": name, "version": 1, "precedents": len(self.cases[name]), "ada": "fake"}
+
+    def _models(self, _: dict[str, Any]) -> dict[str, Any]:
+        return {"models": [self._shown(name) for name in sorted(self.models)]}
+
+    def _model(self, args: dict[str, Any]) -> dict[str, Any]:
+        return {**self._shown(args["model"]), "spec": self.models[args["model"]]}
+
+    def _create(self, args: dict[str, Any]) -> dict[str, Any]:
+        if args["name"] in self.models:
+            raise _Refused("E_CONFLICT", f"There is a model named {args['name']} here already.")
+        self.models[args["name"]], self.cases[args["name"]] = dict(args["spec"]), []
+        return self._model({"model": args["name"]})
+
+    def _delete(self, args: dict[str, Any]) -> dict[str, Any]:
+        del self.models[args["model"]], self.cases[args["model"]]
+        return {"name": args["model"], "deleted": True}
+
+    def _record_many(self, args: dict[str, Any]) -> dict[str, Any]:
+        held, ids = self.cases[args["model"]], []
+        for case in args["cases"]:
+            self._recorded += 1
+            ids.append(f"p{self._recorded}")
+            held.append({"id": ids[-1], "outcome": None, "outcomes": {}, **case})
+        return {"ids": ids, "added": len(ids), "replaced": 0, "precedents": len(held)}
+
+    def _record(self, args: dict[str, Any]) -> dict[str, Any]:
+        case = {k: v for k, v in args.items() if k != "model"}
+        done = self._record_many({"model": args["model"], "cases": [case]})
+        return {"id": done["ids"][0], "precedents": done["precedents"]}
+
+    def _case(self, args: dict[str, Any]) -> dict[str, Any]:
+        found = next((c for c in self.cases[args["model"]] if c["id"] == args["id"]), None)
+        if found is None:
+            raise _Refused("E_PRECEDENT_MISSING", f"no precedent {args['id']!r} here")
+        return found
+
+    def _grade(self, args: dict[str, Any]) -> dict[str, Any]:
+        case, output, value = self._case(args), args.get("output"), args.get("value")
+        if output is None:
+            case["outcome"] = value
+        else:
+            case["outcomes"] = {**case["outcomes"], output: value}
+        return {"id": case["id"], "output": output or "default", "value": value}
+
+    def _forget(self, args: dict[str, Any]) -> dict[str, Any]:
+        self.cases[args["model"]].remove(self._case(args))
+        return {"id": args["id"], "forgotten": True, "precedents": len(self.cases[args["model"]])}
+
+    def _decide(self, args: dict[str, Any]) -> dict[str, Any]:
+        return {**self.decided(args), "model": args["model"], "version": 1, "ada": "fake"}
+
+
 class Harness:
     """One run of a program module: `call`, then `resume` with each answer, as rrotor would."""
 
@@ -257,12 +373,15 @@ class Harness:
         clis: Mapping[str, FakeCli | None] | None = None,
         graph: FakeGraph | None = None,
         folders: Iterable[Mapping[str, str]] = (),
+        ada: FakeAda | None = None,
     ) -> None:
         self.program, self.files, self.database = program, files, database
+        self.ada = ada or FakeAda(None)  # ctx.ada: a manifest that names none refuses, as on rrotor
         self.folders = tuple(folders)  # ctx.folders: the machine's folders the run is given
         self.graph = graph or FakeGraph(None)  # ctx.graph: a manifest that names none refuses, as on rrotor
         self.clis = dict(clis or {})  # the CLIs the manifest names: None for one not on the rrotor
         self.cli_calls: list[tuple[str, list[str], str | None]] = []
+        self.agent_calls: list[tuple[str, str]] = []  # each prompt a program sent an agent: (the CLI, the prompt)
         self.secrets = Secrets(declared if declared is not None else (secrets or {}), secrets)
         self.data, self.clearance, self.caller = data, clearance, caller
         self.home = home if home is not None else Path(str(getattr(program, "__file__", "."))).parent
@@ -296,16 +415,29 @@ class Harness:
             caller=self.caller,
             secrets=self.secrets,
             database=self.database,
-            clis={k: {"allow": c.allow, "approvals": c.approvals} if c else None for k, c in self.clis.items()},
+            clis={
+                k: {"allow": c.allow, "approvals": c.approvals, "agent": c.agent is not None} if c else None
+                for k, c in self.clis.items()
+            },
             request=self._cli,
             graph=Graph(self.graph.access, self.graph.ask),
+            ada=Ada(self.ada.access, self.ada.ask),
             folders=self.folders,
         )
 
     def _cli(self, ask: dict[str, Any]) -> dict[str, Any]:
-        name, args, stdin = ask["cli"], list(ask["args"]), ask.get("stdin")
+        name = ask["cli"]
         fake = self.clis[name]
         assert fake is not None  # noqa: S101  (ctx.cli refuses a CLI that is not here first)
+        if "agent" in ask:  # ctx.agent: a prompt of a session, or its end
+            given = ask["agent"]
+            if given.get("end") is True:
+                return {"status": "done", "data": {"ended": True, "files": dict(fake.made)}, "run_id": given["session"]}
+            self.agent_calls.append((name, given["prompt"]))
+            reply = fake.agent(given["prompt"]) if callable(fake.agent) else fake.agent
+            said = {"reply": str(reply), "tools": [], "stop_reason": "end_turn"}
+            return {"status": "needs_input", "data": said, "run_id": given.get("session") or f"agent-{name}"}
+        args, stdin = list(ask["args"]), ask.get("stdin")
         self.cli_calls.append((name, args, stdin))
         return {"status": "done", "data": fake.run(args, stdin).to_json()}
 

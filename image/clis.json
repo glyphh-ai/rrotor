@@ -86,6 +86,7 @@
           "allow": ["-p *", "--prompt *", "* -p *", "* --prompt *", "mcp list", "--list-sessions", "--version", "--help"],
           "env": { "NO_BROWSER": "true", "NODE_NO_WARNINGS": "1", "GEMINI_API_KEY": "secret?:GEMINI_API_KEY" },
           "home": true,
+          "agent": { "args": ["--acp"] },
           "login": {
             "args": [],
             "signed_in": ".gemini/oauth_creds.json",
@@ -123,6 +124,7 @@
           "approvals": ["logout"],
           "env": { "NO_OPEN_BROWSER": "1", "CURSOR_API_KEY": "secret?:CURSOR_API_KEY" },
           "home": true,
+          "agent": { "args": ["acp"] },
           "login": { "args": ["login"], "paste": false }
         },
         "hosts": ["cursor.com", "*.cursor.com", "*.cursor.sh", "*.cursorapi.com"],
@@ -205,6 +207,7 @@
           "allow": ["-p *", "--prompt *", "* -p *", "* --prompt *", "version", "--version", "--help"],
           "env": { "COPILOT_AUTO_UPDATE": "false", "COPILOT_GITHUB_TOKEN": "secret?:COPILOT_GITHUB_TOKEN" },
           "home": true,
+          "agent": { "args": ["--acp"] },
           "login": { "args": ["login", "--device-code"], "paste": false }
         },
         "hosts": ["github.com", "api.github.com", "*.githubcopilot.com", "*.githubusercontent.com"],
