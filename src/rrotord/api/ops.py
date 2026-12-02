@@ -21,7 +21,7 @@ from rrotord import rules as rulesets
 from rrotord.api import forward
 from rrotord.audit import current
 from rrotord.cluster.transport import ClusterError
-from rrotord.errors import BadRequest, Forbidden, RrotorError, Unavailable
+from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, RrotorError, Unavailable
 from rrotord.programs import Version
 from rrotord.runner.record import Run
 from rrotord.scheduler import Scheduler
@@ -103,6 +103,120 @@ async def deploy(s: Services, data: dict[str, Any]) -> dict[str, Any]:
     if s.report is not None:
         await s.report(version, source)
     return version.to_json()
+
+
+def carried(s: Services, found: Version) -> bool:
+    """Whether a version is a built-in the image still carries: one rrotord deploys again at every start."""
+    folder = s.config.builtin_clis if found.manifest.kind == "cli" else s.config.builtin_programs
+    return found.builtin is not None and (folder / found.program / "glyphh.json").is_file()
+
+
+def unended(s: Services, name: str, version: int | None = None) -> None:
+    """Refused while a run of the program (of that version, when one is named) has not ended: running, or waiting
+    for an input or an approval."""
+    runs = [r.id for r in s.runner.records.all() if r.program == name and not r.final and version in (None, r.version)]
+    if runs:
+        raise Conflict(
+            f"{name} has {len(runs)} run{'s' if len(runs) > 1 else ''} that {'have' if len(runs) > 1 else 'has'} "
+            "not ended (running, or waiting for an answer): cancel or finish them first.",
+            code="E_PROGRAM_BUSY",
+            program=name,
+            runs=runs[:20],
+        )
+
+
+async def removal(s: Services, name: str) -> dict[str, Any]:
+    """A program gone whole, with what is its alone: every version, its files and its data, a CLI's install and the
+    homes signed in to it, its secrets, its schedules' state, its own ruleset and, for an app, the catalogue's word
+    on it. Refused (409) for a built-in the image carries (`E_PROGRAM_BUILTIN`: it would be deployed again at the
+    next start), a CLI another program names (`E_PROGRAM_IN_USE`), and while a run of it has not ended
+    (`E_PROGRAM_BUSY`). Its runs' records and audit events stay, and so does what it wrote to the graph and to Ada
+    models. Not undone."""
+    if name not in s.programs.names():
+        raise NotFound(f"This rrotor has no program {name}.", code="E_PROGRAM_MISSING", program=name)
+    active, versions = s.programs.active(name), s.programs.versions(name)
+    if active is not None and carried(s, active):
+        raise Conflict(
+            f"{name} is built in: the image carries it, and rrotor would deploy it again at its next start.",
+            code="E_PROGRAM_BUILTIN",
+            program=name,
+        )
+    others = [(n, s.programs.active(n)) for n in s.programs.names() if n != name]
+    users = sorted(n for n, v in others if v is not None and name in v.manifest.clis)
+    if users:
+        raise Conflict(
+            f"{name} is a CLI {', '.join(users)} runs: remove {'them' if len(users) > 1 else 'it'} first.",
+            code="E_PROGRAM_IN_USE",
+            program=name,
+            programs=users,
+        )
+    unended(s, name)
+    shown = active or (versions[-1] if versions else None)
+    kept = {k: sum(p.is_file() for p in folder.rglob("*")) for k, folder in _folders(s, name).items()}
+    schedules = s.scheduler.forget(name) if s.scheduler is not None else 0
+    secrets = s.runner.vault.drop(name) if s.runner.vault is not None else 0
+    ruleset = 0
+    if s.runner.graph is not None:
+        ruleset = (await s.runner.graph.call("delete", {"nodes": [{"type": graphs.RULESET, "key": name}]}))["nodes"]
+    if s.catalogue is not None:
+        s.catalogue.forget(name)
+    gone = s.programs.drop(name)
+    return {
+        "program": name,
+        "kind": shown.manifest.kind if shown is not None else "program",
+        "removed": True,
+        "versions": [v.version for v in gone],
+        **kept,
+        "secrets": secrets,
+        "schedules": schedules,
+        "ruleset": ruleset == 1,
+        "kept": "Its runs' records and audit events, and what it wrote to the graph and to Ada models.",
+    }
+
+
+def _folders(s: Services, name: str) -> dict[str, Path]:
+    return {"files": s.programs.files(name), "data": s.programs.data(name)}
+
+
+def version_removal(s: Services, name: str, version: Any) -> dict[str, Any]:
+    """One version of a program gone: not the active one (`E_VERSION_ACTIVE`: deploy another first, or remove the
+    program), and not one a run that has not ended is on."""
+    if isinstance(version, str) and version.isdigit():
+        version = int(version)
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise BadRequest("version is a version's number.", code="E_INPUTS")
+    found, active = s.programs.get(name, version), s.programs.active(name)
+    if active is not None and active.commit_sha == found.commit_sha:
+        raise Conflict(
+            f"Version {version} of {name} is the active one: deploy another first, or remove the program.",
+            code="E_VERSION_ACTIVE",
+            program=name,
+            version=version,
+        )
+    unended(s, name, version)
+    s.programs.remove(found)
+    return {**found.to_json(), "removed": True}
+
+
+async def program_remove(s: Services, name: str, version: Any = None) -> dict[str, Any]:
+    """A program removed from this rrotor (a CLI or an app is one too), or one version of it; an audit event
+    `program.remove` either way, a refusal too. A follower sends it to its head, and the head's removal reaches
+    every node as a deploy does."""
+    if forward.follower(s):
+        return await forward.relayed(s, "program_remove", {"program": name, "version": version})
+    term = forward.leading(s)
+    try:
+        done = await removal(s, name) if version is None else version_removal(s, name, version)
+    except RrotorError as err:
+        if s.audit is not None:
+            outcome = {"status": "refused", "code": err.code}
+            s.audit.emit("program.remove", program=name, version=version, outcome=outcome)
+        raise
+    if s.audit is not None:
+        versions = done.get("versions", [done.get("version")])
+        s.audit.emit("program.remove", program=name, versions=versions, outcome={"status": "done", "code": None})
+    await forward.committed(s, term)
+    return done
 
 
 async def app_publish(s: Services, data: dict[str, Any]) -> dict[str, Any]:

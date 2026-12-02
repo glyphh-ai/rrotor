@@ -15,6 +15,14 @@ schedules, cron expressions in its manifest that the runtime fires itself
 ([5.6](docs/architecture.md#56-schedules)), and its SQLite database, a file in its data folder read as `ctx.db`
 ([5.3](docs/architecture.md#53-the-sdk-rrotor)).
 
+A program is removed by its name (`program_remove`, `DELETE /v1/programs/{name}?confirm={name}`), and a CLI or an
+app the same way, with all that is its alone: its versions, its files and data, its secrets, its schedules and its
+own ruleset; the answer says what went. Its runs' records and audit events stay, and so does what it wrote to the
+graph and to Ada models. A built-in the image carries, a CLI another program names and a program with a run that
+has not ended are not removed, each refused by its own code
+([architecture, 2.2](docs/architecture.md#22-build-deploy-and-call)). A built-in the image no longer carries is
+removed at the next start.
+
 A program can also be a **CLI** (`"kind": "cli"`, [5.7](docs/architecture.md#57-clis)): a command-line tool (the
 glyphh CLI, `gh`) installed at deploy from a pinned, checksummed release tarball, npm or PyPI package, or a binary in
 the image, and run one command at a time in the same sandbox, behind argument patterns, approvals, the vault and the

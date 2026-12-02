@@ -153,6 +153,16 @@ class Programs:
         if self.on_change is not None:
             self.on_change("remove", found)
 
+    def drop(self, name: str) -> list[Version]:
+        """A program gone whole (a CLI or an app too): every version removed, each told as `remove` is (so a
+        cluster's followers lose them too), then its folder with all it kept there: its files, its data, a CLI's
+        install and the homes signed in to it. Answers the versions it had."""
+        gone = self.versions(name)
+        for found in gone:
+            self.remove(found)
+        shutil.rmtree(self.root / name, ignore_errors=True)
+        return gone
+
     def deployed(self) -> list[dict[str, Any]]:
         """The active version of each program, for the link's hello (not the built-in CLIs: the image's own)."""
         return [

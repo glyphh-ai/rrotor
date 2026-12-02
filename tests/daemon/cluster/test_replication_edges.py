@@ -90,6 +90,11 @@ async def test_an_entry_an_earlier_release_logged_names_its_program_model_and_st
     assert r.programs.names() == ["old"]
     assert await applied(r, append(0, [entry(1, "remove", model="old", commit_sha="c" * 40)], 1)) == 1
     assert r.programs.by_sha("old", "c" * 40) is None and r.failure is None
+    assert r.programs.names() == [] and not r.programs.folder("old").exists()  # its last version: the program is gone
+    install(r.programs, manifest("two"), "def start(ctx, inputs): pass\n", sha="d" * 40)
+    install(r.programs, manifest("two"), "def start(ctx, inputs): pass\n", sha="e" * 40, version=2)
+    assert await applied(r, append(1, [entry(2, "remove", program="two", commit_sha="d" * 40)], 2)) == 2
+    assert [v.version for v in r.programs.versions("two")] == [2]  # another version left: the program stays
 
 
 async def test_a_follower_behind_its_head_for_long_is_not_ready(tmp_path):
@@ -140,6 +145,7 @@ def tar_of(members: dict[str, bytes]) -> bytes:
 async def test_a_snapshot_that_is_not_one_is_refused_and_one_that_is_replaces_what_the_follower_had(tmp_path):
     r = follower(tmp_path)
     install(r.programs, manifest("old"), "def start(ctx, inputs): pass\n", sha="c" * 40)
+    install(r.programs, manifest("removed"), "def start(ctx, inputs): pass\n", sha="d" * 40)
     sent: dict[str, bytes] = {}
 
     async def fetch(path: str, dest: Path) -> dict[str, str]:
@@ -169,6 +175,7 @@ async def test_a_snapshot_that_is_not_one_is_refused_and_one_that_is_replaces_wh
     got = await r.install(asked)
     assert (got["accepted"], got["match"], got["applied_seq"]) == (True, 7, 7)
     assert r.programs.versions("old") == [] and r.log.last == 7 and r.log.term_at(7) == 2 and r.current()
+    assert r.programs.names() == ["old"]  # a program the head no longer holds is gone here too
     assert r.raft.commit == 5  # what the head had committed: the rest of the snapshot is not known committed
     stale = await r.install({"term": 1, "head": "h", "commit_seq": 0})
     assert (stale["accepted"], stale["term"]) == (False, 2)

@@ -143,3 +143,55 @@ async def test_the_daemon_deploys_the_image_programs_at_boot_after_the_clis(tmp_
     assert "built-in program deployed" in caplog.text
     assert await daemon(dataclasses.replace(c, builtin_programs=tmp_path / "none")).install_builtin_programs() == []
     assert await daemon(dataclasses.replace(c, builtin_programs=PROGRAMS)).install_builtin_programs() == []  # the same
+
+
+async def test_a_builtin_the_image_no_longer_carries_is_retired_at_the_next_start(tmp_path, short_dir, caplog):
+    clis, image = tmp_path / "clis", tmp_path / "image"
+    builtin_folder(clis, "claude")
+    builtin_folder(clis, "oldcli")
+    naming_a_cli(image)
+    naming_a_cli(image, "dropped")
+    c = Config(
+        tmp_path / "data",
+        "local",
+        "http://127.0.0.1:1",
+        0,
+        0,
+        None,
+        Path(rrotor.__file__).parent,
+        short_dir,
+        builtin_clis=clis,
+        builtin_programs=image,
+    )
+    first = daemon(c)
+    await first.install_builtin_clis()
+    assert await first.install_builtin_programs() == ["claude_user v1", "dropped v1"]
+    install(first.runner.programs, manifest("mine"), "def start(ctx, inputs):\n    pass\n", sha="e" * 40)
+    assert first.runner.vault is not None
+    first.runner.vault.set("dropped", "TOKEN", "kept for it")
+    assert await first.retire_builtins() == []  # the image carries them all
+    # the next image carries neither `dropped` nor `oldcli`, nor `claude`, which a built-in program still names
+    for gone in (image / "dropped", clis / "oldcli", clis / "claude"):
+        shutil.rmtree(gone)
+    second = daemon(c)
+    with caplog.at_level("WARNING", logger="rrotor"):
+        assert await second.retire_builtins() == ["dropped", "oldcli"]
+    assert "a built-in the image no longer carries was not retired" in caplog.text  # claude: claude_user runs it
+    assert second.runner.programs.names() == ["claude", "claude_user", "mine"]
+    assert second.runner.vault is not None and second.runner.vault.names("dropped") == []
+    events = second.audit.query({"kind": "program.remove"})["events"]
+    assert [(e["program"], e["retired"], e["versions"]) for e in reversed(events)] == [
+        ("dropped", True, [1]),
+        ("oldcli", True, [1]),
+    ]
+    # with no image at all (its folders are not there) nothing is retired; and a start says what it retired
+    nowhere = dataclasses.replace(c, builtin_clis=tmp_path / "none", builtin_programs=tmp_path / "none")
+    assert await daemon(nowhere).retire_builtins() == []
+    shutil.rmtree(image / "claude_user")
+    stop = asyncio.Event()
+    stop.set()
+    with caplog.at_level("INFO", logger="rrotor"):
+        await daemon(c).serve(stop)
+    assert "built-in retired: the image no longer carries it" in caplog.text
+    assert second.runner.programs.names() == ["claude", "mine"]  # claude goes at the start after that one
+    await second.runner.shutdown()

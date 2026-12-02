@@ -53,6 +53,11 @@ class Catalogue:
     def get(self, program: str) -> dict[str, Any] | None:
         return self.entries.get(program)
 
+    def forget(self, program: str) -> None:
+        """An app removed here: the catalogue's word on it is not kept (a welcome's list says it again if it holds)."""
+        if self.entries.pop(program, None) is not None:
+            self._save()
+
     def state(self, program: str, version: int) -> str:
         """The catalogue's word on this version of the app: its state when it is the reviewed version, `draft` when a
         newer version than the reviewed one, `unknown` when the catalogue has not spoken (or the link is off)."""
