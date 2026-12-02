@@ -11,6 +11,8 @@ rrotor keeps the models: the calls here ask it over the run's own channel, and n
     ctx.ada.record_many("tickets", [{"data": ..., "outcome": ...}, ...])
     ctx.ada.models(); ctx.ada.model("tickets")               # what is here; one, with its spec
     ctx.ada.create_model("tickets", spec); ctx.ada.learn("tickets"); ctx.ada.delete_model("tickets")
+    ctx.ada.versions("tickets"); ctx.ada.activate("tickets", 1)   # every kept version; one made active again
+    ctx.ada.backtest("tickets", [{"settings": {"k": 5}}])         # candidates scored on held-out precedents
 """
 
 from __future__ import annotations
@@ -23,7 +25,23 @@ from rrotor.graph import batches, plain
 
 Ask = Callable[[dict[str, Any]], dict[str, Any]]  # one call of Ada, done by rrotor: its Result as JSON
 WRITES = frozenset(
-    {"create", "delete", "spec", "configure", "record", "record_many", "grade", "forget", "learn", "calibrate"}
+    {
+        "create",
+        "delete",
+        "spec",
+        "configure",
+        "activate",
+        "note",
+        "record",
+        "record_many",
+        "grade",
+        "forget",
+        "learn",
+        "calibrate",
+        "start",
+        "cancel",
+        "upload",
+    }
 )
 
 
@@ -78,10 +96,20 @@ class Ada:
         return gone
 
     def set_spec(self, model: str, spec: Mapping[str, Any], note: str | None = None) -> dict[str, Any]:
-        """The model's spec replaced, where its stored cases read as they are under the new one (outputs, costs,
-        weights, security, settings): `{version, active, job}`. A role read another way is `E_SPEC_READING`; a change
-        of what a stored case carries is not built here (`E_ADA_NOT_HERE`)."""
+        """The model's spec replaced, a new version: `{version, active, job}`. Where its stored cases read as they
+        are under the new one (outputs, costs, weights, security, settings) it is active at once; a change of what a
+        stored case carries (the dimension, the seed, roles, declared pairs) is active once `job` has encoded every
+        case again. A role read another way is `E_SPEC_READING`."""
         made: dict[str, Any] = self._call("spec", model=model, spec=dict(spec), note=note)
+        return made
+
+    def versions(self, model: str) -> list[dict[str, Any]]:
+        """The model's kept versions, oldest first: each `{version, active, note, made_by, made_at, ada, kernel}`."""
+        return list(self._call("history", model=model)["versions"])
+
+    def activate(self, model: str, version: int) -> dict[str, Any]:
+        """A kept version made the active one again (a rollback): `{version, active, job}`, as `set_spec`."""
+        made: dict[str, Any] = self._call("activate", model=model, version=version)
         return made
 
     def settings(self, model: str, changes: Mapping[str, Any] | None = None, note: str | None = None) -> dict[str, Any]:
@@ -145,6 +173,30 @@ class Ada:
         """The temperature alone fitted, so the probabilities mean what they say: `{precedents, sampled, tau}`."""
         done: dict[str, Any] = self._call("calibrate", model=model)
         return done
+
+    def backtest(
+        self,
+        model: str,
+        candidates: Sequence[Mapping[str, Any]] = (),
+        *,
+        holdout: Mapping[str, Any] | None = None,
+        output: str | None = None,
+        clearance: float | None = None,
+    ) -> dict[str, Any]:
+        """The active version and up to ten candidates (`{settings}`, `{spec_version}` or `{spec}`, each with an
+        optional `name`) scored on the model's own held-out precedents (`holdout`: `{newest: n}`, 200 by default,
+        or `{fraction, seed}`), each learned on the rest; the live model is not touched. Answers `{active,
+        candidates, held_out, trained, version, output, ada}`: per run its accuracy, log-loss, cost, ask rate,
+        coverage, calibration error and mistakes, and each candidate's `change` against the active."""
+        scored: dict[str, Any] = self._call(
+            "backtest",
+            model=model,
+            candidates=[dict(c) for c in candidates],
+            holdout=None if holdout is None else dict(holdout),
+            output=output,
+            clearance=clearance,
+        )
+        return scored
 
     # asking
 

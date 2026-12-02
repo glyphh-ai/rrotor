@@ -18,7 +18,7 @@ from typing import Any, Protocol
 
 from aiohttp import web
 
-from rrotord import VERSION, apps
+from rrotord import VERSION, apps, jobs
 from rrotord import ada as adas
 from rrotord import drain as drains
 from rrotord.access import Access
@@ -44,24 +44,7 @@ from rrotord.scheduler import Scheduler
 BODY_MAX = 96 * 1024 * 1024  # a bundle in base64, with room
 # Ada's API (docs/architecture.md, 8): every answer says the contract it keeps and the Ada version here
 ADA_HEADERS = {"Glyphh-Contract": str(adas.CONTRACT), "Glyphh-Ada": adas.VERSION}
-# what Ada Cloud answered with its job queue and its plans, not built here: 501 E_ADA_NOT_HERE, naming it
-ADA_NOT_HERE = (
-    ("GET", "/v1/models/{model}/versions", "A model's kept versions"),
-    ("GET", "/v1/models/{model}/versions/{version}", "A model's kept versions"),
-    ("PATCH", "/v1/models/{model}/versions/{version}", "A model's kept versions"),
-    ("GET", "/v1/models/{model}/versions/{version}/diff", "A model's kept versions"),
-    ("POST", "/v1/models/{model}/versions/{version}/activate", "A rollback to an earlier version"),
-    ("POST", "/v1/models/{model}/upgrade", "An upgrade to another Ada version (one runs here)"),
-    ("POST", "/v1/models/{model}/backtest", "A backtest"),
-    ("POST", "/v1/models/{model}/imports", "An import of a file of cases (record them with record_many)"),
-    ("GET", "/v1/models/{model}/imports/{job}", "An import of a file of cases (record them with record_many)"),
-    ("POST", "/v1/models/{model}/export", "An export of a model"),
-    ("PUT", "/v1/uploads/{link}", "An import of a file of cases (record them with record_many)"),
-    ("GET", "/v1/downloads/{link}", "An export of a model"),
-    ("GET", "/v1/jobs/{job}", "A kept job (learn and calibrate answer their finished job at once)"),
-    ("POST", "/v1/jobs/{job}/cancel", "A kept job (learn and calibrate answer their finished job at once)"),
-    ("GET", "/v1/usage", "Usage against a plan (rrotor has no plans)"),
-)
+DOWNLOADS = {"zip": "application/zip", "sqlite3": "application/vnd.sqlite3"}  # an export's file, by its ending
 
 
 Handler = Callable[[web.Request], Awaitable[web.Response]]
@@ -223,12 +206,14 @@ def setup(app: web.Application, s: Services) -> None:
 
     def ada_op(op: str, status: int = 200, part: str | None = None) -> Handler:
         """One operation of Ada (rrotord/ada.py): its arguments the body (none: nothing), with what the path names
-        (`model`, a precedent's `id`) over it. `part`: the one part of its answer the route answers."""
+        (`model`, a precedent's `id`, a `version`, a `job`) and the query over it. `part`: the one part of its
+        answer the route answers. A change that answers its job (a re-encode) is 202."""
 
         async def handler(request: web.Request) -> web.Response:
-            data = await body(request) if request.can_read_body else {}
-            done = await ops.ada(s, op, {**data, **request.match_info})
-            return ada_said(done if part is None else done[part], status)
+            data = await body(request) if request.body_exists else {}
+            done = await ops.ada(s, op, {**data, **request.query, **request.match_info})
+            started = isinstance(done.get("job"), dict)
+            return ada_said(done if part is None else done[part], 202 if started else status)
 
         return handler
 
@@ -242,18 +227,37 @@ def setup(app: web.Application, s: Services) -> None:
         return ada_said(await ops.ada(s, "delete", {"model": name}))
 
     def ada_job(kind: str) -> Handler:
+        """A job of a model started (learn, calibrate, backtest, export, import), its arguments the body: 202, the
+        job, to be asked about at `/v1/jobs/{id}`."""
+
         async def handler(request: web.Request) -> web.Response:
-            return ada_said(await ops.ada_job(s, kind, request.match_info["model"]))
+            data = await body(request) if request.body_exists else {}
+            return ada_said(await ops.ada_job(s, kind, request.match_info["model"], data), 202)
 
         return handler
 
-    def ada_not_here(what: str) -> Handler:
-        """What Ada Cloud answered and this rrotor does not: 501 `E_ADA_NOT_HERE`, naming it."""
+    async def ada_import(request: web.Request) -> web.Response:
+        """An import by its model and its job's id: the job (404 when it is another model's)."""
+        job = await ops.ada(s, "job", {"job": request.match_info["job"]})
+        if job["model"] != request.match_info["model"]:
+            raise jobs.missing(job["id"])
+        return ada_said(job)
 
-        async def refused(_: web.Request) -> web.Response:
-            raise adas.not_here(what)
+    async def ada_upload(request: web.Request) -> web.Response:
+        """An import's file, sent to its upload link (the link is the credential: rrotord/api/gate.py), which is
+        checked before a byte of the file is read."""
+        link = request.match_info["link"]
+        await ops.ada(s, "link", {"link": link})
+        sent = base64.b64encode(await request.read()).decode()
+        return ada_said(await ops.ada(s, "upload", {"link": link, "content": sent}), 202)
 
-        return refused
+    async def ada_download(request: web.Request) -> web.Response:
+        """A done export's file, by its download link (the link is the credential)."""
+        found = await ops.ada(s, "download", {"link": request.match_info["link"]})
+        name = found["filename"]
+        headers = {"Content-Disposition": f'attachment; filename="{name}"', **ADA_HEADERS}
+        kind = DOWNLOADS[name.rsplit(".", 1)[-1]]
+        return web.Response(body=base64.b64decode(found["content"]), content_type=kind, headers=headers)
 
     async def schedules(_: web.Request) -> web.Response:
         return web.json_response(await ops.schedules(s))
@@ -272,7 +276,12 @@ def setup(app: web.Application, s: Services) -> None:
         return handler
 
     async def call(request: web.Request) -> web.Response:
-        return web.json_response(await ops.call(s, await body(request)))
+        """A run of a program's function; a body that names a `model` and no `program` is the glyphh SDK's (a
+        function of an Ada model, `ops.ada_run`)."""
+        data = await body(request)
+        if "model" in data and "program" not in data:
+            return ada_said(await ops.ada_run(s, data))
+        return web.json_response(await ops.call(s, data))
 
     async def clis_list(_: web.Request) -> web.Response:
         return web.json_response(await ops.clis_list(s))
@@ -446,12 +455,25 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_post("/v1/models/{model}/query", ada_op("query"))
     app.router.add_post("/v1/models/{model}/probabilities", ada_op("probabilities"))
     app.router.add_post("/v1/models/{model}/facts", ada_op("facts", part="facts"))
+    app.router.add_get("/v1/models/{model}/versions", ada_op("history"))
+    app.router.add_get("/v1/models/{model}/versions/{version}", ada_op("version"))
+    app.router.add_patch("/v1/models/{model}/versions/{version}", ada_op("note"))
+    app.router.add_get("/v1/models/{model}/versions/{version}/diff", ada_op("diff"))
+    app.router.add_post("/v1/models/{model}/versions/{version}/activate", ada_op("activate"))
+    app.router.add_post("/v1/models/{model}/upgrade", ada_op("upgrade"))
     app.router.add_post("/v1/models/{model}/learn", ada_job("learn"))
     app.router.add_post("/v1/models/{model}/calibrate", ada_job("calibrate"))
+    app.router.add_post("/v1/models/{model}/backtest", ada_job("backtest"))
+    app.router.add_post("/v1/models/{model}/export", ada_job("export"))
+    app.router.add_post("/v1/models/{model}/imports", ada_job("import"))
+    app.router.add_get("/v1/models/{model}/imports/{job}", ada_import)
+    app.router.add_put("/v1/uploads/{link}", ada_upload)
+    app.router.add_get("/v1/downloads/{link}", ada_download)
+    app.router.add_get("/v1/jobs/{job}", ada_op("job"))
+    app.router.add_post("/v1/jobs/{job}/cancel", ada_op("cancel"))
+    app.router.add_get("/v1/usage", ada_op("usage"))
     app.router.add_post("/v1/decide", ada_op("decide"))
     app.router.add_post("/v1/beam", ada_op("beam"))
-    for method, path, what in ADA_NOT_HERE:
-        app.router.add_route(method, path, ada_not_here(what))
     app.router.add_get("/v1/rules", rules_show)
     app.router.add_put("/v1/rules/{name}", rules_set)
     app.router.add_delete("/v1/rules/{name}", rules_remove)

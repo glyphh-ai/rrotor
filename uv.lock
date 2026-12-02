@@ -660,8 +660,12 @@ wheels = [
 
 [[package]]
 name = "glyphh"
-version = "4.0.0"
-source = { git = "https://github.com/glyphh-ai/glyphh?subdirectory=sdk%2Fpython&rev=5440ac7e8280f61db1906acbeeb0fefb9efef3d4#5440ac7e8280f61db1906acbeeb0fefb9efef3d4" }
+version = "5.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/ba/a4/00338b90a8749f3fa9abde7c0be4f65b235be61b60c23b828e2c824e3ebc/glyphh-5.0.0.tar.gz", hash = "sha256:0d5ab6cc4822b34ddc6741bc49e33c3acbdc8a297ddc2554e1629ddd5865809c", size = 99468, upload-time = "2026-12-02T01:11:35.043Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cc/8e/b77ed730666859bc0066be02202ffb434eb348031e951dfa8a8fc08bedb7/glyphh-5.0.0-py3-none-any.whl", hash = "sha256:49daf8420ec0749e63359b862d709dbc93d3024de14d8916dacd12a9289f9bd3", size = 37192, upload-time = "2026-12-02T01:11:33.873Z" },
+]
 
 [[package]]
 name = "glyphh-kernel"
@@ -1617,7 +1621,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "glyphh", git = "https://github.com/glyphh-ai/glyphh?subdirectory=sdk%2Fpython&rev=5440ac7e8280f61db1906acbeeb0fefb9efef3d4" },
+    { name = "glyphh", specifier = "==5.0.0" },
     { name = "mypy", specifier = ">=1.14" },
     { name = "numpy", specifier = ">=1.24" },
     { name = "pytest", specifier = ">=8.3" },

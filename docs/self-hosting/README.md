@@ -3,7 +3,15 @@
 rrotor is the runtime your programs run in ([architecture](../architecture.md)). You run it yourself, on your own
 machine, cluster or cloud account, at your own address; Glyphh does not host it. It is one image,
 `ghcr.io/glyphh-ai/rrotor:<version>` (and `:latest`). Ada models run in it too, kept on its `/data` under `ada/`
-([architecture, 8](../architecture.md#8-ada)): a backup of `/data` holds them.
+([architecture, 8](../architecture.md#8-ada)): a backup of `/data` holds them, with their versions and their jobs.
+
+**The glyphh SDK against your rrotor.** The published `glyphh` SDK and its `glyphh` command (5.0.0) use a
+self-hosted rrotor as their Ada: the address is your rrotor's (`GLYPHH_ADA_URL=https://<RROTOR_PUBLIC_HOST>`, or
+`glyphh login --url https://<RROTOR_PUBLIC_HOST>`), and the API key is `glyphh_ak_` followed by one of its runtime
+keys. The SDK takes only a key that starts so; rrotor takes that key as the runtime key it carries, so no second
+kind of key is made or kept. `glyphh login` checks it with `GET /v1/usage`, which answers the plan `rrotor` and no
+caps. A write the SDK sends again (it sends an `Idempotency-Key` with each) is made once, on the node that got it
+and until that node restarts ([architecture, 7](../architecture.md#7-the-api)).
 
 A self-hosted rrotor is **one box** unless you make it a [cluster](#a-cluster): one container, one `/data`, one
 public host. A second copy of the same runtime outside a cluster is not a replica: each keeps its own programs and
@@ -261,7 +269,7 @@ server of your own, turn on server-side logging.
 | `RROTOR_DRAIN_BUFFER` | `10000` | Records held per signal while the collector is down |
 | `RROTOR_DRAIN_AT` | `head` | In a cluster: `head`, the followers' signals go by the head, which exports for every node; `node`, each node exports itself. A node on its own exports itself either way. Set it, and the drain's other settings, the same on every node: the head's say where the cluster's go |
 | `RROTOR_LOG_PAYLOADS` | `off` | `on`: inputs and results in your drain |
-| `RROTOR_AGENT_SESSIONS` | `off` | Agents are run by programs (`ctx.agent`). `on`: a caller may also open a session with one itself (`agent_start`, `POST /v1/clis/{name}/agent`). Compose reads it from `.env`; the Helm chart and the Terraform modules do not pass it yet |
+| `RROTOR_AGENT_SESSIONS` | `off` | Agents are run by programs (`ctx.agent`). `on`: a caller may also open a session with one itself (`agent_start`, `POST /v1/clis/{name}/agent`). Compose reads it from `.env`; the Helm chart sets it from `agentSessions`, the Terraform modules from `agent_sessions` |
 | `RROTOR_SERVER_LOGS` | `off` | `on`: also to your server (`{RROTOR_SERVER}/v1/otlp/v1/…`, with the runtime token). Needs `RROTOR_SERVER` and the link |
 | `RROTOR_AUDIT_RETENTION_DAYS` | `90` | Days of audit log kept; on a cluster's head, of the cluster's too |
 | `RROTOR_AUDIT_MAX_MB` | `1024` | The most the audit log may take; past it the oldest day goes (never today's). Each deletion is logged. On a cluster's head the cluster's log has the same again |

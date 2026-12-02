@@ -87,7 +87,9 @@ OpenTelemetry collector, `OTEL_EXPORTER_OTLP_ENDPOINT`; empty, no drain), `otel_
 which needs `server`),
 `log_payloads` (default `false`), `audit_retention_days` (default `90`) and, for a cluster, `drain_at` (default
 `head`: `RROTOR_DRAIN_AT`, the followers' signals exported by the head, so only it needs the egress; `node`, each VM
-exports itself). Each is written to the VM's `.env`; any other setting can be added there.
+exports itself). `agent_sessions` (default `false`) is `RROTOR_AGENT_SESSIONS`: `true`, a caller may open a session
+with an agent CLI itself; `false`, an agent is run by a program only. Each is written to the VM's `.env`; any other
+setting can be added there.
 
 ## A cluster
 

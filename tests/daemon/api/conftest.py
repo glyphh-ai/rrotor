@@ -12,7 +12,7 @@ from typing import Any, cast
 
 import pytest
 from aiohttp import web
-from aiohttp.test_utils import TestClient, TestServer
+from aiohttp.test_utils import TestClient, TestServer, unused_port
 
 import rrotor
 from rrotord.ada import Ada
@@ -52,13 +52,13 @@ class Api:
         return {"Authorization": f"Bearer {self.token}", **extra}
 
 
-def services(root: Path, sock: Path, local_token: str, fetch: Any = None) -> Services:
+def services(root: Path, sock: Path, local_token: str, fetch: Any = None, port: int = PORT) -> Services:
     config = Config(
         data=root / "data",
         mode="local",
         server="https://glyphh.example.com",
-        local_port=PORT,
-        host_port=PORT,
+        local_port=port,
+        host_port=port,
         local_token_sha256=hashlib.sha256(local_token.encode()).hexdigest(),
         sdk=Path(rrotor.__file__).parent,
         run_dir=root / "run",
@@ -123,3 +123,16 @@ async def api(tmp_path: Path, short_dir: Path) -> AsyncIterator[Api]:
     yield a
     await a.services.runner.shutdown()
     await a.client.close()
+
+
+@pytest.fixture
+async def live(tmp_path: Path, short_dir: Path) -> AsyncIterator[Api]:
+    """The API listening on the loopback port its config names, as a rrotor does: a client that knows nothing of
+    the tests (the glyphh SDK, its CLI in a process of its own) reaches it at `live.services.config.address`."""
+    secret, port = token(), unused_port()
+    s = services(tmp_path, short_dir, secret, port=port)
+    client = TestClient(TestServer(make(s), port=port))
+    await client.start_server()
+    yield Api(client, s, secret, tmp_path)
+    await s.runner.shutdown()
+    await client.close()

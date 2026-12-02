@@ -52,7 +52,8 @@ def test_each_pinned_cli_has_both_builds_and_a_manifest_rrotor_takes(name):
     found = m.Manifest.model_validate(script.manifest(name, entry))
     assert found.kind == "cli" and found.cli is not None and found.cli.home and found.cli.login is not None
     assert found.cli.install.image == f"/usr/local/bin/{entry['command']}" and found.cli.command == entry["command"]
-    assert found.hosts and (found.cli.allow or "sdk" in entry)
+    own = m.OWN_ADDRESS in found.cli.env.values()  # it asks this rrotor itself: no host of a vendor's
+    assert (found.hosts or own) and (found.cli.allow or "sdk" in entry)
     assert found.cli.optional_secrets() == set(found.secrets)  # an API key is optional: the sign-in is the way in
     assert script.about(entry) == {"vendor": entry["vendor"], "title": entry["title"], "version": entry["version"]}
 
@@ -103,7 +104,11 @@ def test_the_build_script_writes_an_sdk_clis_console_script(tmp_path):
     wrapper = (tmp_path / "usr/local/lib/rrotor-clis/glyphh/glyphh").read_text()
     assert wrapper.startswith("#!/usr/bin/python3\n") and "from glyphh.cli import main" in wrapper
     assert '"/usr/local/lib/rrotor-sdk"' in wrapper
-    assert json.loads((tmp_path / "usr/local/lib/rrotor-clis/glyphh/vendor.json").read_text())["version"] == "3.12.0"
+    assert json.loads((tmp_path / "usr/local/lib/rrotor-clis/glyphh/vendor.json").read_text())["version"] == "5.0.0"
+    # Glyphh's own CLI asks the Ada of the rrotor it runs on, at that rrotor's address: no Glyphh host is named
+    written = json.loads((tmp_path / "usr/local/lib/rrotor-clis/glyphh/glyphh.json").read_text())
+    assert (written["hosts"], written["cli"]["env"]["GLYPHH_ADA_URL"]) == ([], "rrotor:address")
+    assert "glyphh.ai" not in json.dumps(written)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node unpacks a brotli-packed binary")

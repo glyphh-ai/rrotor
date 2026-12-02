@@ -86,11 +86,13 @@ rrotor observed of it (never what the program says of itself) is checked against
 |---|---|
 | `status`, `seconds`, `limit_seconds` | How the run ended (`done` or `failed`), the seconds it ran, the seconds its manifest allows |
 | `graph_access`, `graph_reads`, `graph_writes` | Its manifest's `graph` (`none`, `read`, `write`), and what it asked of the graph, refused asks too |
+| `ada_access`, `ada_reads`, `ada_writes` | Its manifest's `ada` (`none`, `read`, `write`), and what it asked of the Ada models, refused asks too |
 | `hosts_allowed`, `hosts_refused` | The connections its sandbox made to declared hosts, and those it tried to any other |
 | `clis_declared`, `cli_calls` | The CLIs its manifest names, and the commands it asked for, refused ones too |
 
 The default rules are built in: a run ends within its time; it reads the graph only if its manifest names it and
-writes it only with `"graph": "write"`; it reaches for no host it does not declare; it runs a CLI only if it names
+writes it only with `"graph": "write"`; it asks the Ada models only if its manifest names them and writes to them
+only with `"ada": "write"`; it reaches for no host it does not declare; it runs a CLI only if it names
 one. The owner replaces them with a `ruleset` node named `default`, and gives a program rules of its own with one
 named after the program, added to the default for its runs. A run whose facts break a rule is always recorded: an
 audit event `rules.broken` with the rules and the facts, and a line in the run's log. What becomes of it is a
@@ -129,35 +131,42 @@ def start(ctx, inputs):                               # glyphh.json: "ada": "wri
     return Result.done({"outcome": decided["outcome"], "by": "ada"})
 ```
 
-Claude has the tools (`ada_models`, `ada_model_create`, `ada_record`, `ada_decide`, `ada_model_delete`), and the REST
-routes are the ones Ada Cloud answered, so the `glyphh` SDK works against a rrotor by its address and a credential
-its gate takes (a runtime key; on a local rrotor, the local token):
+Claude has the tools: `ada_models`, `ada_model_create`, `ada_record`, `ada_decide`, `ada_query`, `ada_grade`,
+`ada_forget`, `ada_learn`, `ada_spec`, `ada_settings`, `ada_versions`, `ada_backtest`, `ada_job`, `ada_beam` and
+`ada_model_delete`. The REST routes are the contract's (`/v1/models`, `/v1/decide`, `/v1/beam`, `/v1/jobs`,
+`/v1/usage`, …), so the published `glyphh` SDK (5.0.0) works against a rrotor by its address and an API key that is
+`glyphh_ak_` followed by a credential its gate takes (a runtime key; on a local rrotor, the local token):
 
 ```python
 import os
 from glyphh import Ada
 
 os.environ["GLYPHH_ADA_URL"] = "https://rrotor.example.com"   # this rrotor
-os.environ["GLYPHH_API_KEY"] = "<a runtime key>"
+os.environ["GLYPHH_API_KEY"] = "glyphh_ak_<a runtime key>"    # or: glyphh login --url https://rrotor.example.com
 
 ada = Ada()
 tickets = ada.create_model("tickets", spec)                   # POST /v1/models
 tickets.record_many(cases)                                    # POST /v1/models/tickets/record_many
-tickets.learn_job()                                           # the weights and the temperature, run to its end
+tickets.learn_job()                                           # a job: the weights, then the temperature
 decision = ada.decide("tickets", ticket)                      # POST /v1/decide
+scored = tickets.backtest([{"settings": {"k": 5}}])           # a candidate scored on held-out precedents
+tickets.settings({"k": 5}, backtest=scored.id)                # a new version, kept with what chose it
+tickets.activate(1)                                           # and the first one made active again
 ```
 
-Here from the SDK: `models`, `create_model`, `delete_model`, `decide`, `beam`, `ada.versions`, and a model's `info`,
-`spec`, `set_spec`, `settings`, `record_many`, `grade`, `forget`, `decide`, `learn_job`, `calibrate` and `delete`.
-Not here, each answered 501 `E_ADA_NOT_HERE`: a model's kept versions and a rollback (`versions`, `activate`),
-`upgrade` (one Ada version runs here: the kernel the image was built with), `backtest`, `import_file`, `export`, kept
-jobs (`job`, `cancel_job`: learn and calibrate answer their finished job at once) and `usage`. A spec is replaced in
-place only where the stored cases read as they are (outputs, costs, weights, security, settings); a change of the
-dimension, the seed, the roles or the declared pairs is 501 too: make a new model and record the cases into it. The
-SDK's 3.0 calls (`Model.call`, `record`, `query`, `facts`, `probabilities`, `learn`) go through `POST /v1/runs`,
-which is rrotor's own route for a program's run, so they do not reach Ada: use `record_many`, `decide` and
-`learn_job`. An `Idempotency-Key` is not kept: a write sent twice is made twice, unless the case's key parts name
-the same precedent.
+Every public call of the SDK is answered: a model's versions are kept and made active again (`versions`,
+`activate`); a spec or settings change is a version, and one that changes what a stored case carries (the dimension,
+the seed, the roles, the declared pairs) is active once its job has encoded every case again; `learn_job`,
+`calibrate`, `backtest`, `export` and `import_file` are jobs, read and stopped by their id (`job`, `wait`,
+`cancel_job`, `download`); `usage` answers the models, their precedents and the month's reads against no cap (a
+rrotor has no plans); the SDK's 3.0 calls (`Model.call`, `record`, `query`, `facts`, `probabilities`, `learn`) are
+answered on `POST /v1/runs`, beside rrotor's own runs; and a write sent again with its `Idempotency-Key` is made
+once (kept in memory: a restart forgets the keys). One call is refused as the contract refuses it: `upgrade`, since
+one Ada version runs on a rrotor, the kernel its image was built with (409 `E_NO_CHANGE`; another name, 422
+`E_ADA_UNKNOWN`). A running job stops only between its steps, and a model's own calls wait while one of its steps
+runs; other models go on.
+
+`evals/` checks all of this against a running rrotor, from outside ([`evals/README.md`](evals/README.md)).
 
 | Where | What |
 |---|---|
@@ -167,6 +176,7 @@ the same precedent.
 | `examples/` | `daily_sales`, a program with its tests; `hubspot_pipeline`, a pipeline into the graph with its tests; `cli_gh` and `cli_glyphh`, CLIs' manifests (placeholder pins) |
 | `scripts/part.py` | Building and signing a part |
 | `deploy/` | The self-hosting packages |
+| `evals/` | The end-to-end eval: a running rrotor checked from outside, over HTTP, with the published `glyphh` SDK ([`evals/README.md`](evals/README.md)) |
 | `benchmarks/` | Ada measured against LLMs; kept here because other repos read it by path |
 
 ## Develop

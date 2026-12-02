@@ -92,6 +92,12 @@ variable "log_payloads" {
   default     = false
 }
 
+variable "agent_sessions" {
+  description = "A caller may open a session with an agent CLI itself (RROTOR_AGENT_SESSIONS=on: agent_start, POST /v1/clis/{name}/agent); false, an agent is run by a program (ctx.agent) only."
+  type        = bool
+  default     = false
+}
+
 variable "audit_retention_days" {
   description = "Days of audit log kept on the data disk (RROTOR_AUDIT_RETENTION_DAYS)."
   type        = number

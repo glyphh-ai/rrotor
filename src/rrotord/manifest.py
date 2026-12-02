@@ -34,6 +34,9 @@ COMMAND = re.compile(r"^[A-Za-z0-9._+-]{1,128}(/[A-Za-z0-9._+-]{1,128}){0,15}$")
 ENV_NAME = r"^[A-Za-z_][A-Za-z0-9_]{0,127}$"
 # secret:NAME takes a secret the run needs; secret?:NAME one it passes only when it is set (an optional API key)
 SECRET_REF = re.compile(r"^secret(?P<optional>\?)?:(?P<name>[A-Z][A-Z0-9_]{0,63})$")
+# rrotor:address is this rrotor's own address, from its configuration (the built-in glyphh CLI's GLYPHH_ADA_URL: the
+# Ada it asks is the one here); where that address is a public one, its host is one the CLI's run may reach
+OWN_ADDRESS = "rrotor:address"
 HOME_FILE = re.compile(r"^[A-Za-z0-9._-]{1,128}(/[A-Za-z0-9._-]{1,128}){0,7}$")
 # What rrotor sets in a CLI's environment itself: its PATH, HOME and temporary folder, and the egress proxy
 ENV_RESERVED = frozenset({"PATH", "HOME", "TMPDIR", "NODE_USE_ENV_PROXY"})
@@ -162,6 +165,8 @@ def _check_env(value: dict[str, str]) -> dict[str, str]:
             raise ValueError(f"{name} is set by rrotor (PATH, HOME, TMPDIR, the proxy, LD_*): leave it out")
         if text.startswith(("secret:", "secret?:")) and not SECRET_REF.match(text):
             raise ValueError(f"{name}: secret:NAME (or secret?:NAME) names a secret, ^[A-Z][A-Z0-9_]{{0,63}}$")
+        if text.startswith("rrotor:") and text != OWN_ADDRESS:
+            raise ValueError(f"{name}: {OWN_ADDRESS} is this rrotor's own address; rrotor: names nothing else")
     return value
 
 

@@ -3,11 +3,12 @@ it, and answers a JSON-ready dict. A refusal is a RrotorError with its stable co
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
-import datetime as dt
 import json
 import tempfile
+import time
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -30,6 +31,9 @@ if TYPE_CHECKING:
     from rrotord.api.routes import Services
 
 BUNDLE_MAX = 64 * 1024 * 1024
+# the functions of a model the glyphh SDK calls through POST /v1/runs, and how long such a run waits for a learn
+RUN_FUNCTIONS = ("record", "query", "facts", "probabilities", "decide", "learn", "settings")
+RUN_WAIT = 50.0
 
 
 def answer(run: Run) -> dict[str, Any]:
@@ -388,11 +392,23 @@ async def graph(s: Services, op: str, data: dict[str, Any]) -> dict[str, Any]:
     return done
 
 
+def linked(s: Services, done: dict[str, Any]) -> dict[str, Any]:
+    """An answer of Ada's whose job has a link (an import's upload, an export's download): the link as an address,
+    this rrotor's before its path."""
+    held = done.get("job")
+    job: dict[str, Any] = held if isinstance(held, dict) else done
+    for what in ("upload", "download"):
+        if isinstance(job.get(what), dict):
+            job[what] = {**job[what], "url": s.config.address + job[what]["url"]}
+    return done
+
+
 async def ada(s: Services, op: str, data: dict[str, Any]) -> dict[str, Any]:
-    """One operation of the rrotor's Ada (rrotord/ada.py): the models listed, made, described and deleted, cases
-    recorded, graded and forgotten, a case decided. The models are the head's, as the graph is: a follower sends the
-    call to it. A case recorded here says who recorded it (the sign-in; none: `api`), and a write is an audit event
-    with its model and counts, never a case, a spec or an outcome."""
+    """One operation of the rrotor's Ada (rrotord/ada.py): the models listed, made, described and deleted, their
+    versions, cases recorded, graded and forgotten, a case decided, a job started, read or stopped. The models are
+    the head's, as the graph is: a follower sends the call to it. A case recorded here says who recorded it (the
+    sign-in; none: `api`), and a write is an audit event with its model and counts, never a case, a spec or an
+    outcome."""
     if forward.follower(s):
         return await forward.relayed(s, "ada", {"ada": op, "data": data})
     if s.runner.ada is None:
@@ -401,28 +417,58 @@ async def ada(s: Services, op: str, data: dict[str, Any]) -> dict[str, Any]:
     if op in adas.WRITES and s.audit is not None:
         kind, detail = adas.noted(op, data, done)
         s.audit.emit(kind, **detail, outcome={"status": "done", "code": None})
-    return done
+    return linked(s, done)
 
 
-async def ada_job(s: Services, kind: str, name: str) -> dict[str, Any]:
-    """learn or calibrate as Ada Cloud answered them, a Job: here one that has ended, since the work runs to its end
-    within the call (a refusal is the call's own, never a failed job)."""
-    began = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
-    result = await ada(s, kind, {"model": name})
+async def ada_job(
+    s: Services, kind: str, name: Any, args: dict[str, Any] | None = None, wait: float = 0.0
+) -> dict[str, Any]:
+    """A job of a model started (learn, calibrate, backtest, export, import): the job, as the contract answers it,
+    queued; with `wait`, as it stands once it has ended or those seconds have passed (it goes on)."""
+    job = await ada(s, "start", {**(args or {}), "kind": kind, "model": name})
+    until, pause = time.monotonic() + wait, 0.02
+    while job["state"] in ("queued", "running") and time.monotonic() < until:
+        await asyncio.sleep(pause)
+        pause = min(pause * 2, 0.5)
+        job = await ada(s, "job", {"job": job["id"]})
+    return job
+
+
+async def ada_run(s: Services, data: dict[str, Any]) -> dict[str, Any]:
+    """`POST /v1/runs` as the glyphh SDK sends it (`{model, function, inputs, version?, clearance?}`: its `call`,
+    `record`, `query`, `facts`, `probabilities` and `learn`): one function of a model, answered at once as a Result,
+    `done` with the function's answer as its data. A refusal is the API's own (its status and code), not a failed
+    Result. `learn` is the job it is, waited for up to `RUN_WAIT` seconds: its result, or `{"job": ...}` while it
+    goes on."""
+    began = time.monotonic()
+    model, function, inputs = data.get("model"), data.get("function"), data.get("inputs") or {}
+    if function not in RUN_FUNCTIONS or not isinstance(inputs, dict):
+        raise adas.invalid(f"Send {{model, function, inputs}}: function is one of {', '.join(RUN_FUNCTIONS)}.")
+    held = await ada(s, "model", {"model": model})
+    if data.get("version") not in (None, held["version"]):
+        raise adas.invalid(f"Only the active version answers: {held['version']}.", version=held["version"])
+    args = {**inputs, "model": model} | ({} if data.get("clearance") is None else {"clearance": data["clearance"]})
+    answer: Any
+    if function == "learn":
+        job = await ada_job(s, "learn", model, wait=RUN_WAIT)
+        if job["state"] == "failed":
+            raise adas.failed(job)
+        answer = job["result"] if job["state"] == "done" else {"job": job}
+    elif function == "settings":
+        answer = await ada(s, "configure" if "changes" in inputs else "settings", args)
+    else:
+        found = await ada(s, function, args)
+        answer = found["facts"] if function == "facts" else found
     return {
-        "id": str(uuid.uuid4()),
-        "model": name,
-        "kind": kind,
-        "state": "done",
-        "percent": 100.0,
-        "args": {},
-        "result": result,
-        "error": None,
-        "created_at": began,
-        "started_at": began,
-        "finished_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
-        "made_by": clis.subject_of(current().actor),
-        "stage": None,
+        "run_id": uuid.uuid4().hex[:12],
+        "model": held["name"],
+        "version": held["version"],
+        "function": function,
+        "status": "done",
+        "data": answer,
+        "step": None,
+        "prompt": None,
+        "seconds": round(time.monotonic() - began, 4),
     }
 
 

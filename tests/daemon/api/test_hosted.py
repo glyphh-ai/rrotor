@@ -176,6 +176,21 @@ async def test_only_the_requests_served_are_counted_for_the_key_that_let_them_in
     assert access.usage.take() == []
 
 
+async def test_a_runtime_key_sent_as_an_ada_api_key_is_that_key_and_a_link_is_its_own_credential(hosted):
+    spelled = f"Bearer glyphh_ak_{hosted.token}"  # what the glyphh SDK's `glyphh login` takes a key to look like
+    assert (await code_of(hosted, "/v1/usage", Authorization=spelled))[0] == 200
+    assert await code_of(hosted, Authorization=f"Bearer glyphh_ak_{token()}") == (401, "E_AUTH")
+    assert await code_of(hosted, Authorization="Bearer glyphh_ak_") == (401, "E_AUTH")
+    taken = hosted.services.access.usage.take()
+    assert [(k["key_sha256"], k["calls"]) for k in taken] == [(digest(hosted.token), 1)]  # counted as the key it is
+    # an export's download and an import's upload are reached with no key: past the gate, the link is looked up
+    assert await code_of(hosted, "/v1/downloads/nope") == (404, "E_NOT_FOUND")
+    put = await hosted.client.put("/v1/uploads/nope", data=b"x")
+    assert (put.status, (await put.json())["error"]["code"]) == (404, "E_NOT_FOUND")
+    assert await code_of(hosted, "/v1/downloads/nope", Host="evil.example.com") == (421, "E_HOST")
+    assert await code_of(hosted, "/v1/jobs/nope") == (401, "E_AUTH")  # a job's record is not its link
+
+
 SELF_HOST = "rrotor.acme.com"
 
 

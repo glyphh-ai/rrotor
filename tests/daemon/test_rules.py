@@ -24,7 +24,8 @@ def kept(store: Rules, name: str, **props: Any) -> None:
 
 def clean(**changed: Any) -> dict[str, Any]:
     log = [{"proxy": "allowed", "host": "api.x"}, {"event": "called"}, "odd"]
-    return observed("done", 2.5, 60, "read", 1, {"graph_reads": 3, "cli_calls": 1}, log) | changed
+    asked = {"graph_reads": 3, "ada_reads": 2, "cli_calls": 1}
+    return observed("done", 2.5, 60, ("read", "read"), 1, asked, log) | changed
 
 
 def test_a_runs_facts_are_what_rrotor_observed_of_it():
@@ -35,14 +36,18 @@ def test_a_runs_facts_are_what_rrotor_observed_of_it():
         "graph_access": "read",
         "graph_reads": 3,
         "graph_writes": 0,
+        "ada_access": "read",
+        "ada_reads": 2,
+        "ada_writes": 0,
         "hosts_allowed": 1,
         "hosts_refused": 0,
         "clis_declared": 1,
         "cli_calls": 1,
     }
     refused = [{"proxy": "refused", "host": "evil.example"}] * 2
-    other = observed("needs_input", 1, 60, None, 0, {}, refused)
+    other = observed("needs_input", 1, 60, (None, None), 0, {"ada_writes": 4}, refused)
     assert (other["status"], other["graph_access"], other["hosts_refused"]) == ("failed", "none", 2)
+    assert (other["ada_access"], other["ada_reads"], other["ada_writes"]) == ("none", 0, 4)
     assert set(clean()) == set(FACTS) == set(BUILTIN["vars"])  # every fact is said, and the default may bind each
 
 
@@ -57,8 +62,10 @@ def test_the_built_in_rules_are_the_default_and_a_clean_run_keeps_them(rules):
         ({"seconds": 90.0}, 0, ["limit_seconds", "seconds"]),
         ({"graph_access": "none"}, 1, ["graph_access", "graph_reads"]),
         ({"graph_writes": 1}, 2, ["graph_access", "graph_writes"]),
-        ({"hosts_refused": 2}, 3, ["hosts_refused"]),
-        ({"clis_declared": 0}, 4, ["cli_calls", "clis_declared"]),
+        ({"ada_access": "none"}, 3, ["ada_access", "ada_reads"]),
+        ({"ada_writes": 1}, 4, ["ada_access", "ada_writes"]),
+        ({"hosts_refused": 2}, 5, ["hosts_refused"]),
+        ({"clis_declared": 0}, 6, ["cli_calls", "clis_declared"]),
     ],
 )
 def test_each_built_in_rule_names_the_run_that_breaks_it(rules, changed, rule, facts):

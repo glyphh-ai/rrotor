@@ -4,14 +4,14 @@
   "description": "The glyphh command (PyPI package glyphh). PLACEHOLDER: the version and sha256 are placeholders; pin the wheel to install and its checksum before deploying",
   "cli": {
     "install": {
-      "pypi": "glyphh==3.5.0",
+      "pypi": "glyphh==5.0.0",
       "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
     },
     "command": "glyphh",
-    "env": { "GLYPHH_API_KEY": "secret:GLYPHH_API_KEY" },
+    "env": { "GLYPHH_API_KEY": "secret:GLYPHH_API_KEY", "GLYPHH_ADA_URL": "rrotor:address" },
     "home": true
   },
-  "hosts": ["ada.glyphh.ai", "platform.glyphh.ai"],
+  "hosts": [],
   "secrets": ["GLYPHH_API_KEY"],
   "limits": { "seconds": 120, "memory_mb": 256 }
 }

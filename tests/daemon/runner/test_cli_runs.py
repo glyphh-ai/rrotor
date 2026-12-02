@@ -189,6 +189,26 @@ async def test_a_cli_with_hosts_gets_the_proxy_in_its_env(env):
     assert data["stdout"] == "http://127.0.0.1:3128 1\n"
 
 
+async def test_a_cli_that_asks_this_rrotor_gets_its_address_and_where_it_is_public_may_reach_it(env, monkeypatch):
+    opened: list[frozenset[str]] = []
+    open_proxy = env.proxy.open
+
+    async def noting(run_id: str, hosts: frozenset[str], record: Any) -> Any:
+        opened.append(hosts)
+        return await open_proxy(run_id, hosts, record)
+
+    monkeypatch.setattr(env.proxy, "open", noting)
+    script = '#!/bin/sh\necho "$GLYPHH_ADA_URL ${HTTPS_PROXY:-no proxy}"\n'
+    await deploy(env, script, cli={"env": {"GLYPHH_ADA_URL": "rrotor:address"}})
+    env.runner.address = "http://127.0.0.1:7777"  # a local rrotor: its loopback is no host a run reaches
+    data = outcome(await env.runner.cli_run(cli="tool", args=[]))["data"]
+    assert data["stdout"] == "http://127.0.0.1:7777 no proxy\n" and opened == []
+    env.runner.address = "https://rrotor.example.com"  # a public one: its own host is one the CLI's run may reach
+    data = outcome(await env.runner.cli_run(cli="tool", args=[]))["data"]
+    assert data["stdout"] == "https://rrotor.example.com http://127.0.0.1:3128\n"
+    assert opened == [frozenset({"rrotor.example.com"})]
+
+
 async def test_a_python_cli_runs_its_console_script(env):
     wheel = console_wheel()
     listing = (

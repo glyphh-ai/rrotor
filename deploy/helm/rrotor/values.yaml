@@ -63,6 +63,10 @@ drain:
 # your cluster (never inputs, results or callers' addresses). Needs `server` set and link "on".
 serverLogs: "off"
 
+# Agents (a CLI spoken to by the Agent Client Protocol) are run by programs (ctx.agent). "on": a caller may also open
+# a session with one itself (RROTOR_AGENT_SESSIONS: agent_start, POST /v1/clis/{name}/agent).
+agentSessions: "off"
+
 # Days of audit log kept, and the most it may take on the volume, the oldest day deleted first.
 audit:
   retentionDays: 90
