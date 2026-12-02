@@ -1,6 +1,7 @@
-"""glyphh.json, the program's manifest (docs/architecture.md, 5.2): read, checked, and its functions found in
-program.py without running it (its syntax tree), since no program code runs outside the sandbox. A CLI (5.7) has
-no program.py; an app (5.8) has one only when its page calls functions."""
+"""glyphh.json, the program's manifest (docs/reference/manifest.md): read, checked, and its functions found in
+program.py without running it (its syntax tree), since no program code runs outside the sandbox. A CLI
+(docs/concepts/clis.md) has no program.py; an app (docs/concepts/apps.md) has one only when its page calls
+functions."""
 
 from __future__ import annotations
 
@@ -41,7 +42,7 @@ HOME_FILE = re.compile(r"^[A-Za-z0-9._-]{1,128}(/[A-Za-z0-9._-]{1,128}){0,7}$")
 # What rrotor sets in a CLI's environment itself: its PATH, HOME and temporary folder, and the egress proxy
 ENV_RESERVED = frozenset({"PATH", "HOME", "TMPDIR", "NODE_USE_ENV_PROXY"})
 PROXY_ENV = re.compile(r"^(http|https|all|no)_proxy$", re.IGNORECASE)
-# The hosts an install source reaches beside the manifest's own (docs/architecture.md, 5.7): a release URL's host
+# The hosts an install source reaches beside the manifest's own (docs/concepts/clis.md): a release URL's host
 # (GitHub serves its release assets from its object storage), npm's registry, PyPI's API and its files
 GITHUB_ASSETS = frozenset({"objects.githubusercontent.com", "release-assets.githubusercontent.com"})
 NPM_REGISTRY = "registry.npmjs.org"
@@ -66,7 +67,7 @@ class Function(BaseModel):
 
 
 class Schedule(BaseModel):
-    """A function the daemon calls on a cron schedule (docs/architecture.md, 5.6)."""
+    """A function the daemon calls on a cron schedule (docs/concepts/schedules.md)."""
 
     model_config = ConfigDict(extra="forbid")
     function: Annotated[str, Field(pattern=FUNCTION)]
@@ -105,7 +106,7 @@ SOURCES = ("url", "npm", "pypi", "image")
 
 
 class Install(BaseModel):
-    """Where a CLI comes from, pinned (docs/architecture.md, 5.7): one source, and the SHA-256 of what is downloaded
+    """Where a CLI comes from, pinned (docs/concepts/clis.md): one source, and the SHA-256 of what is downloaded
     (optional for a binary already in the image, checked when given)."""
 
     model_config = ConfigDict(extra="forbid")
@@ -175,7 +176,7 @@ def _refs(env: dict[str, str]) -> dict[str, re.Match[str]]:
 
 
 class Login(BaseModel):
-    """How a CLI signs in from afar (docs/architecture.md, 5.7, signing in): the command that starts its sign-in, run
+    """How a CLI signs in from afar (docs/concepts/clis.md, signing in): the command that starts its sign-in, run
     on a pseudo-terminal and kept running while the person opens its address on their phone; the code they paste (or
     the address the browser ended on) is typed into it by program_continue."""
 
@@ -214,7 +215,7 @@ class Login(BaseModel):
 
 
 class Agent(BaseModel):
-    """How a CLI is spoken to as an agent (docs/architecture.md, 5.7, agents): the arguments that start it in its
+    """How a CLI is spoken to as an agent (docs/concepts/acp-agents.md): the arguments that start it in its
     Agent Client Protocol mode (ACP: JSON-RPC over its stdin and stdout), kept running across the session's turns."""
 
     model_config = ConfigDict(extra="forbid")
@@ -223,7 +224,7 @@ class Agent(BaseModel):
 
 
 class Cli(BaseModel):
-    """A command-line tool rrotor runs in the sandbox (`"kind": "cli"`, docs/architecture.md, 5.7)."""
+    """A command-line tool rrotor runs in the sandbox (`"kind": "cli"`, docs/concepts/clis.md)."""
 
     model_config = ConfigDict(extra="forbid")
     install: Install
@@ -278,7 +279,7 @@ class Cli(BaseModel):
 ENTRY = HOME_FILE  # the same shape as a relative path in HOME: a file in src/, up to eight parts
 ROLE = r"^[A-Za-z0-9][A-Za-z0-9_.@:/ -]{0,119}$"
 # What an app's entry may be, by its extension (lower-cased), and the type it is unless the manifest says one;
-# `dashboard` and `deck` are never inferred (docs/architecture.md, 5.8; the server's docs/specs/apps.md, 4.1).
+# `dashboard` and `deck` are never inferred (docs/concepts/apps.md; the server's docs/specs/apps.md, 4.1).
 AppType = Literal["page", "dashboard", "doc", "diagram", "deck", "design"]
 ENTRIES: dict[str, AppType] = {
     ".html": "page",
@@ -305,7 +306,7 @@ def entry_type(entry: str) -> AppType | None:
 
 
 class App(BaseModel):
-    """A page Claude wrote, served to the org's people (`"kind": "app"`, docs/architecture.md, 5.8): its entry
+    """A page Claude wrote, served to the org's people (`"kind": "app"`, docs/concepts/apps.md): its entry
     file in src/, its type, its title, the roles that may open it (none: everyone in the org) and the functions
     the page may call."""
 
@@ -491,7 +492,7 @@ class Manifest(BaseModel):
         return found is None or bool(found.writes) or self.head_only
 
     def parts(self) -> list[str]:
-        """The parts this program needs beside the base (docs/architecture.md, 10): its databases (but SQLite, which
+        """The parts this program needs beside the base (docs/concepts/parts.md): its databases (but SQLite, which
         is rrotor's own), and the ones it names, each once, in order."""
         return list(dict.fromkeys([*(d for d in self.databases if d != "sqlite"), *self.needs]))
 

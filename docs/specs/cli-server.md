@@ -2,7 +2,7 @@
 
 **Status: approved (2026-10-31); steps 1, 2, 4 and 5 built, step 3 (interactive sessions) not built.** The founder's
 rulings: a CLI is a kind of program; one-shot commands first (interactive sessions later); program databases start
-with SQLite (built: `ctx.db`). How it is built: [`architecture.md`, 5.7](../architecture.md#57-clis).
+with SQLite (built: `ctx.db`). How it is built: [CLIs](../concepts/clis.md).
 
 ## What it is
 
@@ -86,9 +86,9 @@ Files go in and out through a per-call working folder, not the person's filesyst
    Copilot), deployed at boot as built-in CLIs; and signing in from afar (`login`, `cli_login`): the sign-in command
    kept running on a pseudo-terminal across the person's wait, its address (and device code) answered as
    `needs_input`, the code they paste typed back into it by `program_continue`
-   ([`architecture.md`, 5.7](../architecture.md#57-clis)). The glyphh CLI and the Glyphh SDK in the image; a
+   ([CLIs](../concepts/clis.md#signing-in)). The glyphh CLI and the Glyphh SDK in the image; a
    program runs a CLI with `ctx.cli` (its manifest's `clis`), in the CLI's own sandbox, its approval patterns steps
-   of the program's run ([`architecture.md`, 5.3](../architecture.md#53-the-sdk-rrotor)).
+   of the program's run ([the SDK](../reference/sdk.md)).
 
 ## The founder's answers (2026-10-31)
 

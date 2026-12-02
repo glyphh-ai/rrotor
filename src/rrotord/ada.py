@@ -1,4 +1,4 @@
-"""Ada: the models this rrotor keeps (docs/architecture.md, 8).
+"""Ada: the models this rrotor keeps (docs/concepts/ada.md).
 
 An Ada model decides from precedents: cases recorded with their outcomes, in the shape its **spec** gives them
 (layers, segments, roles), and a new case answered with the outcome of least expected cost, its calibrated

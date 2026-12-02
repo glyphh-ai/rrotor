@@ -1,5 +1,5 @@
-"""rrotor.files: the files of the folders a run was given, each path checked against them (docs/architecture.md,
-5.11). The real sandbox's own say is tests/sandbox/test_files_sandbox.py."""
+"""rrotor.files: the files of the folders a run was given, each path checked against them
+(docs/concepts/folders.md). The real sandbox's own say is tests/sandbox/test_files_sandbox.py."""
 
 from __future__ import annotations
 

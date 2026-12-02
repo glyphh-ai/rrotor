@@ -18,7 +18,7 @@ never paused (its owner's machine has no hosted hours).
 In every mode a bearer may be sent as an Ada API key, `glyphh_ak_` before the local token or a runtime key (the
 glyphh SDK's `glyphh login` takes only a key that starts so): it is the credential after the prefix. And Ada's files
 are reached by a link that is its own credential (`/v1/uploads/<link>`, `/v1/downloads/<link>`), let in with no
-bearer: an actor `link`, which the route then holds to the one job the link names (docs/architecture.md, 8).
+bearer: an actor `link`, which the route then holds to the one job the link names (docs/concepts/ada.md).
 
 Whoever the gate lets in is who the audit log names for what the request does (rrotord/audit.py): the local token's
 `local`, a runtime key's SHA-256, a sign-in's subject; with the request's address and its route (rest or mcp)."""
@@ -162,7 +162,7 @@ def gate(
     """The local gate (the local token on loopback) or the hosted one (a runtime key, or a sign-in the Cloud vouches
     for, at this machine's address), which a self-hosted rrotor uses too. A browser's session (rrotord/browser.py)
     is taken on the apps' paths only, its access token introspected like a bearer; a page asked for with no
-    session is sent to sign in (docs/architecture.md, 5.8). On the work routes, and only there, both gates also take
+    session is sent to sign in (docs/concepts/apps.md). On the work routes, and only there, both gates also take
     a work ticket signed for this runtime (`runtime_id` says which it is now; rrotord/ticket.py), and a page
     of the platform may be the one asking (rrotord/api/cors.py)."""
     hosts = {f"{name}:{port}" for name in ("127.0.0.1", "localhost") for port in (config.host_port, config.local_port)}

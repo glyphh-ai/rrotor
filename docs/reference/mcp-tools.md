@@ -1,0 +1,42 @@
+# The MCP tools
+
+[Docs](../README.md) › Reference
+
+**MCP:** `POST /mcp`, Streamable HTTP, stateless, one JSON-RPC message per POST; MCP 2026-07-28 (`server/discover`,
+each request's `_meta` naming the version) and the `initialize` revisions 2025-11-25, 2025-06-18 and 2025-03-26
+(`api/mcp.py`). Its tools are the same operations as the routes:
+
+| Tool | Does |
+|---|---|
+| `programs_list` | The programs, their versions, the active one, its functions |
+| `program_deploy` `{repo, commit, token?}` | A commit of a GitHub repo as the program's next version |
+| `program_remove` `{name, version?}` | `DELETE /v1/programs/{name}` (the tool's call is the confirmation), with `version` `DELETE …/versions/{n}`: a program removed, and a CLI or an app the same way (there is no `cli_remove` or `app_remove`: each is a program) |
+| `program_call` `{program, function?, inputs?, version?, clearance?}` | Opens a run: the first `Result`, with its data |
+| `program_continue` `{run_id, answer}` | The next `Result` |
+| `program_cancel` `{run_id}` | Stops a run |
+| `run_status`, `run_log` `{run_id}` | A run's status and last `Result`; its log lines |
+| `approvals` | The runs waiting for the person's approval |
+| `audit_query` `{since?, until?, kind?, program?, run_id?, limit?}` | `GET /v1/audit` |
+| `cluster_status` | `GET /v1/cluster` |
+| `secrets_list` `{program}`, `secret_set` `{program, name, value}`, `secret_delete` `{program, name}` | A program's secrets ([secrets](../concepts/secrets.md)): names only back, never a value |
+| `secrets_form` `{program}` | The secrets form ([secrets](../concepts/secrets.md)): `{program, secrets, unset, how}`, shown in the panel `ui://rrotor/secrets/1`, where the person types each value; never a value in the chat |
+| `graph_schema`, `graph_search` `{query, types?, limit?, expand?}`, `graph_node` `{type, key}`, `graph_nodes` `{type, where?, limit?, offset?}`, `graph_neighbours` `{type, key, rel?, direction?, depth?, limit?}` | The graph, read: `GET /v1/graph` and `POST /v1/graph/{op}` ([the graph](../concepts/graph.md)) |
+| `graph_upsert` `{nodes?, edges?}`, `graph_delete` `{nodes?, edges?}` | The graph, written directly: `POST /v1/graph/upsert`, `…/delete` |
+| `reason_check` `{claim?, facts?, ruleset?, vars?, rules?}` | A claim checked against rules and facts by proof: `POST /v1/graph/reason` → `{verdict, …}` ([reasoning](../concepts/reasoning.md)) |
+| `ada_models` `{model?}`, `ada_decide` `{model, data, output?, outputs?, include?, clearance?}`, `ada_query` `{model, data, what?, output?, top?, clearance?}`, `ada_beam` `{start, hops, width?, values?, miss?, clearance?}` | The Ada models, read: `GET /v1/models` (with `model`, `GET /v1/models/{name}`), `POST /v1/decide`, `POST /v1/models/{name}/query` (`what`: `query`, `probabilities` or `facts`) and `POST /v1/beam` ([Ada models](../concepts/ada.md)) |
+| `ada_model_create` `{name, spec}`, `ada_record` `{model, cases}`, `ada_grade` `{model, id, value?, output?}`, `ada_forget` `{model, id}`, `ada_model_delete` `{model}` | The Ada models, written: `POST /v1/models`, `POST /v1/models/{name}/record_many`, `…/grade`, `DELETE …/precedents/{id}`, `DELETE /v1/models/{name}` |
+| `ada_spec` `{model, spec, note?}`, `ada_settings` `{model, changes?, note?}`, `ada_versions` `{model, activate?}` | A model changed, each change a version: `PUT …/spec`; `GET …/settings`, with `changes` `PATCH …/settings`; `GET …/versions`, with `activate` (a version's number) `POST …/versions/{n}/activate` |
+| `ada_learn` `{model, calibrate?}`, `ada_backtest` `{model, candidates?, holdout?, output?, clearance?}`, `ada_job` `{job, cancel?}` | Ada's jobs: `POST …/learn` (`calibrate`: `…/calibrate`) and `…/backtest`, each answered with its job as it stands after at most 20 seconds (done with its result when it ended, else queued or running); `GET /v1/jobs/{id}`, with `cancel` `POST /v1/jobs/{id}/cancel` |
+| `schedules_list`, `schedule_pause` `{program, name}`, `schedule_resume` `{program, name}` | `GET /v1/schedules`; pause and resume ([schedules](../concepts/schedules.md)) |
+| `apps_list` | `GET /v1/apps` ([apps](../concepts/apps.md)) |
+| `app_publish` `{name, title, description?, type?, roles?, files, entry?, functions?, program?, …}` | `POST /v1/apps`: what Claude made (a page, a React page, a Markdown document, a diagram, a PDF, an image) published as an app for the org's people, awaiting the catalogue's review |
+| `clis_list` | `GET /v1/clis` ([CLIs](../concepts/clis.md)) |
+| `cli_run` `{cli, args, stdin?, files?}` | `POST /v1/clis/{name}/run`; a command that needs approval is answered with `program_continue` like a program's run |
+| `cli_login` `{cli}` | `POST /v1/clis/{name}/login`; answered with `program_continue` (the code the page shows) |
+| `agent_start` `{cli, prompt, files?}`, `agent_prompt` `{run_id, prompt}`, `agent_stop` `{run_id}` | Only with `RROTOR_AGENT_SESSIONS=on` (else 403 `E_AGENT_SESSIONS`: a program runs an agent, `ctx.agent`). A session with a CLI as an agent, by the Agent Client Protocol ([agents](../concepts/acp-agents.md)): `POST /v1/clis/{name}/agent`, then `POST /v1/runs/{run_id}/continue` with the next prompt, or `{"end": true}` |
+| `rules_show`, `rules_set` `{name?, title?, vars?, rules?, on_broken?}`, `rules_remove` `{name}` | The rules every run is held to: `GET /v1/rules`, `PUT /v1/rules/{name}`, `DELETE /v1/rules/{name}` ([rules](../concepts/rules.md)) |
+
+A refusal is a tool error carrying the API's `{error}`.
+
+Who may call is the gate's to say, as for REST: [the gate](rest-api.md#the-gate). Adding a rrotor to an MCP client is
+in [connect an MCP client](../getting-started/connect-mcp.md).

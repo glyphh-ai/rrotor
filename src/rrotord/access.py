@@ -2,7 +2,7 @@
 the Cloud set when the plan's hours ran out, both kept in /data/access.json so a restart keeps them. The keys arrive
 in the machine's environment at first, then in `welcome` and as `keys` down the link whenever they change (one
 revoked is one gone from the list). Which key let each request in is counted here too, in memory, and reported up the
-link as `usage` once a minute (docs/architecture.md, section 6). A change to the list is an audit event,
+link as `usage` once a minute (docs/reference/link-protocol.md). A change to the list is an audit event,
 `keys.changed`, with the counts and the hashes added and removed (`on_change`)."""
 
 from __future__ import annotations

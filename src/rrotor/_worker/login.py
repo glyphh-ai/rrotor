@@ -1,4 +1,4 @@
-"""A CLI's sign-in from afar (docs/architecture.md, 5.7, signing in), run by the worker in its sandbox: the CLI's
+"""A CLI's sign-in from afar (docs/concepts/clis.md, signing in), run by the worker in its sandbox: the CLI's
 sign-in command on a pseudo-terminal, kept running across the person's wait. What it prints is read all along (so a
 spinner never blocks it), cleaned of terminal codes and kept to its tail; once it shows a sign-in address (and a
 device code, for a device flow) and settles, the run answers `needs_input` with them. The answer program_continue

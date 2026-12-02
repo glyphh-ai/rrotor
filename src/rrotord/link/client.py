@@ -1,7 +1,7 @@
 """The link client: connects out, says hello, keeps the link (pings both ways, answers the Cloud's messages), replays
 what is not acknowledged after each reconnect, and reconnects with backoff, 1 s to 30 s with jitter. A close that
 says not to retry (4401 refused, 4409 replaced, 4426 upgrade, 4400 bad hello) stops it until a new token is handed
-in (docs/architecture.md, section 6). An air-gapped rrotor's link is off: it never connects and owes nothing.
+in (docs/reference/link-protocol.md). An air-gapped rrotor's link is off: it never connects and owes nothing.
 
 In a cluster only the head links (docs/specs/cluster.md, 4): there is one link per runtime, so a follower never
 takes it over. While `held` says this node is a follower the link stays down (`follower`), and closes if it was up;

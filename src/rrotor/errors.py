@@ -15,7 +15,7 @@ class ProgramError(Exception):
 
 
 class PartMissing(ProgramError):
-    """Something a program asked for comes with a part this rrotor does not have (docs/architecture.md, 10)."""
+    """Something a program asked for comes with a part this rrotor does not have (docs/concepts/parts.md)."""
 
     code = "E_PART_MISSING"
 

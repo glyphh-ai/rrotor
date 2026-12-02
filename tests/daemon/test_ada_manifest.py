@@ -1,4 +1,4 @@
-"""The manifest's `ada` (docs/architecture.md, 8): read or write, the head's alone in a cluster, never a CLI's, and
+"""The manifest's `ada` (docs/concepts/ada.md): read or write, the head's alone in a cluster, never a CLI's, and
 carried into an app's manifest when app_publish names it."""
 
 from __future__ import annotations

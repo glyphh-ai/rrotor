@@ -1,0 +1,90 @@
+# Configuration
+
+[Docs](../README.md) › Reference
+
+rrotor reads its settings from its environment at start (`rrotord/config.py`). A setting that is missing where it
+is required, or malformed, stops it at start with `E_CONFIG`, naming the variable. There is no configuration file.
+
+## The mode and who may call
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RROTOR_MODE` | `local` | `local`, `self`, `hosted` or `doorman` ([the modes](../concepts/overview.md#the-parts)) |
+| `RROTOR_LOCAL_TOKEN_SHA256` | none; required in `local` | The SHA-256 of the local token, 64 lowercase hex digits. The token itself is never given to rrotor |
+| `RROTOR_LOCAL_PORT` | `7777` | The port the API listens on |
+| `RROTOR_HOST_PORT` | the local port | Where a local rrotor is published on the host's loopback, when that differs from the port inside the container: the `Host` a local caller may send |
+| `RROTOR_PUBLIC_HOST` | none; required in `self` | The one exact host it answers at. Any other `Host` is 421 `E_HOST` |
+| `RROTOR_KEYS_SHA256` | none | The SHA-256 of each runtime key, comma-separated. Read while `/data/access.json` holds no key ([self-hosting](../self-hosting/README.md#the-environment)) |
+| `RROTOR_DATA` | `/data` | The volume everything is kept on ([the data volume](data-volume.md)) |
+| `RROTOR_RUN_DIR` | `/tmp/rrotor` | Scratch for runs in flight: sockets, bundles. A tmpfs in the container |
+| `RROTOR_LOG_LEVEL` | `INFO` | The level of the JSON log lines on stdout |
+
+## What callers and programs may be given
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RROTOR_AGENT_SESSIONS` | `off` | `on`: a caller may open a session with an agent itself (`agent_start`, `POST /v1/clis/{name}/agent`). Off, only a program runs one ([agents](../concepts/acp-agents.md)) |
+| `RROTOR_FOLDERS` | none | The folders of this machine a run may be given, absolute paths joined by `:` ([the machine's folders](../concepts/folders.md)) |
+| `RROTOR_PLATFORM_ORIGIN` | none | The one web origin whose pages may read this rrotor from a browser (`GET /v1/folders`, `/v1/work`) |
+| `RROTOR_TICKET_PUBLIC_KEYS` | none | The Ed25519 public keys a work ticket may be signed with, comma-separated base64 ([the work routes](work-api.md)) |
+| `RROTOR_RELEASE_PUBLIC_KEY` | none | The key a part's signature is checked with ([parts](../concepts/parts.md)) |
+
+## A server and its link (optional)
+
+With none of these set, rrotor has no link and calls nobody.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RROTOR_SERVER` | none | A server that speaks the link protocol, `http(s)://host[:port]` ([the link](link-protocol.md)) |
+| `RROTOR_RUNTIME_ID`, `RROTOR_RUNTIME_TOKEN` | none; together | The runtime's id (a UUID) and token on that server: the link's credentials |
+| `RROTOR_LINK` | `on` | `off`: no link even with a server set |
+| `RROTOR_SERVER_LOGS` | `off` | `on`: logs, metrics, traces and audit events also go to the server. `E_CONFIG` without a link ([logs, audit and drains](../operations/observability.md)) |
+
+## Logs, audit and drains
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RROTOR_AUDIT_RETENTION_DAYS` | `90` | Days of audit log kept |
+| `RROTOR_AUDIT_MAX_MB` | `1024` | The most the audit log may take on disk; the oldest day goes first, never today's |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` (and the per-signal `…_LOGS_ENDPOINT`, `…_METRICS_ENDPOINT`, `…_TRACES_ENDPOINT`) | none | Your OpenTelemetry collector. No endpoint, no drain. OTLP over HTTP with protobuf only: `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` is `E_CONFIG` |
+| `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG`, other `OTEL_EXPORTER_OTLP_*` | OpenTelemetry's | As OpenTelemetry defines them. The service name defaults to `rrotor`, the sampler to `parentbased_always_on` |
+| `RROTOR_DRAIN_SIGNALS` | all four | A comma-separated list of `logs`, `metrics`, `traces`, `audit` |
+| `RROTOR_DRAIN_BUFFER` | `10000` | Records held per signal per destination while the collector is down; past it the oldest are dropped and counted |
+| `RROTOR_DRAIN_AT` | `head` | In a cluster: `head` (followers' signals go by the head) or `node` (each exports itself) |
+| `RROTOR_LOG_PAYLOADS` | `off` | `on`: a run's inputs and `Result.data` (4 KB each) in your own drain and the kept `run.end` event, never anywhere else |
+
+## The cluster
+
+Only for a self-hosted rrotor ([the cluster](../operations/cluster.md), [running one](../self-hosting/README.md#a-cluster)).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RROTOR_CLUSTER` | `off` | `on` starts the cluster's transport and membership |
+| `RROTOR_NODE_ID` | the host's name | This node's name: 1 to 63 of `a-z`, `0-9` and `-` |
+| `RROTOR_CLUSTER_SECRET` | none; required with a cluster | 32 or more random bytes in base64, the same on every node. The nodes' mutual TLS comes from it |
+| `RROTOR_CLUSTER_SECRET_PREVIOUS` | none | The old secret, trusted too while a new one rolls out |
+| `RROTOR_CLUSTER_PEERS` | none | A static `host:port` list, the same on every node. One of this and `RROTOR_CLUSTER_DNS` |
+| `RROTOR_CLUSTER_DNS` | none | A headless Service's name, resolved and dialled on the cluster port |
+| `RROTOR_CLUSTER_PORT` | `7778` | The cluster's own listener, never the API's port |
+| `RROTOR_CLUSTER_ADVERTISE` | none | The `host:port` other nodes reach this one at |
+| `RROTOR_CLUSTER_HEAD` | none | The node that makes the cluster at the very first start; unset, the lowest node id |
+| `RROTOR_CLUSTER_HA` | `off` | `on`: the cluster elects its head. Off, the head is moved by hand (`rrotord cluster promote`) |
+| `RROTOR_CLUSTER_LOG_KEEP` | `1g` | The most of the replicated log kept for catch-up (a number and `k`, `m` or `g`) |
+| `RROTOR_CLUSTER_EVICT_AFTER` | `24h` | How long a member may go unseen before the head removes it (a number and `s`, `m`, `h` or `d`) |
+
+## What the image sets
+
+These have working defaults in the image and are rarely changed.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RROTOR_BUILTIN_CLIS` | `/usr/local/lib/rrotor-clis` | The folder of CLIs deployed at boot ([built-in CLIs](../concepts/clis.md#built-in-clis)) |
+| `RROTOR_BUILTIN_PROGRAMS` | `/usr/local/lib/rrotor-programs` | The folder of programs deployed at boot ([projects](../concepts/projects.md)) |
+| `RROTOR_BUILTIN_PARTS` | `/opt/parts-builtin` | The folder of parts installed at boot; the published image carries none |
+| `RROTOR_PUBLIC_DOMAIN` | `glyphh.app` | A hosted machine's domain ([hosted machines](../operations/hosted-machines.md)) |
+| `RROTOR_MACHINE_ID`, `FLY_MACHINE_ID` | none | A hosted machine's id |
+
+## Not read
+
+A licence key (`GLYPHH_LICENSE_KEY`, `RROTOR_LICENCE`) left in the environment by an earlier release is not read:
+[nothing is licensed](../concepts/open.md).

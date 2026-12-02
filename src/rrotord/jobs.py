@@ -1,4 +1,4 @@
-"""Ada's jobs (docs/architecture.md, 8): work too long for a request, kept so it can be asked about and stopped.
+"""Ada's jobs (docs/concepts/ada.md): work too long for a request, kept so it can be asked about and stopped.
 
 A job is one file, `/data/ada/.jobs/<id>.json`: its model and kind (learn, calibrate, backtest, export, import,
 reencode), its state (`awaiting` its file, `queued`, `running`, `done`, `failed`), `percent` and `stage`, then its

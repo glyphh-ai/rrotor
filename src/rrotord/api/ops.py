@@ -220,7 +220,7 @@ async def program_remove(s: Services, name: str, version: Any = None) -> dict[st
 
 
 async def app_publish(s: Services, data: dict[str, Any]) -> dict[str, Any]:
-    """An app published from Claude (docs/architecture.md, 5.8): its files and manifest made a version of
+    """An app published from Claude (docs/concepts/apps.md): its files and manifest made a version of
     `"kind": "app"`, not activated while an approved version is active (the catalogue activates the one it approves);
     `deployed` goes up the link with `by`, the Glyphh subject publishing. A person's act: on a public rrotor a
     runtime key is refused. A follower sends it to its head."""

@@ -1,4 +1,4 @@
-"""hubspot_pipeline: a pipeline into the rrotor's graph (docs/architecture.md, 5.9).
+"""hubspot_pipeline: a pipeline into the rrotor's graph (docs/concepts/graph.md).
 
 Three steps, each a plain function, run in order by `sync`: **extract** reads a kind of record from HubSpot's CRM API a
 page at a time (its one declared host, with the token the person set as the secret HUBSPOT_TOKEN); **transform** makes

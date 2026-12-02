@@ -1,5 +1,5 @@
 """One call of a program's function, turned into a Result: the same in the sandbox's worker and in a program's own
-tests (`rrotor.testing`). Every call answers a Result, never an exception (docs/architecture.md, 5.4)."""
+tests (`rrotor.testing`). Every call answers a Result, never an exception (docs/concepts/runs.md)."""
 
 from __future__ import annotations
 

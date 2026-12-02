@@ -1,4 +1,4 @@
-"""glyphh_swarm: a project's steps, taken on this rrotor (docs/architecture.md, 5.10). A project is a crew of bots, a
+"""glyphh_swarm: a project's steps, taken on this rrotor (docs/concepts/projects.md). A project is a crew of bots, a
 GitHub repo and instructions: no rounds, no order. The server runs it (who goes next, the words: swarm_turns.py, which
 it mirrors) and calls one function at a time over the link:
 

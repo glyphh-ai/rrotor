@@ -1,4 +1,4 @@
-"""`ctx.graph`: the rrotor's knowledge graph, its semantic layer (docs/architecture.md, 5.9).
+"""`ctx.graph`: the rrotor's knowledge graph, its semantic layer (docs/concepts/graph.md).
 
 A pipeline (`"graph": "write"` in glyphh.json) turns data into nodes and edges; an app's functions and any other
 program (`"graph": "read"`) search it and walk it. rrotor keeps the graph: the calls here ask it over the run's own

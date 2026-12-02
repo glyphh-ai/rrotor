@@ -1,4 +1,4 @@
-"""The folders of this machine a program's run may be given (docs/architecture.md, 5.11). A run sees nothing of the
+"""The folders of this machine a program's run may be given (docs/concepts/folders.md). A run sees nothing of the
 machine's files but its own folders; a call may carry `folders`, `[{path, access: "read" | "write"}]` (a bot's, chosen
 by its owner on the platform), and the run then has exactly those mounted in its sandbox, at their own paths,
 read-only or writable as chosen.

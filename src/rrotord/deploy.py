@@ -2,9 +2,9 @@
 a private one; the Cloud mints a short-lived one per deploy), from files written here (an app published from Claude,
 committed in a scratch repo), or one this rrotor already holds. The commit's SHA is checked, the manifest read, a
 venv made and `requirements.lock` installed (binary wheels only, with hashes: no program code runs outside the
-sandbox, not even a package's setup), and the version becomes active (docs/architecture.md, 2.2 and 5), unless an
-app's approved version is to keep serving (5.8). A CLI's version also gets its install, pinned and checked, under
-`cli/` (rrotord/clis.py)."""
+sandbox, not even a package's setup), and the version becomes active (docs/concepts/programs.md), unless an app's
+approved version is to keep serving (docs/concepts/apps.md). A CLI's version also gets its install, pinned and
+checked, under `cli/` (rrotord/clis.py)."""
 
 from __future__ import annotations
 
@@ -106,7 +106,7 @@ class Deployer:
     async def from_files(
         self, files: Mapping[str, bytes], version: int | None = None, activate: bool = True
     ) -> tuple[Version, bool]:
-        """A version from files written here (an app published from Claude, docs/architecture.md, 5.8): committed
+        """A version from files written here (an app published from Claude, docs/concepts/apps.md): committed
         in a scratch repo (the commit is the version's SHA) and installed as any commit; `activate` False leaves the
         version deployed but not active (an approved version of the app keeps serving). Answers the version and
         whether it was made now (False: this rrotor already held the same files, their commit the same)."""

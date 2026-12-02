@@ -1,6 +1,6 @@
 """The work on this machine, read where it is: the crew's clones (the repos `glyphh_swarm` works in, in its data
 folder's `repos/`), each a workspace whose files, diffs and command log a person looks at from Glyphh's platform, in
-their own browser, at this rrotor's own address (docs/architecture.md, 7.1). None of it goes up the link or to
+their own browser, at this rrotor's own address (docs/reference/work-api.md). None of it goes up the link or to
 Glyphh's server: the answers are the files' own bytes, and they stay between the machine and the browser.
 
 A workspace's id is its folder's name, `<owner>__<repo>`. What is read: its folders (never `.git`), a file (from the

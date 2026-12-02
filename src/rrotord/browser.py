@@ -1,4 +1,4 @@
-"""A browser signed in to Glyphh for this rrotor, to open its apps (docs/architecture.md, 5.8). rrotor is an OAuth
+"""A browser signed in to Glyphh for this rrotor, to open its apps (docs/concepts/apps.md). rrotor is an OAuth
 client of the Glyphh server: registered once (`POST /oauth/register`, a public client with PKCE, its id kept in
 /data/oauth-client.json), it sends the browser to the server's `/oauth/authorize` with `resource` this runtime's
 own `/mcp` (the resource its introspection is bound to), exchanges the code at `/oauth/token`, and keeps the tokens

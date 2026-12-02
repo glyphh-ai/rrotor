@@ -1,4 +1,4 @@
-"""A run's Result: the status tells the caller what is next (docs/architecture.md, 5.3)."""
+"""A run's Result: the status tells the caller what is next (docs/reference/sdk.md)."""
 
 from __future__ import annotations
 

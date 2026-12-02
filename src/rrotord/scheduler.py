@@ -1,4 +1,4 @@
-"""The scheduler: the daemon calls each program's scheduled functions itself (docs/architecture.md, 5.6).
+"""The scheduler: the daemon calls each program's scheduled functions itself (docs/concepts/schedules.md).
 
 A program's manifest lists its `schedules`, each `{function, cron, tz?, input?, name?}` (rrotord/manifest.py,
 rrotord/cron.py). Once a minute the scheduler looks at the active version of every program and starts each schedule

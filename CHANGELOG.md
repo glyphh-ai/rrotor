@@ -1,0 +1,188 @@
+# Changelog
+
+What changed in rrotor, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+The version is `pyproject.toml`'s, and CI tags the published image with it
+(`ghcr.io/glyphh-ai/rrotor:<version>`). This file was reconstructed from the git history on 2026-12-02: each
+version below is the commit where `pyproject.toml` first carried that number, with that commit's date. No version
+has a git tag yet. rrotor is a research project and is before 1.0: a minor version may change or remove behaviour.
+
+## [Unreleased]
+
+Everything merged since 0.10.0. `pyproject.toml` still says 0.10.0, so the image tag `0.10.0` has been rebuilt
+with these changes.
+
+### Added
+
+- **Open source.** rrotor is licensed under Apache-2.0, with `LICENSE` and `NOTICE` (2026-11-25).
+- **Reasoning by proof.** A claim is checked against rules and facts with a solver (Z3), with no model:
+  `ctx.graph.reason`, `POST /v1/graph/reason`, MCP `reason_check`. A program's rules are kept in the graph as a
+  `ruleset` node ([docs](docs/concepts/reasoning.md)).
+- **Rules on every run.** When a run ends, what rrotor observed of it (its time, its graph and Ada access, the
+  hosts it reached for, the CLIs it ran) is checked against rules kept outside the program. A broken rule is always
+  an audit event, `rules.broken`; `on_broken` decides whether the run's Result stands (`record`) or the run fails
+  (`fail`, `E_RULES_BROKEN`). `GET /v1/rules`, `PUT /v1/rules/{name}`, `DELETE /v1/rules/{name}`; MCP `rules_show`,
+  `rules_set`, `rules_remove` ([docs](docs/concepts/rules.md)).
+- **Agents over the Agent Client Protocol.** A program opens a session with a CLI that is an agent,
+  `ctx.agent(name)`, and prompts it across turns. Gemini, Copilot and Cursor come ready. A caller opens a session
+  itself only with `RROTOR_AGENT_SESSIONS=on` (`agent_start`, `agent_prompt`, `agent_stop`,
+  `POST /v1/clis/{name}/agent`) ([docs](docs/concepts/acp-agents.md)).
+- **Ada models, native.** rrotor keeps Ada models itself: each a folder on the volume with its spec and a SQLite
+  file of its precedents, run by the kernel in the daemon. Programs ask with `ctx.ada` (`"ada": "read"` or
+  `"write"`); MCP has the `ada_*` tools ([docs](docs/concepts/ada.md)).
+- **Full compatibility with the `glyphh` SDK 5.0.0.** The REST routes are the Ada contract's (contract 5): versions
+  and activation, spec and settings changes with re-encode jobs, `learn`, `calibrate`, `backtest`, `export` and
+  `import` jobs, upload and download links, `usage`, the SDK's 3.0 call shape on `POST /v1/runs`, and
+  `Idempotency-Key` on every write. An Ada API key for a rrotor is `glyphh_ak_` followed by a credential its gate
+  takes ([docs](docs/building/ada-sdk.md)).
+- **Removing a program.** `program_remove` and `DELETE /v1/programs/{name}?confirm={name}` remove a program, a CLI
+  or an app with all that is its alone; `DELETE /v1/programs/{name}/versions/{n}` removes one version. A built-in
+  the image no longer carries is retired at the next start.
+- **The end-to-end eval.** `evals/run.py` checks a running rrotor from outside, over HTTP, with the published SDK;
+  its protocol and pass bar were written before its first run ([`evals/README.md`](evals/README.md)).
+- **Docs and identity.** The documentation is split into pages under [`docs/`](docs/README.md), with a getting
+  started guide, a configuration reference and an error-code reference; the README is rewritten; the logo;
+  `examples/hello`; this changelog; `CONTRIBUTING.md`, `SECURITY.md` and issue and pull request templates.
+
+### Changed
+
+- **No server is the default.** With no `RROTOR_SERVER` set there is no link and rrotor calls nobody; its callers
+  use runtime keys. A server that speaks the link protocol is optional.
+- A cluster of any number of nodes starts with `RROTOR_CLUSTER=on` and no key. Elected heads are a setting,
+  `RROTOR_CLUSTER_HA=on`. The audit log is always kept.
+- The code carries no public key of its own: a part's signature is checked with `RROTOR_RELEASE_PUBLIC_KEY` and a
+  work ticket's with `RROTOR_TICKET_PUBLIC_KEYS`, both from the environment.
+- `docs/architecture.md` is now a short map to the new pages. Its old section headings are kept.
+
+### Removed
+
+- **All licensing.** The licence key (`GLYPHH_LICENSE_KEY`, a key file, the link's `welcome`), the tiers, the node
+  and precedent caps, the daily heartbeat and `GET /v1/licence`. A key left in the environment or on `/data` is not
+  read ([docs](docs/concepts/open.md)).
+- **The built-in program `glyphh_bot`.** A built-in the image no longer carries is removed from a rrotor's volume
+  at its next start.
+- `E_ADA_NOT_HERE`: nothing answers 501.
+
+## [0.10.0] - 2026-11-23
+
+The commit is titled "rrotor 0.9.0"; `pyproject.toml` went from 0.8.0 to 0.10.0, and no 0.9.0 was published.
+
+### Changed
+
+- A bot's run (the built-in `glyphh_bot`) is one Claude Agent SDK turn (#43).
+
+## [0.8.0] - 2026-11-22
+
+### Added
+
+- **The machine's folders.** A call may carry folders of the machine, for a program whose manifest says
+  `"folders": true`: mounted into the run's sandbox, read or write, and told as `ctx.folders`. `RROTOR_FOLDERS`
+  names what may be given at all; the default is none. `rrotor.files` reads and changes their files with every path
+  checked. `GET /v1/folders` (#42).
+
+## [0.7.0] - 2026-11-22
+
+The commit is titled "rrotor 0.6.0"; it set `pyproject.toml` to 0.7.0.
+
+### Added
+
+- **The work, read from the browser.** `GET /v1/work` and under it: a clone's files, a diff and the command log,
+  read from the rrotor's own address with a signed work ticket (#40).
+
+## [0.6.0] - 2026-11-22
+
+### Added
+
+- The built-in program takes an orchestrator's pick, and each step answers its token usage (#39).
+
+### Changed
+
+- Swarms are called projects. The built-in program keeps its name, `glyphh_swarm`.
+- CI publishes the image to GHCR first, and to Fly's registry only while the runtimes app is there (#38).
+
+## [0.5.0] - 2026-11-21
+
+### Added
+
+- Built-in programs `glyphh_bot` and `glyphh_swarm`: a bot's or a swarm's turn runs on the chosen rrotor (#37).
+
+### Changed
+
+- The image carries Glyphh SDK 3.12.0.
+- A link `call` with no version runs the active one.
+
+## [0.4.0] - 2026-11-18
+
+### Added
+
+- **The graph.** One knowledge graph per rrotor, in SQLite: nodes, edges and passages, searched with BM25.
+  `ctx.graph`, `GET /v1/graph`, `POST /v1/graph/{op}`, the `graph_*` tools, and `examples/hubspot_pipeline` (#36).
+- **The secrets form.** `secrets_form`, an MCP App: the person types a secret's value into a form, never the chat.
+
+## [0.3.0] - 2026-11-02
+
+### Added
+
+- Apps of every type: a React page, a Markdown document, a PDF, a diagram or an image, each served in its own
+  shell (#34).
+
+### Changed
+
+- Link protocol 3: `app` and `apps` where protocol 2 said `artifact` and `artifacts`.
+
+## [0.2.0] - 2026-11-01
+
+### Added
+
+- **Apps.** A page published to a rrotor (`app_publish`, `POST /v1/apps`) and served at `/apps/<name>/` to the
+  org's people behind a browser sign-in (#33).
+- **The per-person CLI HOME.** A CLI runs in the caller's own HOME, so each signed-in person signs the CLI in as
+  themselves.
+
+## [0.1.0] - 2026-10-15
+
+The first commit of the code. The version stayed 0.1.0 until 2026-11-01, so everything merged in those weeks is
+listed here, in the order it landed.
+
+### Added
+
+- **The base** (2026-10-15): the program SDK `rrotor`, the daemon `rrotord` (the link client, the local API, the
+  program runner, the sandbox with bubblewrap, Landlock and seccomp, the egress proxy), the image, the
+  `daily_sales` sample, and tests at 100% line and branch coverage.
+- **Reached directly** (2026-10-16): runtime keys, a hosted machine's own address, the doorman, and MCP served by
+  rrotor itself. A sign-in on a hosted rrotor: the runtime as an OAuth protected resource (2026-10-17).
+- **Self-hosting** (2026-10-18): `RROTOR_MODE=self`, the Docker Compose, Helm and Terraform packages, the
+  air-gapped overlay, and a plain statement of what the container lacks when the sandbox cannot start.
+- **Logs, audit and drains** (2026-10-19): JSON log lines, audit events kept on disk, and an OpenTelemetry drain.
+- **The cluster** (2026-10-19): membership over mutual TLS from one secret, replication from a head, forwarding,
+  manual failover (`rrotord cluster promote`), elected heads, the cluster's drain and audit store at the head, and
+  the packages that run one. `E_HEAD_LOST` for a write the head had in hand when it was lost (#32).
+- **Secrets** (2026-10-31): a vault on the rrotor, encrypted with its own key, read as `ctx.secrets`.
+- **Schedules** (2026-10-31): cron expressions in the manifest, fired by the daemon as normal runs.
+- **`ctx.db`** (2026-10-31): a SQLite database in the program's data folder.
+- **CLIs** (2026-10-31): a CLI is a kind of program, installed pinned and checksummed at deploy and run one command
+  at a time in the sandbox (#30). The vendors' agent CLIs come in the image and sign in from the person's phone
+  (`cli_login`); a program runs a CLI with `ctx.cli`; the image carries the Glyphh SDK and the `glyphh` CLI (#31).
+
+### Changed
+
+- What changes the runtime itself (`PUT /v1/runtime/token`, the parts routes) answers only on a local rrotor
+  (2026-10-19, #7).
+- "Model" was renamed back to "program" (2026-10-31).
+
+### Removed
+
+- Workspaces, Drips, the browser part, and the first Programs and Gateway design (2026-10-15).
+- The first Ada integration (the Ada part, its SDK module, the precedent cap and store replication), 2026-10-31.
+  Ada models returned, native, after 0.10.0.
+
+[Unreleased]: https://github.com/glyphh-ai/rrotor/compare/b05e399...HEAD
+[0.10.0]: https://github.com/glyphh-ai/rrotor/commit/b05e399
+[0.8.0]: https://github.com/glyphh-ai/rrotor/commit/af5903d
+[0.7.0]: https://github.com/glyphh-ai/rrotor/commit/f6fda84
+[0.6.0]: https://github.com/glyphh-ai/rrotor/commit/c62f30a
+[0.5.0]: https://github.com/glyphh-ai/rrotor/commit/587626b
+[0.4.0]: https://github.com/glyphh-ai/rrotor/commit/eb034fc
+[0.3.0]: https://github.com/glyphh-ai/rrotor/commit/12e75a4
+[0.2.0]: https://github.com/glyphh-ai/rrotor/commit/89d38e4
+[0.1.0]: https://github.com/glyphh-ai/rrotor/commit/7e9b81f

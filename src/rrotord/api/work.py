@@ -1,4 +1,4 @@
-"""The work routes (docs/architecture.md, 7.1): what the platform's work panels read of this machine, from the
+"""The work routes (docs/reference/work-api.md): what the platform's work panels read of this machine, from the
 person's own browser (rrotord/api/cors.py), with a bearer every caller sends or a work ticket (rrotord/ticket.py).
 The reading itself is rrotord/work.py; it blocks on the disk and on git, so each runs in a thread.
 

@@ -1,4 +1,4 @@
-"""Cron expressions, as a program's manifest names its schedules (docs/architecture.md, 5.6): five fields, minute
+"""Cron expressions, as a program's manifest names its schedules (docs/concepts/schedules.md): five fields, minute
 hour day-of-month month day-of-week, each `*`, a number, a range `a-b`, a step `*/n`, `a-b/n` or `a/n` (from `a` to
 the field's end), or a list of those, comma-separated; months `JAN`-`DEC` and days `SUN`-`SAT` by name too, and day 7
 is Sunday as 0 is. `@hourly`, `@daily` (`@midnight`), `@weekly`, `@monthly`, `@yearly` (`@annually`) stand for their

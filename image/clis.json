@@ -1,5 +1,5 @@
 {
-  "_": "The vendors' agent CLIs the image carries (docs/architecture.md, 5.7, built-in CLIs): each pinned to a version and the SHA-256 of its download for linux amd64 and arm64, unpacked by image/clis.py under /usr/local/lib/rrotor-clis/<name>/ with `command` linked into /usr/local/bin, and its manifest (`manifest`, install from the image) written beside it, which rrotord deploys at boot as a built-in CLI. Raise a pin here: version, url and sha256 of both builds.",
+  "_": "The vendors' agent CLIs the image carries (docs/concepts/clis.md, built-in CLIs): each pinned to a version and the SHA-256 of its download for linux amd64 and arm64, unpacked by image/clis.py under /usr/local/lib/rrotor-clis/<name>/ with `command` linked into /usr/local/bin, and its manifest (`manifest`, install from the image) written beside it, which rrotord deploys at boot as a built-in CLI. Raise a pin here: version, url and sha256 of both builds.",
   "clis": {
     "claude": {
       "vendor": "Anthropic",

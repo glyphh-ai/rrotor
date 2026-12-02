@@ -1,4 +1,4 @@
-"""What the Glyphh catalogue says of this rrotor's apps (docs/architecture.md, 5.8; the server's
+"""What the Glyphh catalogue says of this rrotor's apps (docs/concepts/apps.md; the server's
 docs/specs/apps.md, 3.4): each app's reviewed version and its state (draft, approved, rejected, retired) and the
 roles that may open it, told down the link (`app` messages, and the welcome's whole list) and kept in /data/apps.json
 so a restart serves the same; and the reviewer groups, who may open a draft. With the link off there is no

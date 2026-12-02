@@ -1,4 +1,4 @@
-"""An app's manifest (`"kind": "app"`, docs/architecture.md, 5.8): its app block checked, a static page needing no
+"""An app's manifest (`"kind": "app"`, docs/concepts/apps.md): its app block checked, a static page needing no
 program.py, the functions its page calls among its own, its roles lower-cased."""
 
 from __future__ import annotations
