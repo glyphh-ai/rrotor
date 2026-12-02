@@ -24,8 +24,9 @@ at the end of this file, with why.
    until it has ended (at most 120 seconds) and the instance is waited for after a restart (at most 120 seconds).
 3. A check passes only on the exact condition written for it. A refusal counts as a pass only where the section says
    which refusal (its HTTP status and its code) is the documented answer.
-4. At the end the eval removes what it made (`--keep` leaves it). rrotor has no API that removes a deployed program:
-   the `eval_…` programs and the `eval_agent` CLI stay deployed, and the last check says so (`SKIP`, not `PASS`).
+4. At the end the eval removes what it made (`--keep` leaves it): its models, its graph nodes and rulesets, and its
+   programs and the `eval_agent` CLI, through the API (`DELETE /v1/programs/{name}?confirm={name}`), a program that
+   names the CLI before the CLI. The last check passes only when `GET /v1/programs` lists none of them.
 
 ## The environments
 
@@ -154,9 +155,22 @@ Three programs are deployed as git bundles (`POST /v1/programs/deploy`): `eval_a
 - `idempotency.once`: 5 cases with no key part recorded to it twice with one key: the model has 5 precedents, not 10.
 - `idempotency.mismatch`: the same key with another body is 422 `E_IDEMPOTENCY`.
 
+### remove (a program removed)
+`eval_waiter` is deployed: its one secret (`EVAL_TOKEN`) is set, it is given a ruleset of its own, and its `start`
+asks for an approval.
+- `remove.pending_refused`: with a run of it waiting for that approval, `DELETE /v1/programs/eval_waiter` (confirmed)
+  answers 409 `E_PROGRAM_BUSY` naming the run, and the program is still listed.
+- `remove.with_its_own`: the run cancelled, the same `DELETE` answers 200 with `removed: true`, `versions: [1]`,
+  `secrets: 1` and `ruleset: true`; `GET /v1/programs` no longer lists it, a call of it is 404 `E_PROGRAM_MISSING`,
+  and `GET /v1/rules` has no ruleset of its name.
+- `remove.cli_in_use_refused`: `DELETE /v1/programs/eval_agent` while `eval_agent_user` names that CLI answers 409
+  `E_PROGRAM_IN_USE` naming `eval_agent_user`. `SKIP` when `agent.cli` was skipped (there is no such CLI then).
+
 ### restart (only with `--restart-cmd`; otherwise every check here is `SKIP`)
 Before the restart the eval makes `eval_durable` (40 cases, learned, a second version, a done learn job), a graph
-node and a ruleset, and notes a decision and the month's read count. It runs the command, waits for `/v1/health`.
+node and a ruleset, and notes a decision and the month's read count; it also deploys `eval_gone` and removes it. It
+runs the command, waits for `/v1/health`.
+- `restart.removed_gone`: `eval_gone`, removed before the restart, is not listed after it, and a call of it is 404.
 - `restart.model`: the same decision (outcome and probabilities), the same two versions, 40 precedents.
 - `restart.job`: the learn job is still read by its id, `done`, with its result.
 - `restart.graph_rules`: the graph node and the ruleset are there.
@@ -183,13 +197,15 @@ What the eval cannot see from outside (a packet capture on the container) it doe
 ### cleanup
 - `cleanup.models`: every `eval_…` model deleted; `GET /v1/models` names none.
 - `cleanup.graph_rules`: the `eval_deal` nodes and the `eval_…` rulesets removed.
-- `cleanup.programs`: `SKIP`, naming the `eval_…` programs and the CLI left deployed (there is no API to remove one).
+- `cleanup.programs`: every `eval_…` program and the `eval_agent` CLI removed through the API, each `DELETE`
+  answering 200; `GET /v1/programs` then names none. (`SKIP` only with `--keep`.)
 
 ## Overall pass bar
 
 The eval passes when no check is `FAIL`. `SKIP` is allowed only for: the `restart` section without `--restart-cmd`,
-`agent.cli` when the instance refuses the scripted CLI (then `agent.program` is the labelled fallback), and
-`cleanup.programs`. `correctness.default_settings` and `correctness.accuracy` report numbers and gate nothing.
+`agent.cli` when the instance refuses the scripted CLI (then `agent.program` is the labelled fallback and
+`remove.cli_in_use_refused` is skipped with it), and the `cleanup` section with `--keep`.
+`correctness.default_settings` and `correctness.accuracy` report numbers and gate nothing.
 
 ## Changes after the first run
 
@@ -207,4 +223,13 @@ The eval passes when no check is `FAIL`. `SKIP` is allowed only for: the `restar
   section is about, that the MCP tools answer what the API answers: `ada_decide` equals `POST /v1/decide` for the
   case (outcome and probabilities), and `ada_query` equals `POST /v1/models/eval_mcp/query` (top and outcomes).
 
-Nothing else was changed. In particular `hosts.manifests`, which failed in both runs, is as it was written.
+Nothing else was changed then. In particular `hosts.manifests`, which failed in both runs, is as it was written.
+
+- **`cleanup.programs`, and the `remove` section: rrotor can now remove a program.** When the eval was written
+  rrotor had no API to remove a deployed program, so `cleanup.programs` was a `SKIP` that named what it left, and
+  the `eval_…` programs were taken off the volume by hand after each run. `DELETE /v1/programs/{name}` was built
+  since, for that reason. Protocol point 4 and `cleanup.programs` now ask that the eval's programs and its CLI are
+  really removed through the API (a `PASS` or a `FAIL`, no longer a `SKIP`), and three checks of the removal itself
+  were added (`remove.pending_refused`, `remove.with_its_own`, `remove.cli_in_use_refused`) with one of its
+  durability (`restart.removed_gone`). These were written here before the changed eval was first run. No check
+  that existed was loosened: `cleanup.programs` became stricter.

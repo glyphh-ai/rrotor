@@ -205,6 +205,17 @@ class Scheduler:
         self._audit("schedule.pause" if paused else "schedule.resume", schedule=key, program=program)
         return next(s for s in self.view() if s["id"] == key)
 
+    def forget(self, program: str) -> int:
+        """A program removed: what was kept of its schedules (paused or not, the last run, the next fire) is too.
+        Answers how many schedules its active version had."""
+        mine = [key for key, _, _ in self.entries() if key.startswith(f"{program}/")]
+        state = self._state()
+        kept = {key: value for key, value in state.items() if not key.startswith(f"{program}/")}
+        if kept != state:
+            write_json(self.path, kept)
+        self.due = {key: value for key, value in self.due.items() if not key.startswith(f"{program}/")}
+        return len(mine)
+
     async def run(self) -> None:
         """Look once a minute, just past it, from now on."""
         self.last = self.clock()

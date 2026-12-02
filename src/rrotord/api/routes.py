@@ -172,6 +172,19 @@ def setup(app: web.Application, s: Services) -> None:
     async def deploy(request: web.Request) -> web.Response:
         return web.json_response(await ops.deploy(s, await body(request)), status=201)
 
+    async def program_remove(request: web.Request) -> web.Response:
+        """A program, a CLI or an app removed with all that is its alone (`confirm` repeats its name), or, with a
+        version in the path, that one version. Not undone."""
+        name, version = request.match_info["name"], request.match_info.get("version")
+        if version is None and request.query.get("confirm") != name:
+            raise Conflict(
+                "Confirm by sending the program's name as ?confirm=.",
+                code="E_CONFLICT",
+                reason="confirm",
+                program=name,
+            )
+        return web.json_response(await ops.program_remove(s, name, version))
+
     async def secrets_list(request: web.Request) -> web.Response:
         return web.json_response(await ops.secrets_list(s, request.match_info["name"]))
 
@@ -434,6 +447,8 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_put("/v1/runtime/token", local_only(s.config.mode, runtime_token))
     app.router.add_get("/v1/programs", programs)
     app.router.add_post("/v1/programs/deploy", deploy)
+    app.router.add_delete("/v1/programs/{name}", program_remove)
+    app.router.add_delete("/v1/programs/{name}/versions/{version}", program_remove)
     app.router.add_get("/v1/programs/{name}/secrets", secrets_list)
     app.router.add_put("/v1/programs/{name}/secrets/{secret}", secret_set)
     app.router.add_delete("/v1/programs/{name}/secrets/{secret}", secret_delete)

@@ -138,8 +138,13 @@ async def test_deploys_and_keys_are_shipped_from_the_head(ring: Ring, repo: GitR
     assert (found.venv / "bin").is_dir()  # the head's build, fetched: no git and no PyPI on the follower
     status, body = await ring.post("n1", "/v1/runs", {"program": "echo", "function": "start", "inputs": {"a": 1}})
     assert (status, body["data"], body["run_id"][:3]) == (200, {"echo": {"a": 1}}, "n1~"), body
-    head.runner.programs.remove(head.runner.programs.active("echo"))  # type: ignore[arg-type]
-    await until(lambda: one.runner.programs.by_sha("echo", sha) is None)
+    # removed through the follower: its head removes it, and it is gone on both, folder and all
+    res = await ring.clients["n1"].delete("/v1/programs/echo?confirm=echo", headers=ring.headers())
+    gone = await res.json()
+    assert (res.status, gone["removed"], gone["versions"]) == (200, True, [1]), gone
+    assert head.runner.programs.names() == [] and one.runner.programs.by_sha("echo", sha) is None
+    await until(lambda: one.runner.programs.names() == [])
+    assert [e["kind"] for e in head.cluster.replication.log.read(0, 1000)][-1] == "remove"
     # the runtime keys
     head.access.set_keys(["f" * 64])
     await until(lambda: one.access.keys == ["f" * 64])

@@ -125,6 +125,23 @@ sequenceDiagram
 - **Every deploy is reported** up the link, when there is one, as `deployed`, however it was asked for, so the
   server records every program and version on the runtime (the diagram's two messages to the server are the
   link's).
+- **Removed by name:** `program_remove` (and `DELETE /v1/programs/{name}?confirm={name}`) removes a program whole,
+  and a CLI or an app the same way, since each is a program here. With it go what is its alone: every version, its
+  `files/` and `data/`, a CLI's install and the homes signed in to it, its secrets, what was kept of its schedules,
+  its own ruleset ([5.9](#59-the-graph)) and, for an app, the catalogue's word on it. The answer says so in counts:
+  `{program, kind, removed: true, versions, files, data, secrets, schedules, ruleset, kept}`. What stays is what is
+  not the program's alone: its runs' records and its audit events, and what it wrote to the graph and to Ada models.
+  It is refused, 409, for a built-in the image carries (`E_PROGRAM_BUILTIN`: rrotor would deploy it again at its next
+  start), for a CLI another program's active version names (`E_PROGRAM_IN_USE`, naming them), and while a run of it
+  has not ended, running or waiting for an input or an approval (`E_PROGRAM_BUSY`, naming the runs: cancel them
+  first). `DELETE /v1/programs/{name}/versions/{n}` (`program_remove` with `version`) removes one version, which may
+  not be the active one (`E_VERSION_ACTIVE`: deploy another first, or remove the program). Each is an audit event,
+  `program.remove`, a refusal too. It is not undone, and it is not told up the link: a server learns of it from the
+  next `hello`, which lists what is deployed.
+- **A built-in the image no longer carries is retired** at the start after the image changed: removed as above, with
+  its files, data and secrets, and audited (`program.remove`, `retired: true`). One that cannot be removed yet (a run
+  of it still waits; a program still names the CLI) is logged and left for a later start. A program a person deployed
+  under a built-in's name is theirs, and is never retired.
 - **The sample:** `examples/daily_sales/` is a program that needs no part, used to test the base end to end: it reads
   a sales export from its folder, converts the total with one declared host, asks approval for its `write` step and writes a
   ledger.
@@ -1135,6 +1152,7 @@ The glyphh SDK sends a key with every write.
 | `GET /v1/health` | Version, mode, runtime id, the link's state (`no_token`, `connecting`, `online`, `backoff`, `refused`, `replaced`, `upgrade_needed`, `bad_hello`, `off`), each sandbox layer (self-hosted: `container_needs`), the parts, how many keys it holds, runs waiting for approval, the number of programs, `cluster` (`{role: standalone}`, or the cluster's id, this node's role and status, whether it is ready, the head, the term and the members' count), `drains` (per signal: `state` (`off`, `waiting`, `ok`, `failing`), `buffered`, `dropped`, `last_export_at`) and `server_logs` (`on`, and the warning while it is) |
 | `GET /v1/programs` | Each program, its versions (number, commit, when), the active one, its functions |
 | `POST /v1/programs/deploy` | `{repo, commit, token?}` or `{bundle, commit}` ([2.2](#22-build-deploy-and-call)): `201 {program, version, commit_sha, deployed_at}` |
+| `DELETE /v1/programs/{name}?confirm={name}`, `DELETE /v1/programs/{name}/versions/{n}` | A program, a CLI or an app removed with all that is its alone ([2.2](#22-build-deploy-and-call)): `{program, kind, removed: true, versions, files, data, secrets, schedules, ruleset, kept}`; without `confirm`, 409 `E_CONFLICT` (`reason: confirm`). One version that is not the active one: `{program, version, commit_sha, deployed_at, removed: true}`. 404 `E_PROGRAM_MISSING`, `E_VERSION_MISSING`; 409 `E_PROGRAM_BUILTIN`, `E_PROGRAM_IN_USE` (`programs`), `E_PROGRAM_BUSY` (`runs`), `E_VERSION_ACTIVE` |
 | `GET /v1/programs/{name}/secrets` | `{program, secrets: [{name, declared, set}]}`: never a value ([5.5](#55-secrets)) |
 | `PUT /v1/programs/{name}/secrets/{secret}`, `DELETE …` | `{value}`: a secret set, encrypted with the rrotor's key; deleted. `{program, name, set}` |
 | `GET /v1/graph` | The graph's schema: `{types: [{type, count, props, sources}], relations: [{from, rel, to, count}], nodes, edges, chunks}` ([5.9](#59-the-graph)) |
@@ -1182,6 +1200,7 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 |---|---|
 | `programs_list` | The programs, their versions, the active one, its functions |
 | `program_deploy` `{repo, commit, token?}` | A commit of a GitHub repo as the program's next version |
+| `program_remove` `{name, version?}` | `DELETE /v1/programs/{name}` (the tool's call is the confirmation), with `version` `DELETE …/versions/{n}`: a program removed, and a CLI or an app the same way (there is no `cli_remove` or `app_remove`: each is a program) |
 | `program_call` `{program, function?, inputs?, version?, clearance?}` | Opens a run: the first `Result`, with its data |
 | `program_continue` `{run_id, answer}` | The next `Result` |
 | `program_cancel` `{run_id}` | Stops a run |
@@ -1213,7 +1232,7 @@ with the refusal's code to everything but `/healthz`, `/readyz`, `/v1/health` an
 ([14](#14-the-cluster)).
 
 **In a cluster** ([14](#14-the-cluster)) every route and tool answers the same on every node: a follower sends a
-writing call (`"writes": true`, or any call of a program with data), any command of a CLI, a deploy, and anything about a run
+writing call (`"writes": true`, or any call of a program with data), any command of a CLI, a deploy, a removal, and anything about a run
 another node holds (run ids are `<node id>~<uuid>`) to its head, which does it as the same caller; `GET
 /v1/approvals` gathers every node's. A member's answers carry `Rrotor-Cluster-Seq` (the head's last seq, a
 follower's applied one); a follower that forwarded a write answers once it has applied it (up to 2 s), and a request
@@ -1677,7 +1696,12 @@ write to the head.
   without data, secrets, the graph or Ada itself, with `/files` mounted read-only
   (`--ro-bind`, and Landlock read-only; `ctx.readonly` is true): a function marked `false` that writes fails
   `E_READ_ONLY`, naming it, and the folder is untouched.
-- **Forwarding** (`api/forward.py`, `cluster/node.py`): a writing call, a deploy, and continue, cancel, status and
+- **A removal** is done on the head and reaches the others as the `remove` entries of the program's versions (the
+  entry an earlier release logs too): a node that applies the removal of a program's last version drops the
+  program's folder, and a snapshot drops a program the head no longer holds. The head checks its own runs: a run of
+  a non-writing program that still waits on a follower does not refuse the removal, and ends when it is next
+  continued (its version is gone).
+- **Forwarding** (`api/forward.py`, `cluster/node.py`): a writing call, a deploy, a removal, and continue, cancel, status and
   log of a run another node holds go to the head over the cluster transport (`forward {op, args, who, target,
   deadline}`), with the caller as data (its actor, address and route), and the head does them as that caller: its
   audit events name them, and a forwarded call is audited where it runs, never twice. A run held by another

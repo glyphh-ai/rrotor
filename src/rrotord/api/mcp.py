@@ -28,7 +28,8 @@ INSTRUCTIONS = (
     "This person's Glyphh runtime (rrotor): their programs, deployed by commit and run here. programs_list shows them; "
     "program_call runs a function and answers its Result (done, needs_input, needs_approval or failed, with data); "
     "program_continue answers a run waiting for input; run_status and run_log read a run; approvals lists the steps "
-    "waiting for the person; program_deploy deploys a commit of a program's GitHub repo; audit_query reads the audit "
+    "waiting for the person; program_deploy deploys a commit of a program's GitHub repo and program_remove removes "
+    "a program (a CLI or an app too) with its files, data and secrets; audit_query reads the audit "
     "log; cluster_status shows the runtime's cluster; secrets_form shows the person a form to set a "
     "program's secrets themselves (call it whenever a program needs a secret set, and never ask for a secret's value "
     "in the chat); secrets_list, secret_set and secret_delete keep them (values are never shown back); "
@@ -123,6 +124,10 @@ async def approvals(s: Services, _: dict[str, Any]) -> dict[str, Any]:
 
 async def program_deploy(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.deploy(s, args)
+
+
+async def program_remove(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.program_remove(s, ops.text_of(args, "name"), args.get("version"))
 
 
 async def audit_query(s: Services, args: dict[str, Any]) -> dict[str, Any]:
@@ -710,6 +715,18 @@ TOOLS: tuple[Tool, ...] = (
             {"repo": {"type": "string"}, "commit": {"type": "string"}, "token": {"type": "string"}}, ["repo", "commit"]
         ),
         program_deploy,
+    ),
+    Tool(
+        "program_remove",
+        "Remove a program from this runtime, with all that is its alone: every version, its files and data, its "
+        "secrets, its schedules, its own ruleset. A CLI (clis_list) and an app (apps_list) are programs too and are "
+        "removed the same way: a CLI with its install and the sign-ins kept for it, an app with its pages. Not "
+        "undone. Refused for a built-in the image carries (E_PROGRAM_BUILTIN), a CLI another program names "
+        "(E_PROGRAM_IN_USE), and while a run of it has not ended (E_PROGRAM_BUSY: cancel it first). Its runs' "
+        "records and audit events stay, and so does what it wrote to the graph and to Ada models. With version, "
+        "only that version, which may not be the active one (E_VERSION_ACTIVE).",
+        _obj({"name": {"type": "string"}, "version": {"type": "integer", "minimum": 1}}, ["name"]),
+        program_remove,
     ),
     Tool(
         "audit_query",

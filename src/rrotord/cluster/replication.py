@@ -367,9 +367,12 @@ class Replication:
         if kind == "deploy":
             await self._deploy(entry)
         elif kind == "remove":
-            found = self.programs.by_sha(str(entry["program"]), str(entry["commit_sha"]))
+            name = str(entry["program"])
+            found = self.programs.by_sha(name, str(entry["commit_sha"]))
             if found is not None:
                 self.programs.remove(found)
+            if name in self.programs.names() and not self.programs.versions(name):
+                self.programs.drop(name)  # its last version: the head removed the program, and it is gone here too
         elif kind == "keys":
             self.access.set_keys(list(entry.get("hashes") or []))
         elif kind == "member":
@@ -477,5 +480,8 @@ class Replication:
             active = self.programs.by_sha(name, described["active"]) if described.get("active") else None
             if active is not None:
                 self.programs.activate(active)
+        for name in self.programs.names():
+            if name not in programs:  # removed on the head since this node last heard: gone here too
+                self.programs.drop(name)
         self.access.set_keys(list(about.get("keys") or []))
         return about

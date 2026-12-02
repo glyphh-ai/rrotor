@@ -21,6 +21,7 @@ from rrotord import log as logs
 from rrotord.access import Access
 from rrotord.ada import Ada
 from rrotord.aggregate import Aggregate, ClusterAudit
+from rrotord.api import ops
 from rrotord.api.app import make
 from rrotord.api.routes import Services
 from rrotord.audit import SERVER, Audit
@@ -336,6 +337,31 @@ class Daemon:
                 done.append(f"{made.program} v{made.version}")
         return done
 
+    async def retire_builtins(self) -> list[str]:
+        """The built-ins an earlier image carried and this one does not (a CLI gone from /usr/local/lib/rrotor-clis, a
+        program from rrotor-programs), removed as the API removes one (ops.removal: with its files, data and
+        secrets), an audit event each. One a person deployed under that name is theirs and stays. One that cannot
+        be removed yet (a run of it still waits, a program still names the CLI) is logged and left for a later
+        start; a folder of built-ins that is not there at all (no image) retires nothing."""
+        s, gone = self.services(), []
+        for name in self.runner.programs.names():
+            active = self.runner.programs.active(name)
+            if active is None or active.builtin is None:
+                continue
+            folder = self.config.builtin_clis if active.manifest.kind == "cli" else self.config.builtin_programs
+            if not folder.is_dir() or (folder / name / "glyphh.json").is_file():
+                continue
+            try:
+                done = await ops.removal(s, name)
+            except RrotorError as err:
+                why = {"program": name, "code": err.code}
+                log.warning("a built-in the image no longer carries was not retired", extra=why)
+                continue
+            outcome = {"status": "done", "code": None}
+            self.audit.emit("program.remove", program=name, versions=done["versions"], retired=True, outcome=outcome)
+            gone.append(name)
+        return gone
+
     async def _expire(self) -> None:
         while True:
             await asyncio.sleep(EXPIRE_EVERY)
@@ -375,6 +401,8 @@ class Daemon:
         for program in await self.install_builtin_programs():
             log.info("built-in program deployed", extra={"program": program})
         await self.runner.recover()
+        for name in await self.retire_builtins():
+            log.info("built-in retired: the image no longer carries it", extra={"program": name})
         api = web.AppRunner(make(self.services()), access_log=None)
         await api.setup()
         await web.TCPSite(api, "0.0.0.0", self.config.local_port).start()  # noqa: S104  (published to loopback only)

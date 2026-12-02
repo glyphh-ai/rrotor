@@ -111,6 +111,12 @@ class Vault:
     def names(self, program: str) -> list[str]:
         return sorted(self._sealed(program))
 
+    def drop(self, program: str) -> int:
+        """Every secret of a program, gone with it: how many there were."""
+        held = len(self._sealed(program))
+        self._path(program).unlink(missing_ok=True)
+        return held
+
     def values(self, program: str, names: list[str]) -> tuple[dict[str, str], list[str]]:
         """The values of `names` set for `program`, and the names not set (in order)."""
         sealed = self._sealed(program)

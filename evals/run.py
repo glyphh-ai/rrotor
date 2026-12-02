@@ -143,6 +143,18 @@ def start(ctx, inputs):
         return Result.done({"code": err.code, "reason": str(err)})
     return Result.done({"replies": replies})
 """
+WAITER = """
+from rrotor import Result
+
+def start(ctx, inputs):
+    return Result.done("went" if ctx.ask_approval("go", "Go?") else "stayed")
+"""
+GONE = """
+from rrotor import Result
+
+def start(ctx, inputs):
+    return Result.done("here")
+"""
 # a scripted agent: the Agent Client Protocol on stdin and stdout, a JSON-RPC message a line
 ACP = """
 import json, sys
@@ -204,6 +216,11 @@ class Api:
         wanted = (want,) if isinstance(want, int) else want
         assert status in wanted, f"POST {path}: {status} {answer}"
         return answer
+
+    def remove(self, program: str) -> tuple[int, Any]:
+        """A program (a CLI too) removed, confirmed by its name: the status and the answer."""
+        status, body, _ = self.send("DELETE", f"/v1/programs/{program}?confirm={program}")
+        return status, body
 
     def refused(self, method: str, path: str, body: Any = None) -> tuple[int, str]:
         status, answer, _ = self.send(method, path, body)
@@ -306,6 +323,15 @@ def clean(api: Api) -> None:
             api.send("DELETE", f"/v1/rules/{name}")
     nodes = [{"type": "eval_deal", "key": k} for k in ("a", "b", "c", "z", "durable")]
     api.send("POST", "/v1/graph/delete", {"nodes": nodes})
+    unprogrammed(api)
+
+
+def unprogrammed(api: Api) -> dict[str, tuple[int, Any]]:
+    """Every `eval_…` program removed through the API, a CLI last (a program that names it goes first): what each
+    removal answered."""
+    found = [p for p in api.get("/v1/programs")["programs"] if p["name"].startswith("eval_")]
+    found.sort(key=lambda p: (p["kind"] == "cli", p["name"]))
+    return {p["name"]: api.remove(p["name"]) for p in found}
 
 
 # -- the sections ---------------------------------------------------
@@ -704,7 +730,7 @@ def idempotency(api: Api, report: Report) -> dict[str, Any]:
 
 
 def restart(api: Api, report: Report, command: str | None, once: dict[str, Any]) -> None:
-    names = ("model", "job", "graph_rules", "usage", "idempotency_forgotten")
+    names = ("model", "job", "graph_rules", "usage", "idempotency_forgotten", "removed_gone")
     if not command:
         for name in names:
             report.add(f"restart.{name}", "restart durability", "skip", "no --restart-cmd was given")
@@ -724,6 +750,9 @@ def restart(api: Api, report: Report, command: str | None, once: dict[str, Any])
         api.post("/v1/graph/upsert", {"nodes": [node]})
         api.send("PUT", "/v1/rules/eval_durable", {"vars": {"seconds": "real"}, "rules": ["seconds <= 3000"]})
         before["reads"] = api.get("/v1/usage")["requests"]["used"]
+        status, body = api.deploy({"name": "eval_gone", "functions": {"start": {}}}, GONE)
+        same(status, 201, f"deploying eval_gone: {body}")
+        same(api.remove("eval_gone")[0], 200, "removing eval_gone:")
         subprocess.run(shlex.split(command), check=True, capture_output=True, text=True, timeout=300)
         until, back = time.monotonic() + WAIT, False
         while not back:
@@ -769,7 +798,57 @@ def restart(api: Api, report: Report, command: str | None, once: dict[str, Any])
     report.check("restart.job", "an ended job is still read", job)
     report.check("restart.graph_rules", "the graph and the rules are kept", graph_rules)
     report.check("restart.usage", "the month's reads are kept", usage)
+
+    def removed_gone() -> str:
+        listed = [p["name"] for p in api.get("/v1/programs")["programs"]]
+        assert "eval_gone" not in listed, "eval_gone, removed before the restart, is listed again"
+        same(api.refused("POST", "/v1/runs", {"program": "eval_gone", "inputs": {}}), (404, "E_PROGRAM_MISSING"))
+        return "eval_gone, removed before the restart, is not listed and not called"
+
     report.check("restart.idempotency_forgotten", "a documented limit: idempotency keys are not kept", forgotten)
+    report.check("restart.removed_gone", "a removed program stays removed", removed_gone)
+
+
+def remove(api: Api, report: Report) -> None:
+    seen: dict[str, Any] = {}
+
+    def pending() -> str:
+        manifest = {"name": "eval_waiter", "functions": {"start": {"approvals": ["go"]}}, "secrets": ["EVAL_TOKEN"]}
+        status, body = api.deploy(manifest, WAITER)
+        same(status, 201, f"deploying eval_waiter: {body}")
+        same(api.send("PUT", "/v1/programs/eval_waiter/secrets/EVAL_TOKEN", {"value": "not-a-real-token"})[0], 200)
+        own = {"vars": {"seconds": "real"}, "rules": ["seconds <= 3000"]}
+        same(api.send("PUT", "/v1/rules/eval_waiter", own)[0], 200, "its ruleset:")
+        run = seen["run"] = api.call("eval_waiter")
+        same(run["status"], "needs_approval", f"its run: {run['data']}")
+        status, body = api.remove("eval_waiter")
+        same((status, body["error"]["code"], body["error"]["runs"]), (409, "E_PROGRAM_BUSY", [run["run_id"]]))
+        assert "eval_waiter" in [p["name"] for p in api.get("/v1/programs")["programs"]], "it is gone all the same"
+        return "409 E_PROGRAM_BUSY, naming the run that waits for an approval"
+
+    def with_its_own() -> str:
+        assert "run" in seen, "remove.pending_refused did not get as far as its run"
+        api.post(f"/v1/runs/{seen['run']['run_id']}/cancel")
+        status, gone = api.remove("eval_waiter")
+        same(status, 200, f"the removal: {gone}")
+        kept = {k: gone[k] for k in ("removed", "versions", "secrets", "ruleset")}
+        same(kept, {"removed": True, "versions": [1], "secrets": 1, "ruleset": True})
+        assert "eval_waiter" not in [p["name"] for p in api.get("/v1/programs")["programs"]], "it is still listed"
+        same(api.refused("POST", "/v1/runs", {"program": "eval_waiter", "inputs": {}}), (404, "E_PROGRAM_MISSING"))
+        assert "eval_waiter" not in api.get("/v1/rules")["programs"], "its ruleset is still there"
+        return "removed with its version, its secret and its ruleset; not listed, not called"
+
+    def cli_in_use() -> str:
+        held = {c["name"] for c in api.get("/v1/clis")["clis"]}
+        if "eval_agent" not in held:
+            raise Skip("agent.cli was skipped: there is no eval_agent CLI here")
+        status, body = api.remove("eval_agent")
+        same((status, body["error"]["code"], body["error"]["programs"]), (409, "E_PROGRAM_IN_USE", ["eval_agent_user"]))
+        return "409 E_PROGRAM_IN_USE, naming eval_agent_user"
+
+    report.check("remove.pending_refused", "a program with a run that waits is not removed", pending)
+    report.check("remove.with_its_own", "a program is removed with its secrets and its ruleset", with_its_own)
+    report.check("remove.cli_in_use_refused", "a CLI a program names is not removed", cli_in_use)
 
 
 def named(text: Any) -> list[str]:
@@ -838,14 +917,20 @@ def cleanup(api: Api, report: Report, keep: bool) -> None:
         same(left, [], "eval_ rulesets left:")
         return "the eval_deal nodes and the eval_ rulesets removed"
 
+    def programs() -> str:
+        refused = {name: body for name, (status, body) in unprogrammed(api).items() if status != 200}
+        assert not refused, f"not removed: {refused}"
+        left = sorted(p["name"] for p in api.get("/v1/programs")["programs"] if p["name"].startswith("eval_"))
+        same(left, [], "eval_ programs left:")
+        return "every eval_ program and the eval_agent CLI removed through the API"
+
     if keep:
-        for name in ("models", "graph_rules"):
+        for name in ("models", "graph_rules", "programs"):
             report.add(f"cleanup.{name}", "what the eval made is removed", "skip", "--keep was given")
-    else:
-        report.check("cleanup.models", "the eval's models are removed", models)
-        report.check("cleanup.graph_rules", "its graph nodes and rulesets are removed", graph_rules)
-    left = sorted(p["name"] for p in api.get("/v1/programs")["programs"] if p["name"].startswith("eval_"))
-    report.add("cleanup.programs", "its programs are removed", "skip", f"rrotor has no API to remove one; left: {left}")
+        return
+    report.check("cleanup.models", "the eval's models are removed", models)
+    report.check("cleanup.graph_rules", "its graph nodes and rulesets are removed", graph_rules)
+    report.check("cleanup.programs", "its programs and its CLI are removed", programs)
 
 
 def main() -> int:
@@ -873,6 +958,7 @@ def main() -> int:
     graph(api, report)
     agent(api, report)
     once = idempotency(api, report)
+    remove(api, report)
     restart(api, report, args.restart_cmd, once)
     hosts(api, report, started, args.container)
     cleanup(api, report, args.keep)
