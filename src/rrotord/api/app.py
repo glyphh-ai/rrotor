@@ -1,6 +1,7 @@
 """The API's application: the request's context (who it is for, forgotten after it; its span, with a drain), the
 platform's few reads from a browser (rrotord/api/cors.py), the errors, a cluster's refusal and its seqs, the gate,
-the routes; and, in a cluster, what a forwarded request does here (rrotord/api/forward.py)."""
+a write made once however often it is sent (rrotord/api/once.py), the routes; and, in a cluster, what a forwarded
+request does here (rrotord/api/forward.py)."""
 
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ from rrotord.api import forward
 from rrotord.api.cors import cors
 from rrotord.api.errors import AUDIT, Handler, errors
 from rrotord.api.gate import gate
+from rrotord.api.once import once
 from rrotord.api.routes import BODY_MAX, Services, setup
 from rrotord.audit import WHO
 from rrotord.cluster.node import Cluster
@@ -91,6 +93,7 @@ def make(services: Services) -> web.Application:
                 services.browser,
                 lambda: services.credentials.runtime_id or services.config.runtime_id,
             ),
+            once(),
         ],
         client_max_size=BODY_MAX,
     )

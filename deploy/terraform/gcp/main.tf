@@ -54,6 +54,7 @@ locals {
       otel_resource = var.otel_resource_attributes
       server_logs   = var.server_logs ? "on" : "off"
       log_payloads  = var.log_payloads ? "on" : "off"
+      agents        = var.agent_sessions ? "on" : "off"
       drain_at      = var.drain_at
       audit_days    = var.audit_retention_days
       node_id       = local.cluster ? n.id : ""

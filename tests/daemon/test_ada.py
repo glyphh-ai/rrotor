@@ -1,14 +1,15 @@
 """Ada (rrotord/ada.py): a model made from its spec in a folder of its own, listed, described and deleted; cases
 recorded, graded and forgotten; a case decided, with the precedents it stands on; learn and calibrate run to their
-end; the settings and the spec changed where the stored cases read as they are; a beam through two models. What is
-misshapen is refused with its code, what Ada Cloud did with its job queue answers E_ADA_NOT_HERE, and nothing the
-kernel raises reaches a caller as it is."""
+end; the settings and the spec changed where the stored cases read as they are; a beam through two models; each
+open model on a thread of its own. What is misshapen is refused with its code, and nothing the kernel raises
+reaches a caller as it is. Its versions and its jobs are in test_ada_versions.py and test_ada_jobs.py."""
 
 from __future__ import annotations
 
 import copy
 import datetime as dt
 import json
+import threading
 from typing import Any
 
 import pytest
@@ -16,7 +17,7 @@ import pytest
 from rrotord import ada as adas
 from rrotord.ada import KERNEL, VERSION, Ada, noted
 from rrotord.errors import RrotorError
-from tests.ada import ASK, ROUTING, TICKETS, routed, ticket, tickets
+from tests.ada import ASK, ROLES, ROUTING, TICKETS, routed, ticket, tickets
 
 
 @pytest.fixture
@@ -155,9 +156,11 @@ def test_learn_and_calibrate_run_to_their_end(ada):
     }
     assert ada.do("calibrate", {"model": "tickets"}) == {"precedents": 30, "sampled": 30, "tau": learned["tau"]}
     ada.do("create", {"name": "empty", "spec": TICKETS})
-    status, code, detail = refusal(ada, "learn", model="empty")
-    assert (status, code, detail) == (422, "E_SPEC", {"path": ""})
+    status, code, detail = refusal(ada, "learn", model="empty")  # the job it is, failed: its refusal the call's
+    assert (status, code, detail) == (422, "E_SPEC", {"job": detail["job"], "path": ""})
+    assert ada.do("job", {"job": detail["job"]})["error"]["code"] == "E_SPEC"
     assert refusal(ada, "calibrate", model="empty")[:2] == (422, "E_INVALID")
+    assert refusal(ada, "learn", model="nope")[:2] == (404, "E_MODEL_MISSING")
 
 
 def test_settings_are_read_and_changed_live_and_are_the_specs_own(ada):
@@ -176,7 +179,7 @@ def test_settings_are_read_and_changed_live_and_are_the_specs_own(ada):
     assert refusal(ada, "configure", model="tickets", changes={"k": "x"}) == (422, "E_SPEC", {"path": "settings.k"})
     assert refusal(ada, "configure", model="tickets", changes=[])[:2] == (400, "E_ADA")
     assert refusal(ada, "configure", model="tickets", changes={"k": 3}, note="x" * 501)[:2] == (400, "E_ADA")
-    assert refusal(ada, "configure", model="tickets", changes={"k": 3}, backtest="b1")[:2] == (501, "E_ADA_NOT_HERE")
+    assert refusal(ada, "configure", model="tickets", changes={"k": 3}, backtest="b1")[:2] == (404, "E_JOB_MISSING")
     # a learning lever moved relearns; with too few graded cases left to learn from, the setting is kept all the same
     ada.do("learn", {"model": "tickets"})
     ada.do("forget", {"model": "tickets", "id": ids[0]})
@@ -210,9 +213,7 @@ def test_the_spec_is_replaced_where_the_stored_cases_read_as_they_are(ada, tmp_p
     other = copy.deepcopy(asks)
     other["layers"][0]["segments"][0]["roles"][0]["text_encoding"] = "bag_of_words"
     assert refusal(ada, "spec", model="tickets", spec=other) == (422, "E_SPEC_READING", {"roles": ["t.s.plan"]})
-    status, code, detail = refusal(ada, "spec", model="tickets", spec={**asks, "seed": 9})
-    assert (status, code) == (501, "E_ADA_NOT_HERE") and "encoded again" in detail["what"]
-    assert refusal(ada, "spec", model="tickets", spec=asks, backtest="b1")[:2] == (501, "E_ADA_NOT_HERE")
+    assert refusal(ada, "spec", model="tickets", spec=asks, backtest="b1")[:2] == (404, "E_JOB_MISSING")
     assert refusal(ada, "spec", model="tickets", spec={"name": "x"})[:2] == (422, "E_SPEC")
     assert ada.do("model", {"model": "tickets"})["version"] == 2
     # it is all on the volume: another Ada over the same folder reads the same model
@@ -272,31 +273,77 @@ def test_nothing_the_kernel_raises_reaches_a_caller_as_it_is(ada):
     def broken(*_: Any) -> None:
         raise RuntimeError("disk gone")
 
-    ada._open["tickets"].decide = broken
+    ada._seats["tickets"].model.decide = broken
     with pytest.raises(RrotorError) as refused:
         ada.do("decide", {"model": "tickets", "data": ASK})
     assert (refused.value.status, refused.value.code) == (500, "E_ADA_KERNEL")
     assert "RuntimeError: disk gone" in refused.value.message
+
+    def gone() -> None:
+        raise adas.missing("tickets")
+
+    with pytest.raises(RrotorError) as own:  # a refusal of rrotor's own, met within a kernel call, stays as it is
+        adas.kernel(gone)
+    assert own.value.code == "E_MODEL_MISSING"
+
+
+def test_a_stored_situation_is_stated_by_a_spec_and_read_back_as_a_cases_data():
+    aged = [*ROLES, {"name": "age", "numeric_config": {"min_value": 0, "max_value": 100, "bin_width": 10}}]
+    spec = adas.parse({**TICKETS, "layers": [{"name": "t", "segments": [{"name": "s", "roles": aged}]}]})
+    for age in (0, 9.99, 30, 64.5, 100, 250):
+        data = {"t": {"s": {"plan": ["free", "pro"], "text": "Refund late, please!", "ref": "c1", "age": age}}}
+        stored = spec.situation(data)
+        again = adas.data_of(spec, stored)
+        assert spec.situation(again) == stored and again["t"]["s"]["plan"] == ["free", "pro"]
+        assert again["t"]["s"]["text"] == "late please refund" and isinstance(again["t"]["s"]["age"], float)
+    # a spec that names fewer roles states a stored case without the others (a segment left empty is left out)
+    fewer = adas.parse({**TICKETS, "layers": [{"name": "t", "segments": [{"name": "s", "roles": [ROLES[0]]}]}]})
+    kept = adas.fitted(fewer)({"t": {"s": {"plan": "free", "ref": "c1"}, "gone": {"x": 1}}, "u": {"s": {"a": 1}}})
+    assert kept == {"t": {"s": {"plan": "free"}}}
 
 
 def test_only_the_models_asked_last_stay_open(tmp_path):
     a = Ada(tmp_path, open_max=1)
     seeded(a, 4)
     a.do("create", {"name": "routing", "spec": ROUTING})
-    assert list(a._open) == ["routing"]
+    assert list(a._seats) == ["routing"]
     assert a.do("decide", {"model": "tickets", "data": ASK})["outcome"] == "refund"  # opened again when asked
-    assert list(a._open) == ["tickets"]
+    assert list(a._seats) == ["tickets"]
     assert a.do("delete", {"model": "routing"})["deleted"] is True  # one not open is deleted as well
     a.close()
     a.close()  # closed already: nothing
-    assert not a._open
+    assert not a._seats
 
 
-async def test_a_call_runs_off_the_event_loop_on_adas_own_thread(ada):
+def test_each_open_model_has_a_thread_of_its_own_so_one_that_is_busy_holds_no_other_up(ada):
+    seeded(ada, 4)
+    ada.do("create", {"name": "routing", "spec": ROUTING})
+    held, asked = threading.Event(), threading.Event()
+
+    def slow() -> str:
+        asked.set()
+        assert held.wait(10)
+        return threading.current_thread().name
+
+    busy = ada._on("tickets", slow)
+    assert asked.wait(10)
+    assert ada.do("decide", {"model": "routing", "data": ASK})["ask"] is True  # answered while tickets is busy
+    assert ada.do("models", {})["models"][1]["name"] == "tickets"  # and so is what is no one model's
+    waits = ada._on("tickets", lambda: threading.current_thread().name)
+    assert not waits.done()  # the model's own next call waits its turn
+    held.set()
+    assert busy.result(10) == waits.result(10) and busy.result().startswith("rrotor-ada-tickets")
+    assert ada.on("routing", lambda: threading.current_thread().name).startswith("rrotor-ada-routing")
+
+
+async def test_a_call_runs_off_the_event_loop_on_the_models_own_thread(ada):
     made = await ada.call("create", {"name": "tickets", "spec": TICKETS})
     wrote = await ada.call("record_many", {"model": "tickets", "cases": tickets(4)}, "crm_sync")
     assert (made["version"], wrote["added"]) == (1, 4)
     assert (await ada.call("decide", {"model": "tickets", "data": ASK}))["receipts"][0]["author"] == "crm_sync"
+    with pytest.raises(RrotorError) as refused:  # a job run to its end within the call: off the loop too
+        await ada.call("learn", {"model": "tickets"})
+    assert refused.value.code == "E_SPEC"
 
 
 def test_a_writes_audit_event_has_its_model_and_counts_never_a_case():
@@ -311,5 +358,15 @@ def test_a_writes_audit_event_has_its_model_and_counts_never_a_case():
     assert made == ("ada.model.create", {"model": "tickets", "model_version": 1})
     assert noted("delete", {"model": "tickets"}, {"deleted": True}) == ("ada.model.delete", {"model": "tickets"})
     assert noted("configure", {"model": "t", "changes": {}}, {"version": 2})[0] == "ada.model.settings"
-    assert {adas.EVENTS[op][0] for op in adas.WRITES} >= {"ada.grade", "ada.forget", "ada.learn", "ada.calibrate"}
-    assert set(adas.EVENTS) == adas.WRITES
+    assert noted("activate", {"model": "t", "version": 1}, {"version": 1}) == (
+        "ada.model.activate",
+        {"model": "t", "model_version": 1},
+    )
+    job = {"id": "j1", "model": "t", "kind": "learn", "state": "queued"}
+    assert noted("start", {"model": "t", "kind": "learn"}, job) == (
+        "ada.job.start",
+        {"model": "t", "job": "j1", "job_kind": "learn"},
+    )
+    assert noted("cancel", {"job": "j1"}, job)[0] == "ada.job.cancel"
+    assert {kind for kind, _ in adas.EVENTS.values()} >= {"ada.grade", "ada.forget", "ada.learn", "ada.calibrate"}
+    assert set(adas.EVENTS) | adas.JOB_OPS == adas.WRITES

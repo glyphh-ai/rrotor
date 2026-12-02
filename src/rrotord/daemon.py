@@ -148,6 +148,7 @@ class Daemon:
             vault=Vault(c.data),
             graph=graph,
             ada=Ada(c.data),
+            address=c.address,
             folders=Folders(c.folders),
             rules=Rules(graph),
         )
@@ -314,8 +315,8 @@ class Daemon:
         return await self._builtins(self.config.builtin_clis, "CLI")
 
     async def install_builtin_programs(self) -> list[str]:
-        """Glyphh's own programs the image carries (/usr/local/lib/rrotor-programs/<name>/glyphh.json: glyphh_bot and
-        glyphh_swarm, which the server calls over the link), deployed at boot after the CLIs they run, the same way."""
+        """The programs the image carries (/usr/local/lib/rrotor-programs/<name>/glyphh.json: glyphh_swarm, which a
+        server calls over the link), deployed at boot after the CLIs a program may name, the same way."""
         return await self._builtins(self.config.builtin_programs, "program")
 
     async def _builtins(self, folder: Path, what: str) -> list[str]:

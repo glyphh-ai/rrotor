@@ -92,6 +92,8 @@ spec:
             {{- end }}
             - name: RROTOR_SERVER_LOGS
               value: {{ .Values.serverLogs | quote }}
+            - name: RROTOR_AGENT_SESSIONS
+              value: {{ .Values.agentSessions | quote }}
             - name: RROTOR_AUDIT_RETENTION_DAYS
               value: {{ .Values.audit.retentionDays | quote }}
             - name: RROTOR_AUDIT_MAX_MB

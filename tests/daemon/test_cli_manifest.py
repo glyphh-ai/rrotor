@@ -80,6 +80,7 @@ def test_each_install_source_and_the_hosts_it_implies(install, source, hosts):
         ({"cli_env": {"LD_PRELOAD": "x"}}, "set by rrotor"),
         ({"cli_env": {"T": "secret:lower"}}, "secret:NAME (or secret?:NAME) names a secret"),
         ({"cli_env": {"T": "secret?:"}}, "names a secret"),
+        ({"cli_env": {"T": "rrotor:token"}}, "rrotor:address is this rrotor's own address"),
         ({"cli_env": {"T": "secret:TOKEN"}}, "takes the secret TOKEN, not in secrets"),
         ({"cli_login": {"args": ["login"]}}, "set home to true"),
         ({"cli_home": True, "cli_login": {"args": ["login"], "env": {"T": "secret:K"}}}, "the secret K, not in"),

@@ -110,6 +110,7 @@ helm install rrotor deploy/helm/rrotor -n rrotor --set publicHost=rrotor.acme.co
 | `drain.at` | `head` | `RROTOR_DRAIN_AT`: in a cluster, `head` sends every pod's signals by the head (one egress, from the head's pod); `node`, each pod exports itself |
 | `drain.payloads` | `off` | `RROTOR_LOG_PAYLOADS`: inputs and results in your drain |
 | `serverLogs` | `off` | `RROTOR_SERVER_LOGS`: the same signals to your server too; the chart refuses it without `server`, or with `link: "off"` |
+| `agentSessions` | `off` | `RROTOR_AGENT_SESSIONS`: `on`, a caller may open a session with an agent CLI itself (`agent_start`, `POST /v1/clis/{name}/agent`); `off`, an agent is run by a program (`ctx.agent`) only |
 | `audit.retentionDays`, `audit.maxMb` | `90`, `1024` | The audit log on the volume ([Logs, audit and drains](README.md#logs-audit-and-drains)) |
 | `extraEnv` | | More environment, e.g. `RROTOR_LOG_LEVEL` |
 

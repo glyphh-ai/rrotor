@@ -57,9 +57,15 @@ INSTRUCTIONS = (
     "with their outcomes, in the shape its spec gives them), with no LLM. ada_models lists them (with model, one "
     "whole, with its spec); ada_model_create makes one from a spec; ada_record records cases with their outcomes; "
     "ada_decide answers a case with the outcome, its probabilities, whether to ask a person and the precedents it "
-    'stands on; ada_model_delete deletes one. A program decides with ctx.ada when its glyphh.json says "ada": '
-    '"read", and records too with "ada": "write".'
+    "stands on, and ada_query reads without deciding (the vote, the probabilities, the fact trees); ada_grade gives "
+    "a recorded case its outcome and ada_forget forgets one; ada_learn has a model learn from its graded "
+    "precedents; ada_spec and ada_settings change it, each change a version, which ada_versions lists and makes "
+    "active again; ada_backtest scores candidates on held-out precedents before a change; ada_job reads or stops "
+    "the job a learn, a backtest or a re-encode is; ada_beam chains models; ada_model_delete deletes one. A program "
+    'decides with ctx.ada when its glyphh.json says "ada": "read", and records too with "ada": "write".'
 )
+ADA_READS = ("query", "probabilities", "facts")  # what ada_query reads
+JOB_WAIT = 20.0  # seconds a tool that starts one of Ada's jobs waits for it to end before answering it as it stands
 # MCP 2026-07-28: these results carry ttlMs and cacheScope (a client's SDK refuses a resources/read without them);
 # never reused, since what they hold changes.
 CACHEABLE = frozenset({"tools/list", "resources/list", "resources/templates/list", "resources/read"})
@@ -175,6 +181,38 @@ def ada_tool(op: str) -> Callable[[Services, dict[str, Any]], Awaitable[dict[str
 
 async def ada_models(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.ada(s, "model" if args.get("model") else "models", args)
+
+
+async def ada_learn(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    """learn (or, with `calibrate`, the temperature alone) as the job it is, waited for a while."""
+    kind = "calibrate" if args.get("calibrate") else "learn"
+    return await ops.ada_job(s, kind, args.get("model"), wait=JOB_WAIT)
+
+
+async def ada_backtest(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    asked = {k: v for k, v in args.items() if k != "model"}
+    return await ops.ada_job(s, "backtest", args.get("model"), asked, wait=JOB_WAIT)
+
+
+async def ada_job(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.ada(s, "cancel" if args.get("cancel") else "job", args)
+
+
+async def ada_settings(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.ada(s, "settings" if args.get("changes") is None else "configure", args)
+
+
+async def ada_query(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    what = args.get("what") or ADA_READS[0]
+    if what not in ADA_READS:
+        raise RpcError(INVALID_PARAMS, f"what is one of {', '.join(ADA_READS)}.")
+    return await ops.ada(s, what, {k: v for k, v in args.items() if k != "what"})
+
+
+async def ada_versions(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    if args.get("activate") is None:
+        return await ops.ada(s, "history", args)
+    return await ops.ada(s, "activate", {"model": args.get("model"), "version": args["activate"]})
 
 
 async def clis_list(s: Services, _: dict[str, Any]) -> dict[str, Any]:
@@ -452,6 +490,127 @@ ADA_TOOLS: tuple[Tool, ...] = (
         "Delete an Ada model and every precedent it holds. Not undone.",
         _obj({"model": {"type": "string"}}, ["model"]),
         ada_tool("delete"),
+    ),
+    Tool(
+        "ada_query",
+        "Read an Ada model about a case without deciding: what query (the default: the nearest precedents' vote, "
+        "{sufficient, confidence, support, count, top, outcomes, receipts}), probabilities (P(outcome | data), "
+        "calibrated) or facts (the nearest fact trees, best first; top says how many). output names one of the "
+        "model's outputs; clearance (0 to 1) reads with less.",
+        _obj(
+            {
+                "model": {"type": "string"},
+                "data": {"type": "object"},
+                "what": {"type": "string", "enum": list(ADA_READS)},
+                "output": {"type": "string"},
+                "top": {"type": "integer", "minimum": 1, "maximum": 50},
+                "clearance": {"type": "number", "minimum": 0, "maximum": 1},
+            },
+            ["model", "data"],
+        ),
+        ada_query,
+        True,
+    ),
+    Tool(
+        "ada_grade",
+        "Give a case already recorded its outcome (value; null takes it away): id is the precedent's, output one "
+        "of the model's named outputs (none: the default one).",
+        _obj(
+            {"model": {"type": "string"}, "id": {"type": "string"}, "value": {}, "output": {"type": "string"}},
+            ["model", "id"],
+        ),
+        ada_tool("grade"),
+    ),
+    Tool(
+        "ada_forget",
+        "Forget one precedent of an Ada model, with every outcome it carries. What the model learned from it stays "
+        "until it learns again. Not undone.",
+        _obj({"model": {"type": "string"}, "id": {"type": "string"}}, ["model", "id"]),
+        ada_tool("forget"),
+    ),
+    Tool(
+        "ada_learn",
+        "Have an Ada model learn from its own graded precedents (ten at least, with two outcomes): each role's, "
+        "value's, word's and pair's weight, then the temperature its probabilities are read at; calibrate true "
+        "fits the temperature alone. It is a job: the answer is the job, done with its result when it ended within "
+        "a few seconds, else queued or running (ada_job reads it by its id).",
+        _obj({"model": {"type": "string"}, "calibrate": {"type": "boolean"}}, ["model"]),
+        ada_learn,
+    ),
+    Tool(
+        "ada_spec",
+        "Replace an Ada model's spec: a new version, {version, active, job}. Where the stored cases read as they "
+        "are under it (outputs, costs, asking, weights, settings) it is active at once; a change of what a stored "
+        "case carries (dimension, seed, roles, declared pairs) is active once its job has encoded every case again "
+        "(ada_job reads it). A role read another way (numeric_config, text_encoding, key_part) is refused. note "
+        "says why, kept with the version.",
+        _obj(
+            {"model": {"type": "string"}, "spec": {"type": "object"}, "note": {"type": "string"}},
+            ["model", "spec"],
+        ),
+        ada_tool("spec"),
+    ),
+    Tool(
+        "ada_settings",
+        "An Ada model's settings (its levers: k, min_sim, word_evidence, …): every one as it stands, or, with "
+        "changes ({lever: value}), changed live, which makes a new version ({version, active, job}).",
+        _obj({"model": {"type": "string"}, "changes": {"type": "object"}, "note": {"type": "string"}}, ["model"]),
+        ada_settings,
+    ),
+    Tool(
+        "ada_versions",
+        "An Ada model's kept versions, oldest first: who made each, when and why, which is active. With activate "
+        "(a version's number), that version is made the active one again (a rollback): {version, active, job}.",
+        _obj({"model": {"type": "string"}, "activate": {"type": "integer", "minimum": 1}}, ["model"]),
+        ada_versions,
+    ),
+    Tool(
+        "ada_backtest",
+        "Score an Ada model's active version and up to ten candidates ({settings}, {spec_version} or {spec}, each "
+        "with an optional name) on its own held-out precedents (holdout {newest: n}, 200 by default, or "
+        "{fraction, seed}), each learned on the rest; the live model is not touched. A job: its result has, per "
+        "run, accuracy, log_loss, cost, ask_rate, coverage, calibration_error and mistakes, and each candidate's "
+        "change against the active.",
+        _obj(
+            {
+                "model": {"type": "string"},
+                "candidates": {"type": "array", "items": {"type": "object"}, "maxItems": 10},
+                "holdout": {"type": "object"},
+                "output": {"type": "string"},
+                "clearance": {"type": "number", "minimum": 0, "maximum": 1},
+            },
+            ["model"],
+        ),
+        ada_backtest,
+        True,
+    ),
+    Tool(
+        "ada_job",
+        "One of Ada's jobs by its id (a learn, a calibrate, a backtest, a re-encode, an import, an export): its "
+        "state (queued, running, done, failed), percent and stage, then its result or its error. cancel true asks "
+        "it to stop: one not started ends at once, a running one at its next step.",
+        _obj({"job": {"type": "string"}, "cancel": {"type": "boolean"}}, ["job"]),
+        ada_job,
+    ),
+    Tool(
+        "ada_beam",
+        "A chain of Ada models, one model's outcome the next one's question: start (the value the beam starts "
+        'with) and hops, each {model, role: "layer.segment.role", fixed?: {role: value}, output?}. Answers the '
+        "likeliest end and its share (outcome, p), every end's (ends), each end's likeliest path (paths), the mass "
+        "that arrived nowhere (lost) and each hop's model and version.",
+        _obj(
+            {
+                "start": {"type": "string"},
+                "hops": {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": 32},
+                "width": {"type": "integer", "minimum": 1, "maximum": 50},
+                "values": {"type": "array", "items": {"type": "string"}, "maxItems": 200},
+                "miss": {"type": "number", "minimum": 0, "maximum": 1},
+                "clearance": {"type": "number", "minimum": 0, "maximum": 1},
+            },
+            ["start", "hops"],
+        ),
+        ada_tool("beam"),
+        True,
     ),
 )
 RUN = _obj({"run_id": {"type": "string"}}, ["run_id"])

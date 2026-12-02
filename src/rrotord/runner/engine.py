@@ -22,7 +22,7 @@ A program whose manifest names Ada (`"ada": "read"` or `"write"`) asks and recor
 (rrotord/ada.py) through `ctx.ada`, the same way: its worker asks over its channel (`ada`, answered `ada_result`),
 the runner checks what its manifest allows, and a write is an audit event with its counts.
 
-When a run ends, what rrotor observed of it (its status and time, what it asked of the graph and of CLIs, the hosts
+When a run ends, what rrotor observed of it (its status and time, what it asked of the graph, Ada and CLIs, the hosts
 its sandbox reached for) is checked against the rules kept outside it (rrotord/rules.py): facts that break them are
 an audit event `rules.broken` and a line in the run's log. The run's Result is not changed.
 
@@ -47,6 +47,7 @@ import time
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from opentelemetry.trace import Span
 
@@ -59,7 +60,7 @@ from rrotord.audit import Audit, current
 from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, RrotorError, Unavailable
 from rrotord.folders import Folders
 from rrotord.graph import WRITES, Graph
-from rrotord.manifest import check_inputs
+from rrotord.manifest import OWN_ADDRESS, check_inputs
 from rrotord.otel import Telemetry
 from rrotord.parts import KNOWN, Parts
 from rrotord.programs import Programs, Version
@@ -139,11 +140,13 @@ class Runner:
         folders: Folders | None = None,
         rules: Rules | None = None,
         ada: Ada | None = None,
+        address: str = "",
     ) -> None:
         self.ada = ada  # the Ada models this rrotor keeps (rrotord/ada.py); none: it keeps none
+        self.address = address  # this rrotor's own address: what a CLI's env takes as rrotor:address
         self.folders = folders or Folders()  # the machine's folders a call may give its run: none unless offered
         self.rules = rules  # the rules every run's facts are checked against when it ends; none: no check
-        self.asked: dict[str, dict[str, int]] = {}  # each run's asks of the graph and of CLIs, counted (its facts)
+        self.asked: dict[str, dict[str, int]] = {}  # each run's asks of the graph, Ada and CLIs, counted (its facts)
         self.sessions: dict[str, set[str]] = {}  # each program's run: the agents' sessions it opened, still open
         self.node, self.readonly, self.vault, self.graph = node, readonly, vault, graph
         self.hidden: dict[str, list[str]] = {}  # each run's secret values, masked in its log lines
@@ -426,7 +429,11 @@ class Runner:
         hidden = sorted((v for v in values.values() if len(v) >= MASK_MIN), key=len, reverse=True)
         if hidden:
             self.hidden[run.id] = hidden
-        hosts = frozenset(manifest.hosts)
+        refs = cli.secret_refs(login=sign_in is not None)
+        given = cli.env | (sign_in.env if sign_in is not None else {})
+        own = urlsplit(self.address) if OWN_ADDRESS in given.values() else None  # it asks this rrotor itself
+        reached = {own.hostname} if own is not None and own.scheme == "https" and own.hostname else set()
+        hosts = frozenset(manifest.hosts) | reached
         socket = await self.proxy.open(run.id, hosts, lambda e: self.records.log(run.id, e)) if hosts else None
         home = clis.home_path(self.programs.folder(run.program), run.subject) if cli.home else None
         if home is not None:
@@ -450,10 +457,9 @@ class Runner:
         if socket is not None:
             env |= {k: PROXY for k in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")}
             env |= {"NODE_USE_ENV_PROXY": "1", "NO_PROXY": LOOPBACK, "no_proxy": LOOPBACK}
-        refs = cli.secret_refs(login=sign_in is not None)
-        given = cli.env | (sign_in.env if sign_in is not None else {})
         env |= {k: values.get(refs[k], "") if k in refs else v for k, v in given.items()}
         env = {k: v for k, v in env.items() if k not in refs or v}  # an optional secret not set: left out
+        env = {k: self.address if v == OWN_ADDRESS else v for k, v in env.items()}
         spec: dict[str, Any] = {
             "run": made.run,
             "path": made.where(str(paths.get("cli_root"))),
@@ -780,6 +786,7 @@ class Runner:
         the run's log, with its model and counts, never a case. Answers a Result: `done` with what Ada answered."""
         op, given = str(ask.get("ada") or ""), ask.get("args")
         args: dict[str, Any] = dict(given) if isinstance(given, dict) else {}
+        self._count(run, "ada_writes" if op in adas.WRITES else "ada_reads")
         try:
             access = self.programs.get(run.program, run.version).manifest.ada
             if access is None:
@@ -916,7 +923,8 @@ class Runner:
             found = self.programs.get(run.program, run.version)
             manifest, lines = found.manifest, self.records.lines(run.id, LOG_READ)
             limit, named = self._seconds(run, found), len(manifest.clis)
-            facts = observed(result["status"], run.seconds, limit, manifest.graph, named, asked, lines)
+            access = (manifest.graph, manifest.ada)
+            facts = observed(result["status"], run.seconds, limit, access, named, asked, lines)
             verdict = await asyncio.to_thread(self.rules.judge, run.program, facts)
         except Exception:
             log.exception("a run's rules were not checked", extra=about(run))

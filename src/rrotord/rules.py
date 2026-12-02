@@ -1,8 +1,8 @@
 """The rules every run is held to, checked by rrotor itself when the run ends (docs/architecture.md, 5.9).
 
 A program cannot see this check or answer it: the **facts** are what rrotor observed of the run (`FACTS`: its
-status and time, what it asked of the graph, the hosts its sandbox reached for, the CLIs it ran), never what the
-program says of itself, and the **rules** are kept outside it, in the graph:
+status and time, what it asked of the graph and of Ada, the hosts its sandbox reached for, the CLIs it ran), never
+what the program says of itself, and the **rules** are kept outside it, in the graph:
 
 - the node `ruleset` / `default`: the rules of every run. Until its owner writes one, the rules built in here
   (`BUILTIN`) are the default;
@@ -33,6 +33,9 @@ FACTS: dict[str, str] = {
     "graph_access": "its manifest's graph: none, read or write",
     "graph_reads": "the reads it asked of the graph, refused ones too",
     "graph_writes": "the writes it asked of the graph, refused ones too",
+    "ada_access": "its manifest's ada: none, read or write",
+    "ada_reads": "what it asked of the Ada models (a decide, a query, a model's description), refused asks too",
+    "ada_writes": "the writes it asked of the Ada models (a record, a learn, a model made), refused ones too",
     "hosts_allowed": "the connections its sandbox made to hosts its manifest declares",
     "hosts_refused": "the connections it tried to hosts its manifest does not declare, each refused",
     "clis_declared": "the CLIs its manifest names",
@@ -46,6 +49,9 @@ BUILTIN: dict[str, Any] = {
         "graph_access": ["none", "read", "write"],
         "graph_reads": "int",
         "graph_writes": "int",
+        "ada_access": ["none", "read", "write"],
+        "ada_reads": "int",
+        "ada_writes": "int",
         "hosts_allowed": "int",
         "hosts_refused": "int",
         "clis_declared": "int",
@@ -55,6 +61,8 @@ BUILTIN: dict[str, Any] = {
         f"seconds <= limit_seconds + {SLACK}",
         "implies(graph_reads > 0, graph_access != 'none')",
         "implies(graph_writes > 0, graph_access == 'write')",
+        "implies(ada_reads > 0, ada_access != 'none')",
+        "implies(ada_writes > 0, ada_access == 'write')",
         "hosts_refused == 0",
         "implies(cli_calls > 0, clis_declared > 0)",
     ],
@@ -70,11 +78,19 @@ def shaped(props: dict[str, Any]) -> dict[str, Any]:
 
 
 def observed(
-    status: str, seconds: float, limit: int, graph: str | None, clis: int, asked: dict[str, int], log: list[Any]
+    status: str,
+    seconds: float,
+    limit: int,
+    access: tuple[str | None, str | None],
+    clis: int,
+    asked: dict[str, int],
+    log: list[Any],
 ) -> dict[str, Any]:
-    """A run's facts, from what rrotor holds of it: its record, its manifest, what it asked for (`asked`: the counts
-    the runner kept) and its log's lines (the egress proxy writes each connection there)."""
+    """A run's facts, from what rrotor holds of it: its record, its manifest (`access`: its `graph` and its `ada`),
+    what it asked for (`asked`: the counts the runner kept) and its log's lines (the egress proxy writes each
+    connection there)."""
     proxied = [line.get("proxy") for line in log if isinstance(line, dict)]
+    graph, ada = access
     return {
         "status": "done" if status == "done" else "failed",
         "seconds": float(seconds),
@@ -82,6 +98,9 @@ def observed(
         "graph_access": graph or "none",
         "graph_reads": asked.get("graph_reads", 0),
         "graph_writes": asked.get("graph_writes", 0),
+        "ada_access": ada or "none",
+        "ada_reads": asked.get("ada_reads", 0),
+        "ada_writes": asked.get("ada_writes", 0),
         "hosts_allowed": proxied.count("allowed"),
         "hosts_refused": proxied.count("refused"),
         "clis_declared": clis,

@@ -1,11 +1,12 @@
-"""Glyphh's own programs the image carries (programs/: glyphh_bot and glyphh_swarm, which the server calls over the
-link), deployed at boot as built-ins after the CLIs they run, never over one the person deployed."""
+"""The program the image carries (programs/glyphh_swarm, which a server calls over the link), deployed at boot as a
+built-in after the CLIs a built-in program may name, never over one the person deployed."""
 
 from __future__ import annotations
 
 import asyncio
 import dataclasses
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -20,9 +21,25 @@ from tests.daemon.test_builtin_clis import builtin_folder, daemon, deployer
 from tests.fakes import install, manifest
 
 PROGRAMS = Path(__file__).resolve().parents[2] / "programs"
+NAMES = ["glyphh_swarm"]
 
 
-@pytest.mark.parametrize("name", ["glyphh_bot", "glyphh_swarm"])
+def naming_a_cli(root: Path, name: str = "claude_user") -> Path:
+    """A built-in program as an image would carry one that runs a CLI: its manifest names `claude`."""
+    folder = root / name
+    folder.mkdir(parents=True)
+    (folder / "glyphh.json").write_text(json.dumps(manifest(name, clis=["claude"])))
+    (folder / "vendor.json").write_text(json.dumps({"vendor": "Acme", "title": "Claude's user", "version": "1"}))
+    (folder / "program.py").write_text("def start(ctx, inputs):\n    pass\n")
+    (folder / "helper.py").write_text("WORD = 'kept'\n")
+    return folder
+
+
+def test_the_image_carries_these_programs():
+    assert sorted(p.parent.name for p in PROGRAMS.glob("*/glyphh.json")) == NAMES
+
+
+@pytest.mark.parametrize("name", NAMES)
 def test_each_builtin_program_has_a_manifest_rrotor_takes_and_a_vendor(name):
     found = m.read(PROGRAMS / name)
     assert found.name == name and found.kind == "program"
@@ -33,21 +50,19 @@ def test_each_builtin_program_has_a_manifest_rrotor_takes_and_a_vendor(name):
     )
 
 
-def test_glyphh_bot_reads_the_orgs_key_only_when_set_and_runs_claude():
-    found = m.read(PROGRAMS / "glyphh_bot")
-    assert found.optional() == {"ANTHROPIC_API_KEY"} and found.clis == ["claude"]
-    assert set(found.functions) == {"run", "agent", "code"} and all(f.writes for f in found.functions.values())
-    assert found.limits.memory_mb == 4096  # Claude Code, a child of the agent's worker, has the worker's limit
+def test_glyphh_swarm_keeps_its_data_and_every_function_of_it_writes():
     swarm = m.read(PROGRAMS / "glyphh_swarm")
     assert set(swarm.functions) == {"turn", "pick", "merge", "reject"} and swarm.data and swarm.optional() == set()
     assert all(f.writes for f in swarm.functions.values())
+    assert swarm.limits.memory_mb == 4096  # Claude Code, a child of the turn's worker, has the worker's limit
 
 
-@pytest.mark.parametrize("name", ["glyphh_bot", "glyphh_swarm"])
+@pytest.mark.parametrize("name", NAMES)
 def test_the_image_carries_every_module_of_a_builtin_program(name):
     dockerfile = (PROGRAMS.parent / "image" / "Dockerfile").read_text()
     for module in (PROGRAMS / name).glob("*.py"):
         assert f"programs/{name}/{module.name}" in dockerfile, f"image/Dockerfile does not copy {module.name}"
+    assert set(re.findall(r"programs/([a-z_]+)/", dockerfile)) == set(NAMES)  # and no program that is not there
 
 
 def test_a_builtin_programs_files_leave_out_its_tests_caches_and_dotfiles(tmp_path):
@@ -85,14 +100,15 @@ async def test_a_builtin_program_is_deployed_once_and_again_when_its_code_change
     assert newer is not None and newer.version == 2 and newer.commit_sha != first.commit_sha
 
 
-async def test_glyphh_bot_waits_for_the_claude_cli_and_one_the_person_deployed_is_theirs(tmp_path):
+async def test_a_builtin_program_waits_for_the_cli_it_names_and_one_the_person_deployed_is_theirs(tmp_path):
     d = deployer(tmp_path)
+    user = naming_a_cli(tmp_path / "image")
     with pytest.raises(DeployError, match="names the CLI claude, not on this rrotor"):
-        await d.builtin(PROGRAMS / "glyphh_bot")
+        await d.builtin(user)
     assert d.programs.names() == []
     await d.builtin(builtin_folder(tmp_path / "clis", "claude"))
-    made = await d.builtin(PROGRAMS / "glyphh_bot")
-    assert made is not None and (made.src / "claude_api.py").is_file()
+    made = await d.builtin(user)
+    assert made is not None and (made.src / "helper.py").is_file()
     install(d.programs, manifest("glyphh_swarm"), "def start(ctx, inputs):\n    pass\n", sha="e" * 40)
     assert await d.builtin(PROGRAMS / "glyphh_swarm") is None
     assert d.programs.active("glyphh_swarm").builtin is None  # type: ignore[union-attr]
@@ -101,6 +117,9 @@ async def test_glyphh_bot_waits_for_the_claude_cli_and_one_the_person_deployed_i
 async def test_the_daemon_deploys_the_image_programs_at_boot_after_the_clis(tmp_path, short_dir, caplog):
     clis = tmp_path / "clis"
     builtin_folder(clis, "claude")
+    image = tmp_path / "image"
+    shutil.copytree(PROGRAMS / "glyphh_swarm", image / "glyphh_swarm")
+    naming_a_cli(image)
     c = Config(
         tmp_path / "data",
         "local",
@@ -111,15 +130,16 @@ async def test_the_daemon_deploys_the_image_programs_at_boot_after_the_clis(tmp_
         Path(rrotor.__file__).parent,
         short_dir,
         builtin_clis=clis,
-        builtin_programs=PROGRAMS,
+        builtin_programs=image,
     )
     alone = daemon(dataclasses.replace(c, data=tmp_path / "alone", builtin_clis=tmp_path / "nowhere"))
     with caplog.at_level("WARNING", logger="rrotor"):
         assert await alone.install_builtin_programs() == ["glyphh_swarm v1"]
-    assert "a built-in program was not deployed" in caplog.text  # glyphh_bot: no claude CLI there
+    assert "a built-in program was not deployed" in caplog.text  # claude_user: no claude CLI there
     stop = asyncio.Event()
     stop.set()
     with caplog.at_level("INFO", logger="rrotor"):
         await daemon(c).serve(stop)
     assert "built-in program deployed" in caplog.text
     assert await daemon(dataclasses.replace(c, builtin_programs=tmp_path / "none")).install_builtin_programs() == []
+    assert await daemon(dataclasses.replace(c, builtin_programs=PROGRAMS)).install_builtin_programs() == []  # the same

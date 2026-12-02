@@ -15,6 +15,11 @@ sign-in is no key and is not counted.
 Self-hosted: the hosted gate at the one exact host it was given (RROTOR_PUBLIC_HOST), with nothing replayed and
 never paused (its owner's machine has no hosted hours).
 
+In every mode a bearer may be sent as an Ada API key, `glyphh_ak_` before the local token or a runtime key (the
+glyphh SDK's `glyphh login` takes only a key that starts so): it is the credential after the prefix. And Ada's files
+are reached by a link that is its own credential (`/v1/uploads/<link>`, `/v1/downloads/<link>`), let in with no
+bearer: an actor `link`, which the route then holds to the one job the link names (docs/architecture.md, 8).
+
 Whoever the gate lets in is who the audit log names for what the request does (rrotord/audit.py): the local token's
 `local`, a runtime key's SHA-256, a sign-in's subject; with the request's address and its route (rest or mcp)."""
 
@@ -43,6 +48,8 @@ OPEN = frozenset({"/healthz", "/readyz"})
 METADATA = "/.well-known/oauth-protected-resource"
 SIGN_IN = frozenset({METADATA, METADATA + "/mcp"})  # open on a hosted rrotor: where a client finds how to sign in
 SCOPE = "account"
+ADA_KEY = "glyphh_ak_"  # what the glyphh SDK takes an Ada API key to start with (its credentials.KEY_PREFIX)
+LINKS = ("/v1/uploads/", "/v1/downloads/")  # Ada's files, each reached by a link that is its own credential
 MACHINE = re.compile(r"^[0-9a-z]{6,32}$")
 REPLAY = "fly-replay"
 
@@ -56,6 +63,19 @@ def admit(request: web.Request, actor: dict[str, Any]) -> None:
 
 def same(token: str, digest: str) -> bool:
     return hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), digest)
+
+
+def spelled(token: str) -> tuple[str, ...]:
+    """A bearer as it may name this rrotor's credential: as sent, and, sent as an Ada API key (`glyphh_ak_` before
+    the credential, which is what the glyphh SDK's `glyphh login` asks a key to look like), without that prefix.
+    The prefix is no secret and adds none: the credential after it is the local token or a runtime key, whole."""
+    return (token, token.removeprefix(ADA_KEY)) if token.startswith(ADA_KEY) else (token,)
+
+
+def linked(path: str) -> bool:
+    """A path whose last part is its own credential: an import's upload link, an export's download link (each
+    unguessable, for an hour: rrotord/jobs.py)."""
+    return path.startswith(LINKS)
 
 
 def presented(request: web.Request) -> str:
@@ -166,13 +186,16 @@ def gate(
         if request.path.startswith("/apps/"):  # the person's own machine: its browser opens every app
             admit(request, {"type": "local"})
             return await handler(request)
+        if linked(request.path):
+            admit(request, {"type": "link"})
+            return await handler(request)
         token = presented(request)
         digest = config.local_token_sha256
         person = ticketed(request, token)
         if person is not None:
             admit(request, person)
             return await handler(request)
-        if digest is None or not token or not same(token, digest):
+        if digest is None or not token or not any(same(t, digest) for t in spelled(token)):
             raise Unauthorized("Send the local token: Authorization: Bearer <local token>.")
         admit(request, {"type": "local"})
         return await handler(request)
@@ -206,6 +229,9 @@ def gate(
             return elsewhere
         if request.path in SIGN_IN or request.path.startswith("/auth/"):
             return await handler(request)
+        if linked(request.path):
+            admit(request, {"type": "link"})
+            return await handler(request)
         token = presented(request)
         if not token and browsing(request.path):
             own_origin(request)
@@ -218,7 +244,7 @@ def gate(
             raise challenge(request, False, config.public_host)
         if not token:
             raise challenge(request, False, config.public_host)
-        key = access.match(token)
+        key = next((k for k in map(access.match, spelled(token)) if k is not None), None)
         person = ticketed(request, token) if key is None else None
         who = NOBODY if key is not None or person is not None or introspect is None else await introspect.who(token)
         if key is None and person is None and not who.active:

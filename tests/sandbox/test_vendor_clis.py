@@ -27,6 +27,7 @@ pytestmark = pytest.mark.sandbox
 
 IMAGE = Path("/usr/local/lib/rrotor-clis")
 NAMES = sorted(p.parent.name for p in IMAGE.glob("*/glyphh.json"))
+ADDRESS = "https://rrotor.example.com"  # this rrotor's own, as its configuration would say it
 SIGN_IN = {  # what each one's sign-in shows: the address to open, and whether a device code comes with it
     "claude": ("https://claude.com/cai/oauth/authorize?", False),
     "codex": ("https://auth.openai.com/codex/device", True),
@@ -34,7 +35,7 @@ SIGN_IN = {  # what each one's sign-in shows: the address to open, and whether a
     "cursor": ("https://cursor.com/loginDeepControl?", False),
     "grok": ("https://accounts.x.ai/", True),
     "copilot": ("https://github.com/login/device", True),
-    "glyphh": ("https://platform.glyphh.ai", False),
+    "glyphh": (ADDRESS, False),  # Glyphh's own asks for a key of the rrotor it runs on, naming its address
 }
 
 
@@ -54,6 +55,7 @@ async def vendors() -> AsyncIterator[Runner]:
         launcher=SandboxLauncher(),
         sdk=Path(rrotor.__file__).parent,
         layers=layers,
+        address=ADDRESS,
     )
     yield made
     await made.shutdown()

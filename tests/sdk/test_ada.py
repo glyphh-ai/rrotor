@@ -30,7 +30,7 @@ class Recorder:
             return answer
         cases = ask["args"].get("cases", [])
         wrote = {"ids": [f"p{n}" for n in range(len(cases))], "added": len(cases), "replaced": 0, "precedents": 7}
-        return {"status": "done", "data": {"models": [], "facts": [], **wrote}}
+        return {"status": "done", "data": {"models": [], "facts": [], "versions": [], **wrote}}
 
 
 def program(**functions: Any) -> ModuleType:
@@ -57,7 +57,9 @@ def test_a_manifest_that_does_not_name_ada_is_refused_and_one_that_asks_cannot_r
         lambda: asker.calibrate("tickets"),
         lambda: asker.set_spec("tickets", SPEC),
         lambda: asker.settings("tickets", {"k": 5}),
+        lambda: asker.activate("tickets", 1),
     )
+    assert asker.versions("tickets") == [] and asker.backtest("tickets")["precedents"] == 7  # reads, both
     for write in writes:
         with pytest.raises(AdaError) as readonly:
             write()
@@ -87,8 +89,13 @@ def test_each_call_is_sent_as_its_operation_and_arguments():
     ada.forget("tickets", "p1")
     ada.learn("tickets")
     ada.calibrate("tickets")
+    assert ada.versions("tickets") == []
+    ada.activate("tickets", 2)
+    ada.backtest("tickets", ({"settings": {"k": 5}},), holdout={"newest": 50}, output="team", clearance=0.5)
+    ada.backtest("tickets")
     ada.delete_model("tickets")
     hop = [{"model": "tickets", "role": "t.s.text"}]
+    scored = {"model": "tickets", "candidates": [{"settings": {"k": 5}}], "holdout": {"newest": 50}}
     assert [(a["ada"], a["args"]) for a in ask.asked] == [
         ("decide", {"model": "tickets", "data": DATA, "outputs": ["team"], "include": ["facts"], "clearance": 0.5}),
         ("decide", {"model": "tickets", "data": DATA, "output": "team"}),
@@ -108,6 +115,10 @@ def test_each_call_is_sent_as_its_operation_and_arguments():
         ("forget", {"model": "tickets", "id": "p1"}),
         ("learn", {"model": "tickets"}),
         ("calibrate", {"model": "tickets"}),
+        ("history", {"model": "tickets"}),
+        ("activate", {"model": "tickets", "version": 2}),
+        ("backtest", {**scored, "output": "team", "clearance": 0.5}),
+        ("backtest", {"model": "tickets", "candidates": []}),
         ("delete", {"model": "tickets"}),
     ]
 
@@ -188,6 +199,12 @@ def test_the_fake_ada_refuses_as_rrotor_would(tmp_path):
     assert fails(lambda ada: ada.forget("tickets", "p9")) == "E_PRECEDENT_MISSING"
     assert fails(lambda ada: ada.query("tickets", DATA)) == "E_ADA"  # the test set no answer for it
     assert fails(lambda ada: ada.beam("x", [{"model": "tickets", "role": "t.s.text"}])) == "E_ADA"
+    assert fails(lambda ada: ada.backtest("tickets")) == "E_ADA"
+    # a model there has the one version it was made with
+    assert fails(lambda ada: ada.activate("tickets", 1)) == "E_NO_CHANGE"
+    assert fails(lambda ada: ada.activate("tickets", 2)) == "E_VERSION_MISSING"
+    kept = Harness(program(start=lambda ctx, inputs: Result.done(ctx.ada.versions("tickets"))), tmp_path, ada=fake)
+    assert kept.call("start").data == [{"version": 1, "active": True, "note": None, "made_by": None, "ada": "fake"}]
     h = Harness(program(start=lambda ctx, inputs: Result.done(ctx.ada.delete_model("tickets"))), tmp_path, ada=fake)
     assert h.call("start").data == {"name": "tickets", "deleted": True} and fake.models == {}
     plain = Harness(program(start=lambda ctx, inputs: Result.done(ctx.ada.models())), tmp_path)

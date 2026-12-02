@@ -265,9 +265,7 @@ rrotord's venv, the OpenTelemetry
 SDK and its OTLP/HTTP exporter (pinned, about 8 MB with protobuf and requests); the vendors' agent CLIs (Claude
 Code, Codex, Gemini, Cursor, Grok, Copilot: about 1.7 GB unpacked, pinned in `image/clis.json`,
 [5.7](#57-clis)); the Glyphh SDK for every program and the `glyphh` CLI (`image/sdk.lock`, [5.3](#53-the-sdk-rrotor));
-the Claude Agent SDK beside it, for a bot's agent (`image/agent-sdk.lock`: about 32 MB with what it imports, the
-360 MB copy of Claude Code its wheel bundles dropped, since the image has Claude Code already);
-Glyphh's own programs, `glyphh_bot` and `glyphh_swarm` (`programs/`, [5.10](#510-glyphhs-own-programs-bots-and-projects)).
+the one built-in program, `glyphh_swarm` (`programs/`, [5.10](#510-the-built-in-program-projects)).
 No browser, no database. It runs as
 `rrotor` (uid 10001) on a read-only root with a tmpfs `/tmp`; everything kept is on `/data`. The published image
 is the `hosted` target: the base, with no part built in ([11](#11-the-image-and-ci)).
@@ -371,12 +369,10 @@ ctx.log(message, **detail)
 ctx.today(), ctx.yesterday()  # UTC dates, YYYY-MM-DD
 ```
 
-The image also carries the Glyphh SDK (`glyphh`, pinned with its hash in `image/sdk.lock`) at
+The image also carries the Glyphh SDK (`glyphh` 5.0.0, pinned with its hash in `image/sdk.lock`) at
 `/usr/local/lib/rrotor-sdk`, which the worker puts on `sys.path` after the program's own venv: `import glyphh` works
-without a `requirements.lock`, and a program that pins its own version gets its own. The Claude Agent SDK
-(`claude_agent_sdk`, and what it imports: `mcp`, `pydantic`, `anyio` and the rest, each pinned with its hashes in
-`image/agent-sdk.lock`, resolved from `image/agent-sdk.in`) is there too, for `glyphh_bot`'s agent
-([5.10](#510-glyphhs-own-programs-bots-and-projects)); it runs the image's `claude`, not a copy of its own.
+without a `requirements.lock`, and a program that pins its own version gets its own. (A program asks this rrotor's
+Ada with `ctx.ada`, not with the SDK: the sandbox has no route to a local rrotor's own API.)
 
 - **Approvals and inputs are re-entrant.** A `continue` calls the same function again with the same inputs: steps
   done are skipped by `ctx.checkpoint`, and `ctx.ask_approval(step, …)` then answers the decision for that step
@@ -621,18 +617,22 @@ link's `hello` leaves it out (it is the image's, not the Cloud's).
 
 | Name | CLI | Pinned | Signs in (`login`) |
 |---|---|---|---|
-| `claude` | Anthropic's Claude Code (`claude`, native build from npm) | 2.1.330 (the version the Claude Agent SDK in the image ships with) | `auth login --claudeai`: the claude.ai account's address and a pasted code; it listens on loopback (`listen`) |
+| `claude` | Anthropic's Claude Code (`claude`, native build from npm) | 2.1.330 | `auth login --claudeai`: the claude.ai account's address and a pasted code; it listens on loopback (`listen`) |
 | `codex` | OpenAI's Codex CLI (`codex`, GitHub release, musl) | 0.166.0 | `login --device-auth`: a ChatGPT device code |
 | `gemini` | Google's Gemini CLI (`gemini`, npm bundle run with the image's node) | 0.66.0 | the bare command with `NO_BROWSER` and Google sign-in seeded in `~/.gemini/settings.json`: an address and a pasted code; stopped once `~/.gemini/oauth_creds.json` is written |
 | `cursor` | Cursor's agent CLI (`cursor-agent`, Cursor's download, its own node) | 2026.10.22-27dcf5f | `login` with `NO_OPEN_BROWSER`: an address it polls (`paste: false`) |
 | `grok` | xAI's Grok Build CLI (`grok`, npm, brotli-packed native binary) | 1.0.70 | `login --device-auth`: an xAI device code |
 | `copilot` | GitHub's Copilot CLI (`copilot`, native build from npm) | 1.0.105 | `login --device-code`: a GitHub device code |
-| `glyphh` | Glyphh's own CLI (`glyphh`, the Glyphh SDK's console script: `image/sdk.lock`, run with the image's Python) | 3.12.0 | `login`: an API key from platform.glyphh.ai, pasted; or the secret `GLYPHH_API_KEY` |
+| `glyphh` | Glyphh's own CLI (`glyphh`, the Glyphh SDK's console script: `image/sdk.lock`, run with the image's Python), asking this rrotor's own Ada ([8](#8-ada)) | 5.0.0 | `login`: `glyphh_ak_` followed by one of this rrotor's runtime keys, pasted; or the secret `GLYPHH_API_KEY` |
 
 Each vendor's agent keeps its private HOME (`home: true`), allows its one-shot forms only (`-p <prompt>` and the
 like, its status, `--version`; a bare command would open its interface and wait), waits for the person's approval to
 sign out, reaches its vendor's hosts, runs up to 900 seconds with 4 GB (glyphh: any arguments, approval to delete,
-forget or sign out, 300 seconds), and takes the vendor's API key as an optional secret
+forget or sign out, 300 seconds; no host of a vendor's: its `GLYPHH_ADA_URL` is `rrotor:address`, an env value that
+is this rrotor's own address from its configuration, and where that address is a public `https://` one its host is
+one the CLI's run may reach. A local rrotor's loopback is no host a run reaches, so there the built-in `glyphh`
+answers `--version` and `--help` and cannot reach Ada: use the SDK or the `glyphh` command on the machine itself),
+and takes the vendor's API key as an optional secret
 (`ANTHROPIC_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY`, `CURSOR_API_KEY`, `XAI_API_KEY`, `COPILOT_GITHUB_TOKEN`):
 signing in is the way in (Claude's claude.ai sign-in brings the account's connectors; an API key set would take its
 place). Self-updates are off where the CLI has a switch; the image is read-only to it anyway. Codex and Copilot ship
@@ -889,11 +889,15 @@ flowchart LR
 - **Rules every run is held to** (`rrotord/rules.py`): when a run ends, the runner checks what rrotor **observed**
   of it against rules kept outside it, by the same proof. The facts are `status` (`done`, `failed`), `seconds`,
   `limit_seconds`, `graph_access` (`none`, `read`, `write`), `graph_reads` and `graph_writes` (what it asked of the
-  graph, refused asks too), `hosts_allowed` and `hosts_refused` (the egress proxy's lines in its log),
-  `clis_declared` and `cli_calls`. The rules are the node `ruleset`/`default` (until its owner writes one, the
-  built-in rules: `seconds <= limit_seconds + 20`, `implies(graph_reads > 0, graph_access != 'none')`,
-  `implies(graph_writes > 0, graph_access == 'write')`, `hosts_refused == 0`, `implies(cli_calls > 0,
-  clis_declared > 0)`) and the node `ruleset`/`<program>`, added for that program's runs. A fact the rules name no
+  graph, refused asks too), `ada_access` (`none`, `read`, `write`), `ada_reads` and `ada_writes` (what it asked of
+  the Ada models, refused asks too: a write is what needs `"ada": "write"`, [8](#8-ada)), `hosts_allowed` and
+  `hosts_refused` (the egress proxy's lines in its log), `clis_declared` and `cli_calls`. The rules are the node
+  `ruleset`/`default` (until its owner writes one, the built-in rules: `seconds <= limit_seconds + 20`,
+  `implies(graph_reads > 0, graph_access != 'none')`, `implies(graph_writes > 0, graph_access == 'write')`,
+  `implies(ada_reads > 0, ada_access != 'none')`, `implies(ada_writes > 0, ada_access == 'write')`,
+  `hosts_refused == 0`, `implies(cli_calls > 0, clis_declared > 0)`) and the node `ruleset`/`<program>`, added for
+  that program's runs. An owner's own default written before the Ada facts were observed names no variable for
+  them, so it binds none of them until its owner adds them. A fact the rules name no
   variable for is left out. Facts that break the rules are an audit event `rules.broken` `{run_id, program,
   version, function, rules, facts, action}`, a line `rules broken` in the run's log and a warning, always. **What
   becomes of the run is a setting**, `on_broken`, in the ruleset's props beside its rules: `record` (built in:
@@ -920,139 +924,23 @@ flowchart LR
   the graph runs on the head, and a follower sends the API's graph calls to it ([14](#14-the-cluster)). A node made
   head has its own, empty until the pipelines run again.
 
-### 5.10 Glyphh's own programs: bots and projects
+### 5.10 The built-in program: projects
 
-A bot or a project the person made in Glyphh can run on a rrotor they choose instead of in Glyphh's cloud. A project
-is a crew of bots, one GitHub repo and a set of instructions: the crew has no order and a run no rounds, one bot
-works at a time, and the server decides who goes next. The server keeps the bot (its package, its runner's state, its
-connections) and the project (its crew, its instructions, its words, whose turn it is); the rrotor does the work, through two programs the image carries (`programs/` in this repo). The server sends `call` for
-them over the link ([6](#6-the-link-protocol-3)) with `"version": null` (a built-in sends no `deployed` and the hello
+One program comes with the image: `glyphh_swarm` (`programs/` in this repo), which takes a project's steps for a
+server that speaks the link. A project is a crew of bots, one GitHub repo and a set of instructions: the crew has no
+order and a run no rounds, one bot works at a time, and the server decides who goes next. The server keeps the
+project (its crew, its instructions, its words, whose turn it is); the rrotor does the work. The server sends `call`
+for it over the link ([6](#6-the-link-protocol-3)) with `"version": null` (a built-in sends no `deployed` and the hello
 leaves it out, so the server cannot know its versions; null runs the active one), `continue` with the person's
 answers, `cancel` to stop one; each run answers its Results up the link like any run a `call` opened.
 
-- **Built in:** each is a folder under `/usr/local/lib/rrotor-programs/` (`RROTOR_BUILTIN_PROGRAMS`): `glyphh.json`,
-  `program.py` and its modules, and `vendor.json`. At boot, after the built-in CLIs (`glyphh_bot` runs `claude`),
-  rrotord deploys each as it does a built-in CLI (`Deployer.builtin`): when this rrotor has no program of its name,
-  or as a new version when the image's files changed and the active one is built-in too; one of that name the person
-  deployed is theirs. Its commit is the SHA-1 of its manifest, vendor file and code, so every node of a cluster makes
-  the same; `src/builtin.json` marks it and the link's `hello` leaves it out. Their tests run in CI with the Glyphh
-  SDK they need beside rrotor.
-- **`glyphh_bot`, `code`** (rrotor 0.10.0; `code_step.py`): one `code` step of a program the server walks (the
-  server's `docs/specs/programs.md`). The server walks every step of a program itself, for Glyphh cloud and a rrotor
-  alike; only a `code` step comes here, as `{source, function, given}`: the program's `program.py`, the top-level
-  function to call and the step's input. It runs in this run's sandbox like everything of the run (the folders the
-  call carries, this program's hosts), in a process of its own (`python -I`) whose environment is only the few
-  names a plugin's script gets, so none of this program's secrets reach it; the file is run as a module named
-  `program`, never as `__main__`. The Result is `done` with `data.result` (what the function returned, JSON) and
-  `data.printed`, or `failed` with why (it raised, with the line; it took more than 300 seconds; what it returned is
-  not JSON). This is rrotor's programs runtime doing what it already does: not a second runtime.
-- **`glyphh_bot`, `agent`** (rrotor 0.9.0; `agent_loop.py`, `agent_tools.py`, `agent_run.py`, `agent_plugins.py`):
-  a bot's run as the server makes it now, one conversation turn of a Claude agent, not a loop of steps. The server
-  sends `{system, message, tools, plugins, skills, model, effort, limits, resume, tool_url, tool_token, claude,
-  file_tools}`: the bot's own system prompt, what the person typed, the server-side tools (`[{name, description,
-  input_schema, read_only}]`), the bot's Claude plugins (`[{name, files: {path: text}, code?: [{skill, scripts:
-  [path]}]}]`) and its skills (`<plugin>:<skill>`), and `limits` (`turns`, `seconds`, `tokens`). The turn is the
-  Claude Agent SDK's (`claude-agent-sdk`, `ClaudeSDKClient`; in the image under `/usr/local/lib/rrotor-sdk`,
-  `image/agent-sdk.lock`), which drives the image's own Claude Code (`claude`, the built-in CLI's binary, pinned to
-  the version that SDK ships) inside this run's sandbox, on the org's Anthropic key (the secret
-  `ANTHROPIC_API_KEY`; `claude` is `api` only: a sign-in lives in the CLI's own HOME, which a program's run does not
-  have). A rrotor without the SDK fails the run, `E_SDK`. The program's limits are 1800 seconds and 4 GB (Claude
-  Code is a child of the run's worker and has its `prlimit`, as in `glyphh_swarm`).
-  - **The agent's tools are exactly these**, as one in-process MCP server named `bot`: each server-side tool (its
-    name with anything but letters, digits and `_` made `_`), called by `POST tool_url` `{tool, input}` with the
-    bearer `tool_token`, answered `{result}`, `{error}` or `{ask: true, question?}`; with `file_tools` and folders,
-    the five file tools of `run` below over `rrotor.files` (a PDF cannot be read here yet: an MCP tool's answer
-    carries no document, and the image has no PDF library); and `run_script {plugin, script, args?, stdin?}` when
-    a plugin's `code` names scripts. A name of rrotor's own is never taken by a server tool.
-  - **Nothing else exists.** The session is given `tools=[]` (`["Skill"]` for a bot with skills), every tool of
-    Claude Code's named in `disallowed_tools` as well, `strict_mcp_config` and `setting_sources=[]` (no MCP server,
-    settings file, CLAUDE.md, hook or plugin of the machine is read), a `PreToolUse` hook that denies any tool
-    that is not one of this run's own (or `Skill`, for a bot with skills), and `permission_mode="default"` with
-    `can_use_tool`. Claude Code's environment is the sandbox's with every `GLYPHH_*` and `RROTOR_*` variable
-    blanked, its `HOME` and `CLAUDE_CONFIG_DIR` in the run's folder, the key, and updates and telemetry off. The
-    program's tests prove the options carry no built-in tool and that the MCP server lists exactly the run's.
-  - **The server decides before anything acts.** A tool that is not `read_only` passes `can_use_tool` first, and
-    there the server's tool address is called: the server holds the bot's permissions and its Ada decisions.
-    `{result}` or `{error}` is kept and the call allowed, so the tool's own call hands that answer on and the
-    server is asked once. `{ask: true}` means the server stopped the run with its question: the call is denied
-    with `interrupt`, the turn ends, and the Result is `needs_input` (the prompt the server's `question` when it
-    sends one). A read-only tool is in `allowed_tools` and calls the server directly; should the server ask
-    about one, the turn is interrupted the same way. A write or a move of a file is worked out first with
-    nothing touched, then the server's `file_change` is asked as in `run`: `{allowed: true}` makes it,
-    `{allowed: false}` stops the run with the question rrotor makes ("Write Notes/Summary.md?", `yes` or `no`,
-    `data.approval` true, `data.file` the change), and only a change the server allowed is ever made.
-  - **`run_script`** runs one file of a plugin that the plugin's `code` names, by its path in the plugin, and
-    nothing else: there is no command line to give. The file's type picks what runs it (`.py` the sandbox's
-    Python, `.sh` `/bin/sh`, `.js` and `.mjs` the image's node), as a child of the run's worker, so inside the same
-    sandbox, with the run's folders, its working folder the run's own, an environment of `PATH`, `HOME` and the
-    proxy only (no key, no token), at most 64 arguments, 1 MB of standard input, 120 seconds, and 64 KB of stdout
-    and of stderr given back. The server is asked first (`{tool: "run_script", input: {plugin, script, args}}`,
-    never the standard input): `{result: {allowed: true}}` runs it, `{ask: true}` stops the run to ask, anything
-    else refuses it.
-  - **Waiting and carrying on.** The session's transcript stays on this machine: the run's folder,
-    `/data/programs/glyphh_bot/files/agent-runs/<key>/` (`key` from the server's tool address, which names the
-    server's run), holds Claude Code's config folder (the transcript), the plugins written from the call, and
-    `state.json` (the session's id, the tokens so far, the tools used and the files named). `continue {run_id,
-    answer}` resumes the same session (`resume=<session id>`) with `answer` as the message (the server's words;
-    `{"approved": bool}` becomes a yes or a no). A fresh `call` with `resume: true` (the rrotor's run expired)
-    finds the same folder and resumes with `message`; with no transcript left the turn starts again from
-    `message`. The folder is dropped when the run ends `done` or `failed`; one nobody answered is swept after
-    seven days.
-  - **Limits.** `turns` is the SDK's `max_turns`; `seconds` a go's time (300 when not given, 1500 at most), past
-    which the turn is interrupted and the run fails saying so; `tokens` the whole run's, input and output, checked
-    when each go ends and before one carries on.
-  - **The Result** is `done`, `needs_input` or `failed` (step `agent`, `data.reason`) with `data` `{output,
-    steps, files, tokens}`: the agent's final words, the tools it used (`[{tool, ok}]`, by the server's names),
-    the files it read and changed (names only) and the tokens of the whole run so far (input counts new input and
-    input written to and read from the cache). What a tool answered, what a script printed and what is in a file
-    go to Claude and nowhere else.
-- **`glyphh_bot`, `run`** (a server that still walks a bot's loop of steps): one go of a bot, the Glyphh SDK's
-  runner (`glyphh.bots.remote.go`, SDK 3.12) here.
-  Inputs `{package, state, given, answer, ada_base, ada_key, tool_url, tool_token, model, claude, effort, file_tools}`: `package` the
-  bot's files by path (bot.json, agent.md, skills/; no code), `state` the runner's runs.sqlite (base64) the last go
-  left (null for a bot's first), `given` what the run works on, `answer` an answer to the run waiting in `state`
-  (carries it on instead of starting one: for a run whose rrotor run expired), the bot's Ada by `ada_base` and its
-  own `ada_key`, its tools at the server (`HttpProgram`: `POST tool_url`, bearer `tool_token`, `{tool, input,
-  run_id}`, answered `{result}` or `{error}`; `fetch` is one of them, so the server fetches as it does in the
-  cloud), its agent steps on Claude: `claude` `api` (the default) on the org's Anthropic key, this program's secret
-  `ANTHROPIC_API_KEY` (optional: a run that needs it and has none fails saying so), over `ctx.http` (the image has no
-  `anthropic` package); or `cli`, Claude Code signed in on this rrotor (`ctx.cli("claude", ["-p", …])`). `effort`
-  (`low`, `medium`, `high`, `xhigh`, `max`) is how hard Claude works on those steps: the Claude API's
-  `output_config.effort`, sent with each request when the step's model takes it (Claude Opus 5.5, Sonnet 5.5 and
-  Haiku 5.5 take all five) and left out otherwise, so a run never fails over it; `cli` takes none. Its manifest says
-  `"folders": true`: the server's `call` carries the folders of this machine the bot's owner chose
-  ([5.11](#511-the-machines-folders)), and the run has exactly those.
-  **Its folders' files** (`file_tools: true`, rrotor 0.8.0; `file_agent.py`): with folders given and `claude` `api`,
-  an agent step is no longer one request with no tools but a loop of tool use (the Messages API's `tools`,
-  `tool_use` and `tool_result`, the assistant's turns sent back as they came, until `end_turn`; at most 40 requests
-  a step) with five tools over exactly those folders, by `rrotor.files` ([5.11](#511-the-machines-folders)):
-  `list_folder {path?}`, `read_file {path}` (text; a Word `.docx` by the standard library; a PDF handed to Claude
-  as a `document`, which reads it itself: the image carries no PDF library; any other type says it cannot be read),
-  `search_files {query, under?}`, `write_file {path, content}` and `move_file {path, to}`. No delete, no shell.
-  A refusal (a path outside, a link, a read-only folder, a limit) is the tool's `is_error` result, in a plain
-  sentence, and Claude carries on. What the person typed for the run (`given`) is put before the step with its own
-  words. **A change is made only on the server's word**: before a write or a move the program calls the server's
-  tool `file_change` with the change's action and names (`{action, path, name, to?, to_name?}`), answered
-  `{allowed: true}` (the bot acts on its own, or the person's yes to this very change was there and is now used
-  up) or `{allowed: false}` (the person is to be asked). Then the step stops: the run is `needs_input` ("Write
-  Notes/Summary.md?", `yes` or `no`; `data.approval` true, `data.file` the change), and the conversation so far is
-  kept beside the leg's result in the run's checkpoint, on this machine. The `continue` carries the same
-  conversation on: a yes asks the server again (which takes the yes) and makes the change; a no is the tool's
-  refusal, told to Claude. A run whose wait expired (a fresh `call` with `answer`) has no conversation left: the
-  step starts again, and a yes the server holds is taken by the same change. Reads never ask. Every Result of such
-  a run names the files it read and changed so far, `data.files` (`[{name, did: read | written | moved}]`, `name`
-  the folder's name and the way down, `Invoices/2025/March.pdf`). **What is in a file never leaves the machine but
-  to Claude**: it is in no step's data, no log line and not in the runner's state; the step's own answer is the
-  bot's words, as before. Tokens are counted as a step's always were, every request of the loop added up, input
-  read from or written to the prompt cache counted as input. Without `file_tools` (an older server), without
-  folders, or with `claude` `cli`, a step is the single request it was.
-  Each question the bot asks (a gate, a batch of items, an approval) is the run's `needs_input` (the question its
-  prompt; `data` the whole run as `RunResult.to_result` gives it: `run_id`, `step`, `approval`, `options`, `batch`,
-  `answer_with`, `log`, `data`, `tokens` and its `state` then) and a `continue` answers it: one of its options, a
-  batch's map, or an approval's `{"approved": bool}`. Each go is a checkpoint, so a resumed run never runs one
-  twice. At the end the Result is `done` (`data` the same, with `output`) or `failed` (`reason`, and the same; a
-  package that does not load fails at step `package` with every `problem`). `tokens` count the whole run. The SDK
-  it runs is the image's (`image/sdk.lock`): one older than 3.12 fails the run, `E_SDK`.
+- **Built in:** a built-in program is a folder under `/usr/local/lib/rrotor-programs/` (`RROTOR_BUILTIN_PROGRAMS`):
+  `glyphh.json`, `program.py` and its modules, and `vendor.json`. At boot, after the built-in CLIs (a program that
+  names one is refused until it is there), rrotord deploys each as it does a built-in CLI (`Deployer.builtin`): when
+  this rrotor has no program of its name, or as a new version when the image's files changed and the active one is
+  built-in too; one of that name the person deployed is theirs. Its commit is the SHA-1 of its manifest, vendor file
+  and code, so every node of a cluster makes the same; `src/builtin.json` marks it and the link's `hello` leaves it
+  out. Its tests run in CI in the repo's own environment.
 - **`glyphh_swarm`:** a project's steps, in the program's data folder (`data: true`), one at a time per repo. The
   program keeps the name it had when a project was called a swarm (deployed servers and rrotors call it by that
   name); what a person sees of it says project (its title, Glyphh project). Who goes next is the server's to say, in
@@ -1095,8 +983,8 @@ answers, `cancel` to stop one; each run answers its Results up the link like any
 ### 5.11 The machine's folders
 
 A run sees nothing of the machine's files but its own folders ([4](#4-rrotor-inside)). A call may carry `folders`,
-`[{path, access: "read" | "write"}]`: for a bot, the folders its owner chose on the platform (the server sends them
-with each `call` of `glyphh_bot`). The run then has exactly those, and nothing else of the machine
+`[{path, access: "read" | "write"}]`, for a program whose manifest says `"folders": true`: the folders the caller
+chose for that run. The run then has exactly those, and nothing else of the machine
 (`rrotord/folders.py`).
 
 - **The owner offers, the bot's owner chooses.** `RROTOR_FOLDERS` names the folders of this machine that may be
@@ -1128,9 +1016,8 @@ with each `call` of `glyphh_bot`). The run then has exactly those, and nothing e
   there. `before` is called with each `Change` (`action`, `path`, `name`, `to`) before anything is touched: there a
   program asks the person, or refuses. Bounded: 8 MB read a run, 4 MB a file, 1 MB written a file, 50 matches a
   search. `touched` names what was read and changed (`[{name, did}]`), never what is in it. The sandbox is the hard
-  wall (the mounts above); this check is the polite one, which says why. `glyphh_bot` builds a bot's file tools on
-  it, for its agent (0.9.0: the same five tools as MCP tools of the agent's turn, `agent_tools.py`) and for the
-  loop of steps before it ([5.10](#510-glyphhs-own-programs-bots-and-projects)).
+  wall (the mounts above); this check is the polite one, which says why. No program the image carries uses it now:
+  it is there for a program that is given folders.
 - **The picker.** `GET /v1/folders` lists the roots (those that exist); `GET /v1/folders?under=<path>` the folders
   directly inside `under`, itself a root or inside one, by name: `{folders: [{path, name}]}`. Folders only: no
   file, no hidden folder, no symlink, at most 1,000; nothing of what is in them. The same refusals as a call's.
@@ -1162,7 +1049,7 @@ any that speaks this protocol.
 | down | `app` | program, version, state (`draft`, `approved`, `rejected`, `retired`), roles: an app's review changed; `approved` activates the version named when this rrotor holds it ([5.8](#58-apps)); protocol 2's `artifact` is read as the same message |
 | down | `deploy`, `activate`, `remove` | program, version, commit SHA, `repo` and a short-lived `token` (null for a commit the runtime already holds) |
 | down | `continue` | `run_id`, `answer` |
-| down | `call`, `cancel` | `run_id`, program, version (null or left out: the active version), function, inputs, caller, clearance, `folders` (null or left out: none; the machine's folders the run is given, [5.11](#511-the-machines-folders)); `cancel` the `run_id`. The server sends them for Glyphh's own programs, `glyphh_bot` and `glyphh_swarm`: a bot or a project run on this rrotor ([5.10](#510-glyphhs-own-programs-bots-and-projects)) |
+| down | `call`, `cancel` | `run_id`, program, version (null or left out: the active version), function, inputs, caller, clearance, `folders` (null or left out: none; the machine's folders the run is given, [5.11](#511-the-machines-folders)); `cancel` the `run_id`. A server sends them for the built-in program, `glyphh_swarm`: a project run on this rrotor ([5.10](#510-the-built-in-program-projects)) |
 | down | `pause`, `resume` | Handled (a paused hosted runtime answers 402 `E_LIMIT` to all but `/healthz`); the server sends neither |
 | up | `result` | `seq`, `run_id`, the `Result`, seconds: only for a run a `call` opened |
 | up | `deployed` | program, version, commit SHA, `repo` (null unless from a repo), `manifest`, `by` (the Glyphh subject who published an app; null otherwise); after **every** deploy, by any route; not numbered, kept until acknowledged |
@@ -1223,6 +1110,20 @@ is who the audit log names for what the request does, and every 401 and 403 is a
   `rrotor_session` cookie names a session whose access token is introspected like a bearer, the answer's `sub`,
   `role` and `groups` the viewer; a page asked for with no session is sent to `/auth/start` ([5.8](#58-apps)).
   `/auth/*` is open (the sign-in itself).
+- **An Ada API key**, in every mode: a bearer that starts `glyphh_ak_` is taken as sent and, failing that, without
+  the prefix, so `glyphh_ak_<a runtime key>` (or `glyphh_ak_<the local token>`) is that credential: what the glyphh
+  SDK's `glyphh login` asks a key to look like ([8](#8-ada)). The prefix is no secret and adds none.
+- **A link**, in every mode: `/v1/uploads/<link>` and `/v1/downloads/<link>` are let in with no bearer (the `Host`
+  rule still holds); the link, unguessable and good for an hour, is the credential for one job's file ([8](#8-ada)).
+
+**A write made once.** A request that changes something (any method but `GET`, `HEAD`, `OPTIONS`) and carries an
+`Idempotency-Key` (1 to 255 characters) is done the first time and its answer kept for the caller who sent it; sent
+again with the same key it is answered with what was kept (`Idempotent-Replayed: true`) and nothing is done again,
+and one that arrives while the first is being done waits for it. The same key on another request (its method, path,
+query or body) is 422 `E_IDEMPOTENCY`. Refusals are kept as answers are; a 5xx is not, so it can be tried again
+(`api/once.py`). The answers are kept in memory, the last 1,000 for a day: a rrotor that restarts forgets them, and
+each node of a cluster keeps its own (a retry that reaches another node, or comes after a restart, is done again).
+The glyphh SDK sends a key with every write.
 
 **REST:**
 
@@ -1241,17 +1142,21 @@ is who the audit log names for what the request does, and every 401 and 403 is a
 | `GET /v1/ada` | The Ada versions here, one: `{latest_stable, contract, versions: [{name, kernel, status, …, models}]}` ([8](#8-ada)) |
 | `GET /v1/models`, `POST /v1/models` | The Ada models: `{models: [{name, id, version, precedents, created_at, ada}]}`; one made from `{name, spec}`: `201`, the model with its `spec`. 409 `E_CONFLICT`, 422 `E_SPEC` |
 | `GET /v1/models/{name}`, `DELETE /v1/models/{name}?confirm={name}` | One model, with its spec; deleted with every precedent it holds. 404 `E_MODEL_MISSING` |
-| `PUT /v1/models/{name}/spec`, `GET /v1/models/{name}/settings`, `PATCH …/settings` | `{spec, note?}`: the spec replaced where the stored cases read as they are, `{version, active: true, job: null}` (409 `E_NO_CHANGE`, 422 `E_SPEC_READING`, 501 `E_ADA_NOT_HERE` for a change that needs the cases encoded again); every lever, `{version, settings}`; `{changes, note?}`: changed live |
+| `PUT /v1/models/{name}/spec`, `GET /v1/models/{name}/settings`, `PATCH …/settings` | `{spec, note?, backtest?}`: a new version, `{version, active: true, job: null}` where the stored cases read as they are, else 202 `{version, active: false, job}` (its re-encode job); 409 `E_NO_CHANGE`, 422 `E_SPEC_READING`, 409 `E_BUSY` while a re-encode is open. Every lever, `{version, settings}`; `{changes, note?, backtest?}`: changed live, a new version |
+| `GET /v1/models/{name}/versions`, `GET …/versions/{n}`, `PATCH …/versions/{n}`, `GET …/versions/{n}/diff`, `POST …/versions/{n}/activate` | `{versions: [{version, active, note, made_by, made_at, backtest, ada, kernel}]}`, oldest first; one, with its `spec`; `{note}` written again; `?against=m` (none: the kept version before it): `{version, against, changes: [{path, from, to}]}`; that version made active, `{version, active, job}` as a spec change answers. 404 `E_VERSION_MISSING`, 410 `E_VERSION_GONE` |
+| `POST /v1/models/{name}/upgrade` | One Ada version runs here: 409 `E_NO_CHANGE` (`{ada, latest}`), 422 `E_ADA_UNKNOWN` for another name |
 | `POST /v1/models/{name}/record`, `…/record_many`, `…/grade`, `DELETE /v1/models/{name}/precedents/{id}` | A case `{data, outcome?, outcomes?, ts?}`: `{id, precedents}`; `{cases}` (1,000 at most, all or none): `{ids, added, replaced, precedents}`; `{id, output?, value}`: one output's outcome on a case recorded; a case forgotten. 404 `E_PRECEDENT_MISSING` |
 | `POST /v1/decide`, `POST /v1/models/{name}/decide` | `{model, data, output?, outputs?, include?, clearance?}`: `{outcome, probabilities, expected_cost, ask, receipts, model, version, ada}`; with `outputs`, `{outputs: {name: {…}}, model, version, ada}` |
 | `POST /v1/models/{name}/query`, `…/probabilities`, `…/facts` | `{data, output?, clearance?}`: the nearest precedents' vote; P(outcome); the fact trees (`top?`, `min_score?`), a list |
 | `POST /v1/beam` | `{start, hops: [{model, role, fixed?, output?}], width?, values?, miss?, clearance?}`: `{outcome, p, ends, paths, lost, hops, ada}` |
-| `POST /v1/models/{name}/learn`, `…/calibrate` | Run to its end: a finished job, `{id, model, kind, state: "done", percent: 100, result, …}` |
-| `…/versions`, `…/versions/{n}/activate`, `…/upgrade`, `…/backtest`, `…/imports`, `…/export`, `GET /v1/jobs/{id}`, `POST /v1/jobs/{id}/cancel`, `GET /v1/usage` | Ada Cloud's, not built here: 501 `E_ADA_NOT_HERE`, `what` naming it ([8](#8-ada)) |
+| `POST /v1/models/{name}/learn`, `…/calibrate`, `…/backtest`, `…/export` | A job started: 202, `{id, model, kind, state: "queued", percent, args, result, error, created_at, started_at, finished_at, made_by, stage}`. `backtest`: `{candidates?, holdout?, output?, clearance?, ada?}`; `export`: `{format?}` (`jsonl`, `ada_sqlite`). 409 `E_BUSY` while the model has a job open ([8](#8-ada)) |
+| `POST /v1/models/{name}/imports`, `GET …/imports/{job}`, `PUT /v1/uploads/{link}` | `{format, mapping?, partial?, learn?}`: 202, the job `awaiting` with `upload: {url, expires_at}`; the job again; the file's bytes put to its link, with no key: 202, the job `queued`. 404 for a link not known, 410 `E_EXPIRED` past its hour, 413 `E_TOO_LARGE` over 64 MB |
+| `GET /v1/jobs/{id}`, `POST /v1/jobs/{id}/cancel`, `GET /v1/downloads/{link}` | A job as it stands (a done export with `download: {url, expires_at}`); asked to stop (409 `E_JOB_ENDED` once it has ended); an export's file by its link, with no key. 404 `E_JOB_MISSING` |
+| `GET /v1/usage` | `{plan: "rrotor", month, resets_at, models, precedents: {used, max: null}, requests: {used, max: null, over: 0, overage: false}, requests_per_second: null, ada}`: what `glyphh login` checks a key with |
 | `GET /v1/schedules` | `{schedules: [{id, program, name, version, function, cron, tz, input, paused, next_at, last, skipped}]}` ([5.6](#56-schedules)) |
 | `POST /v1/schedules/{program}/{name}/pause`, `…/resume` | The schedule paused or resumed, kept across restarts: the schedule as listed |
 | `GET /v1/folders` | `?under=<path>`: `{folders: [{path, name}]}`, the folders of this machine a bot may be given: the roots its owner offers, or the folders inside `under`. The platform's page reads it from the browser ([5.11](#511-the-machines-folders)). 403 `E_FOLDER_REFUSED`, 400 `E_FOLDER` |
-| `POST /v1/runs` | `{program, function?, inputs?, version?, clearance?, folders?}` (`function` defaults to `start`, `clearance` to 1; `folders` `[{path, access}]`, [5.11](#511-the-machines-folders)): opens a run and answers its first `Result`: `{run_id, program, version, function, status, data, step, prompt, seconds}` |
+| `POST /v1/runs` | `{program, function?, inputs?, version?, clearance?, folders?}` (`function` defaults to `start`, `clearance` to 1; `folders` `[{path, access}]`, [5.11](#511-the-machines-folders)): opens a run and answers its first `Result`: `{run_id, program, version, function, status, data, step, prompt, seconds}`. A body that names a `model` and no `program` is the glyphh SDK's: `{model, function, inputs, version?, clearance?}`, a function of an Ada model answered at once, `{run_id, model, version, function, status: "done", data, step: null, prompt: null, seconds}` ([8](#8-ada)) |
 | `GET /v1/apps` | `{apps: [{name, title, description, type, version, active, roles, functions, state, url}]}`: the apps here and the catalogue's word on each ([5.8](#58-apps)) |
 | `POST /v1/apps` | `{name, title, description?, type?, roles?, files, entry?, functions?, program?, hosts?, secrets?, clis?, limits?}`: what Claude made published as an app, a new version: `201 {program, version, commit_sha, deployed_at, type, active, state, url}`; a person's act on a public rrotor (a key is 403 `E_FORBIDDEN`) ([5.8](#58-apps)) |
 | `GET /apps/{name}/`, `GET /apps/{name}/{path}` | The app's page, or a file beside it, to a browser signed in (`?version=N`: a draft, for a reviewer); a refusal is a page, its code in `X-Error` (404 `E_APP_MISSING`, 409 `E_APP_UNREVIEWED`, 403 `E_APP_FORBIDDEN`) ([5.8](#58-apps)) |
@@ -1289,8 +1194,10 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 | `graph_schema`, `graph_search` `{query, types?, limit?, expand?}`, `graph_node` `{type, key}`, `graph_nodes` `{type, where?, limit?, offset?}`, `graph_neighbours` `{type, key, rel?, direction?, depth?, limit?}` | The graph, read: `GET /v1/graph` and `POST /v1/graph/{op}` ([5.9](#59-the-graph)) |
 | `graph_upsert` `{nodes?, edges?}`, `graph_delete` `{nodes?, edges?}` | The graph, written directly: `POST /v1/graph/upsert`, `…/delete` |
 | `reason_check` `{claim?, facts?, ruleset?, vars?, rules?}` | A claim checked against rules and facts by proof: `POST /v1/graph/reason` → `{verdict, …}` ([5.9](#59-the-graph)) |
-| `ada_models` `{model?}`, `ada_decide` `{model, data, output?, outputs?, include?, clearance?}` | The Ada models, read: `GET /v1/models` (with `model`, `GET /v1/models/{name}`) and `POST /v1/decide` ([8](#8-ada)) |
-| `ada_model_create` `{name, spec}`, `ada_record` `{model, cases}`, `ada_model_delete` `{model}` | The Ada models, written: `POST /v1/models`, `POST /v1/models/{name}/record_many`, `DELETE /v1/models/{name}` |
+| `ada_models` `{model?}`, `ada_decide` `{model, data, output?, outputs?, include?, clearance?}`, `ada_query` `{model, data, what?, output?, top?, clearance?}`, `ada_beam` `{start, hops, width?, values?, miss?, clearance?}` | The Ada models, read: `GET /v1/models` (with `model`, `GET /v1/models/{name}`), `POST /v1/decide`, `POST /v1/models/{name}/query` (`what`: `query`, `probabilities` or `facts`) and `POST /v1/beam` ([8](#8-ada)) |
+| `ada_model_create` `{name, spec}`, `ada_record` `{model, cases}`, `ada_grade` `{model, id, value?, output?}`, `ada_forget` `{model, id}`, `ada_model_delete` `{model}` | The Ada models, written: `POST /v1/models`, `POST /v1/models/{name}/record_many`, `…/grade`, `DELETE …/precedents/{id}`, `DELETE /v1/models/{name}` |
+| `ada_spec` `{model, spec, note?}`, `ada_settings` `{model, changes?, note?}`, `ada_versions` `{model, activate?}` | A model changed, each change a version: `PUT …/spec`; `GET …/settings`, with `changes` `PATCH …/settings`; `GET …/versions`, with `activate` (a version's number) `POST …/versions/{n}/activate` |
+| `ada_learn` `{model, calibrate?}`, `ada_backtest` `{model, candidates?, holdout?, output?, clearance?}`, `ada_job` `{job, cancel?}` | Ada's jobs: `POST …/learn` (`calibrate`: `…/calibrate`) and `…/backtest`, each answered with its job as it stands after at most 20 seconds (done with its result when it ended, else queued or running); `GET /v1/jobs/{id}`, with `cancel` `POST /v1/jobs/{id}/cancel` |
 | `schedules_list`, `schedule_pause` `{program, name}`, `schedule_resume` `{program, name}` | `GET /v1/schedules`; pause and resume ([5.6](#56-schedules)) |
 | `apps_list` | `GET /v1/apps` ([5.8](#58-apps)) |
 | `app_publish` `{name, title, description?, type?, roles?, files, entry?, functions?, program?, …}` | `POST /v1/apps`: what Claude made (a page, a React page, a Markdown document, a diagram, a PDF, an image) published as an app for the org's people, awaiting the catalogue's review |
@@ -1320,7 +1227,7 @@ node no longer in the cluster: 410 `E_RUN_LOST`.
 
 ### 7.1 The work, read from the browser
 
-A crew's work on a rrotor (the clones `glyphh_swarm` keeps, [5.10](#510-glyphhs-own-programs-bots-and-projects)) is
+A crew's work on a rrotor (the clones `glyphh_swarm` keeps, [5.10](#510-the-built-in-program-projects)) is
 looked at from a platform's page: files, a preview, an editor, a diff and a terminal beside the chat. The page reads
 all of it **from this rrotor's own address, in the person's browser** (`rrotord/work.py`, `rrotord/api/work.py`).
 No server is on that path or keeps any of it; nothing here goes up the link.
@@ -1368,17 +1275,21 @@ precedents it stands on (`receipts`). The engine is Glyphh's kernel (`glyphh-ker
 `glyphh_kernel`, pure Python and numpy), a dependency pinned by commit in `pyproject.toml` and `uv.lock`. Ada Cloud,
 the service that ran the models before, is shut down: there is no Postgres, no Redis and no other server here.
 
-**On the volume.** Each model is a folder, `/data/ada/<name>/`: `model.json` (its name, id, version, when it was
-made, its spec and how many precedents it holds, written whole and renamed into place) and `precedents.sqlite3`,
-the kernel's own store (the precedents, what the model learned, its temperatures and its settings). A name is
-`^[a-z0-9][a-z0-9_.-]{0,62}$`. Bounds: 200 models, a spec of 64 KB and a dimension of 8192 (`E_SPEC_LIMIT`), 1,000
-cases a write, 64 KB a case.
+**On the volume.** Each model is a folder, `/data/ada/<name>/`: `model.json` (its name, id, active version, when it
+was made, its spec, how many precedents it holds and every version it has had, written whole and renamed into place)
+and `precedents.sqlite3`, the kernel's own store (the precedents, what the model learned, its temperatures and its
+settings). Beside the models, `/data/ada/.jobs/` holds the jobs (a file each, and an export's or an import's file)
+and `/data/ada/.usage.json` the month's count of reads. A name is `^[a-z0-9][a-z0-9_.-]{0,62}$`. Bounds: 200 models,
+a spec of 64 KB and a dimension of 8192 (`E_SPEC_LIMIT`), 100 kept versions a model, 1,000 cases a write, 64 KB a
+case, 64 MB an import's file.
 
-**One thread.** The kernel holds a model's precedents in memory and its SQLite connection belongs to the thread that
-opened it, so every call runs on one thread of Ada's own, one at a time, off the event loop. The eight models asked
-last stay open; another is opened again when asked.
+**A thread a model.** The kernel holds a model's precedents in memory and its SQLite connection belongs to the
+thread that opened it, so each open model has a thread of its own: its calls run there one at a time, off the event
+loop, and a model that learns holds no other model up (its own next call waits for the step in hand). The eight
+models asked last stay open; another is opened again when asked. What is no one model's (the list, a beam, a job's
+record, usage) runs on four threads of Ada's own, and the jobs take their steps on two more.
 
-**What is here** is what the kernel does in one call:
+**What a model does:**
 
 | Operation | Does |
 |---|---|
@@ -1388,51 +1299,108 @@ last stay open; another is opened again when asked.
 | `decide` | `{outcome, probabilities, expected_cost, ask, receipts}`, with the model, its version and the Ada version; `outputs` decides several named outputs at once (a union's branch not taken answers `applies: false`); `include: ["facts"]` adds the nearest fact tree; `clearance` (0 to 1) reads only what it may see |
 | `query`, `probabilities`, `facts` | The nearest precedents' vote; P(outcome), calibrated; the fact trees, best first |
 | `beam` | A chain of models, one model's outcome the next one's question |
-| `learn`, `calibrate` | The weights from the graded precedents (ten at least, with two outcomes), then the temperature; the temperature alone. Run to their end within the call |
-| `settings`, `configure` | Every lever as it stands; levers changed live (the kernel's `configure`: a learning lever moved relearns there and then), written into the spec's `settings` |
-| `spec` | The spec replaced where the stored cases read as they are: outputs, costs and asking, weights, security, the report, settings |
+| `settings`, `configure` | Every lever as it stands; levers changed live (the kernel's `configure`: a learning lever moved relearns there and then), written into the spec's `settings`: a new version |
+| `spec` | The spec replaced: a new version, active at once where the stored cases read as they are (outputs, costs and asking, weights, security, the report, settings), by a re-encode job where they do not (below) |
+| `history`, `version`, `diff`, `note`, `activate` | The kept versions, oldest first; one with its spec; what its spec changed against another's; its note written again; a kept version made active again |
+| `learn`, `calibrate`, `backtest` | The jobs of those names (below), run to their end within the call: what a program's `ctx.ada.learn` does |
+| `start`, `job`, `cancel` | A job of a model started (`kind`: `learn`, `calibrate`, `backtest`, `export`, `import`); one read; one asked to stop |
+| `upload`, `download` | An import's file sent to its link; an export's file read by its link |
+| `usage` | The models, the precedents they hold, and the reads this calendar month |
+| `upgrade` | Refused, as the contract refuses it: see below |
 
-A spec or settings change makes the model's next `version`, a number: the version before it is not kept.
+**Versions.** A spec or settings change makes a version: its number, its spec, who made it (the sign-in's subject,
+the program; none: the API's caller), when, why (`note`) and the backtest that chose it (`backtest`: a done backtest
+job of the same model, else 422 `E_INVALID`). The last 100 are kept in `model.json`; one dropped answers 410
+`E_VERSION_GONE`, one never made 404 `E_VERSION_MISSING`, and a model from before versions were kept has its active
+one. The precedents are one store whatever the version, and what the model learned stays with the store until it
+learns again. `activate` makes a kept version the active one (the active one: 409 `E_NO_CHANGE`); the next change
+is the next number, whichever version is active.
 
-**What is not here** is what Ada Cloud did with its job queue, its version store and its plans. Each answers 501
-`E_ADA_NOT_HERE`, with `what` naming it, and nothing is made up in its place:
+A version whose spec reads the stored cases as they are is active at once. One that changes what a stored case
+carries (the dimension, the seed, roles added or removed, declared pairs) answers `{version, active: false, job}`
+(202): a **re-encode** job copies the store (SQLite's own backup), encodes every precedent again at the new dimension
+and seed (`glyphh_kernel.reencode_store`), states every situation as the new spec does (roles it no longer names
+taken out), learns again where the model had learned and enough is graded, then makes the copy the store and the
+version active. Until then the version before it answers, and the model's writes are refused 409 `E_BUSY` (they
+would be lost with the old store). A failed or cancelled re-encode changes nothing. A role read another way
+(`numeric_config`, `text_encoding`, `key_part`) is 422 `E_SPEC_READING`: no job can read the stored values again.
 
-- a model's kept versions, their notes and diffs, and a rollback to one (`…/versions`, `…/activate`);
-- a re-encode: a spec that changes what a stored case carries (the dimension, the seed, roles added or removed,
-  declared pairs) needs every case encoded again, so it is refused; make a new model and record the cases into it.
-  A role read another way (`numeric_config`, `text_encoding`, `key_part`) is 422 `E_SPEC_READING`, as it was;
+**Jobs** (`rrotord/jobs.py`) are the work too long for a request. A job is a file, `/data/ada/.jobs/<id>.json`,
+in the contract's shape: `{id, model, kind, state, percent, args, result, error, created_at, started_at, finished_at,
+made_by, stage}`, its state `queued`, `running`, `done` or `failed` (an import waiting for its file: `awaiting`). A
+model has one job open at a time (`E_BUSY`, naming it), and two jobs run at once, the rest queued. Starting one
+answers 202 and the job; `GET /v1/jobs/{id}` reads it; `POST /v1/jobs/{id}/cancel` stops one not started at once
+and a running one at its next step (`stage: cancelling` until then: a call of the kernel is not interrupted), failed
+`E_CANCELLED` with what of its work stays; an ended one is 409 `E_JOB_ENDED`. A job queued or running when rrotor
+stops is failed `E_JOB_STALLED`, then or when it starts again: nothing resumes it. Ended jobs are kept a week.
+
+| Job | Does |
+|---|---|
+| `learn`, `calibrate` | The weights from the graded precedents (ten at least, with two outcomes), then the temperature; the temperature alone. Two steps: cancelled between them, the weights learned stay |
+| `backtest` | The active version and up to ten candidates (`{settings}`, `{spec_version}` or `{spec}`, with a `name`) scored on the model's own held-out precedents (`holdout`: `{newest: n}`, 200 by default, or `{fraction, seed}`; never more than half), each learned on the rest in a model of its own, in memory: the live model is asked only for what it holds. Per run: `accuracy`, `top_accuracy`, `accuracy_answered`, `ask_rate`, `coverage`, `log_loss`, `cost`, `cost_mean`, `calibration_error`, `mistakes`, and each candidate's `change` against the active. A `many` output is not scored (422 `E_BACKTEST`) |
+| `export` | `jsonl`: a zip of `precedents.jsonl` (each precedent as stored: `{id, situation, outcome, outcomes, ts, author}`), `model.json` (every kept version) and `learned.json`; or `ada_sqlite`: a copy of the kernel's store. The done job has `download: {url, expires_at}` |
+| `import` | `POST …/imports` answers the job `awaiting`, with `upload: {url, expires_at}`; the file put there queues it. `jsonl` (`{data, outcome?, outcomes?, ts?}` a line; a model's own export, with each precedent as stored and its id), `csv` (a header names a role's path, `outcome` or `outcome.<output>`; `mapping` maps other headers, null skips one, else 422 `E_MAPPING`) or `ada_sqlite` (a kernel store of the same dimension, merged by id). Rows the spec refuses are named in the result (`refusals`, the first 100) and the rest go in; then, unless `learn` is false, it learns and calibrates once. `partial` is taken and changes nothing: there is no cap to stop at |
+| `reencode` | Above: started by a spec change or an activation, never by itself |
+
+A link (`/v1/uploads/<link>`, `/v1/downloads/<link>`) is its own credential, unguessable, for an hour: the gate lets
+it in with no key, and it reaches one job's file and nothing else. An import's file is removed when its job ends, an
+export's when its link's hour has passed.
+
+**What is not here**, and what is so only in part:
+
 - an upgrade between Ada versions: one runs here, the kernel the image was built with, named by its release
-  (`ada-3-18` is kernel 3.18). `GET /v1/ada` lists it alone, and a model made with another `ada` is 422
-  `E_ADA_UNKNOWN`. A new kernel comes with a new image, and reads the stores as the kernel's own releases allow;
-- backtests, imports of a file, exports, and jobs kept to be read or cancelled (`GET /v1/jobs/{id}`): `learn` and
-  `calibrate` answer their job already finished, and a refusal is the call's own, never a failed job;
-- usage against a plan, and the cap on precedents: rrotor has neither;
-- `Idempotency-Key`: not kept, so a write sent twice is made twice (a case with key parts replaces itself);
-- the thread (`predict`, `lookback`), which the kernel has and no route here answers yet.
+  (`ada-3-18` is kernel 3.18). `GET /v1/ada` lists it alone; a model made or backtested with another `ada` is 422
+  `E_ADA_UNKNOWN`; `POST …/upgrade` answers what the contract answers for the Ada a model runs already, 409
+  `E_NO_CHANGE`, and 422 `E_ADA_UNKNOWN` for any other name. A new kernel comes with a new image, and reads the
+  stores as the kernel's own releases allow;
+- plans: `GET /v1/usage` answers the contract's shape with `plan: "rrotor"` and every `max` null. The reads counted
+  (a decide, once an output; a query, probabilities, facts; a beam's hop, once a value it asks about) are kept in
+  memory and written when usage is asked for and when rrotor stops: a crash loses the count since;
+- a running job stops only between its steps, and a model's own calls wait while one of its steps runs;
+- the thread (`predict`, `lookback`), which the kernel has and no route here answers.
 
-**The API** is Ada Cloud's, path for path and shape for shape ([7](#7-the-api)), behind rrotor's own gate: the
-`glyphh` SDK works against a rrotor with `GLYPHH_ADA_URL` its address and `GLYPHH_API_KEY` a credential the gate
-takes (a runtime key, or the local token), and a test drives the real SDK against the real app
-(`tests/daemon/api/test_ada_sdk.py`). Refusals keep the contract's codes where it has one (`E_MODEL_MISSING`,
-`E_PRECEDENT_MISSING`, `E_SPEC`, `E_SPEC_LIMIT`, `E_SPEC_READING`, `E_NO_CHANGE`, `E_CONFLICT`, `E_INVALID`,
-`E_ADA_UNKNOWN`), so the SDK raises its typed errors; rrotor's own are `E_ADA` (a request it cannot read; 503 where
-no models are kept), `E_ADA_NOT_HERE` and `E_ADA_KERNEL` (anything else the kernel raised: 500, never a traceback).
-Every answer carries `Glyphh-Contract` and `Glyphh-Ada`. `POST /v1/runs` stays rrotor's own, a program's run: the
-SDK's 3.0 calls that went through it (`Model.call`, `record`, `query`, `facts`, `probabilities`, `learn`) do not
-reach Ada here.
+Nothing answers 501: `E_ADA_NOT_HERE` is gone.
+
+**The API** is the contract's (`glyphh-ai/glyphh`, `contract/contract.json`, contract 5), path for path and shape
+for shape ([7](#7-the-api)), behind rrotor's own gate, and the published `glyphh` SDK (5.0.0) works against a rrotor
+with `GLYPHH_ADA_URL` its address. Tests drive the real SDK and the real `glyphh` command against the real app on a
+loopback port (`tests/daemon/api/test_ada_sdk.py`), and `evals/` does the same against a running rrotor.
+
+- **The key.** The SDK's `glyphh login` takes only a key that starts `glyphh_ak_`. An Ada API key for a rrotor is
+  that prefix followed by a credential the gate takes already: a runtime key, or on a local rrotor the local token.
+  The gate takes the bearer as sent and, when it starts `glyphh_ak_`, without the prefix too; the prefix is no
+  secret and adds none. `glyphh login --url <this rrotor>` checks the key with `GET /v1/usage` and keeps both.
+- **`POST /v1/runs`** is two routes by its body. A body that names a `program` is rrotor's own, a program's run.
+  One that names a `model` and no `program` is the SDK's 3.0 call shape (`Model.call`, `record`, `query`, `facts`,
+  `probabilities`, `learn`): `{model, function, inputs, version?, clearance?}`, answered at once as a Result, `done`,
+  the function's answer its `data`. The functions are `record`, `query`, `facts`, `probabilities`, `decide`, `learn`
+  and `settings`; any other, or a `version` that is not the active one, is 422 `E_INVALID`. A refusal is the API's
+  own status and code, not a failed Result. `learn` is its job, waited for 50 seconds: its result, or `{"job": …}`
+  while it goes on (the SDK then waits for the job). The kernel's learn takes no sample: `sample` is taken and unused.
+- **`Idempotency-Key`** ([7](#7-the-api)): a write sent again with its key is answered as it was and not made again.
+- **Refusals** keep the contract's codes (`E_MODEL_MISSING`, `E_PRECEDENT_MISSING`, `E_VERSION_MISSING`,
+  `E_VERSION_GONE`, `E_JOB_MISSING`, `E_JOB_ENDED`, `E_CANCELLED`, `E_JOB_STALLED`, `E_BUSY`, `E_SPEC`,
+  `E_SPEC_LIMIT`, `E_SPEC_READING`, `E_NO_CHANGE`, `E_CONFLICT`, `E_INVALID`, `E_MAPPING`, `E_IMPORT`, `E_BACKTEST`,
+  `E_EXPIRED`, `E_TOO_LARGE`, `E_IDEMPOTENCY`, `E_ADA_UNKNOWN`), so the SDK raises its typed errors; rrotor's own
+  are `E_ADA` (a request it cannot read; 503 where no models are kept) and `E_ADA_KERNEL` (anything else the kernel
+  raised: 500, never a traceback). Every answer carries `Glyphh-Contract` and `Glyphh-Ada`.
 
 **Programs** ask with `ctx.ada` (`rrotor/ada.py`): `decide`, `query`, `probabilities`, `facts`, `beam`, `models`,
-`model` and `settings` with `"ada": "read"`; `record`, `record_many`, `grade`, `forget`, `learn`, `calibrate`,
-`create_model`, `delete_model`, `set_spec` and `settings(changes)` with `"ada": "write"`. Nothing of a model is in
-the sandbox: the worker asks the runner over its channel (`ada`, answered `ada_result`), and the runner checks the
-manifest again (`E_ADA_UNDECLARED`, `E_ADA_READONLY`), so a program cannot go around `ctx.ada`. A program reads with
-no more clearance than its run was called with, and a case it records says the program recorded it (a receipt's
-`author`; from the API, the sign-in's subject, else `api`).
+`model`, `settings`, `versions` and `backtest` with `"ada": "read"`; `record`, `record_many`, `grade`, `forget`,
+`learn`, `calibrate`, `create_model`, `delete_model`, `set_spec`, `settings(changes)` and `activate` with
+`"ada": "write"`. `learn`, `calibrate` and `backtest` run their job to its end within the call. Nothing of a model
+is in the sandbox: the worker asks the runner over its channel (`ada`, answered `ada_result`), and the runner checks
+the manifest again (`E_ADA_UNDECLARED`, `E_ADA_READONLY`), so a program cannot go around `ctx.ada`. A program reads
+with no more clearance than its run was called with, and a case it records, or a version it makes, says the program
+made it (a receipt's `author`, a version's `made_by`; from the API, the sign-in's subject, else `api`). What a run
+asked of Ada is among its facts ([5.9](#59-the-graph)): `ada_access`, `ada_reads`, `ada_writes`.
 
 **Audit.** A write is an audit event with its model and counts, never a case, a spec or an outcome:
-`ada.model.create`, `ada.model.delete`, `ada.model.spec`, `ada.model.settings` (`model_version`), `ada.record`
-(`cases`, `added`, `replaced`, `precedents`), `ada.grade`, `ada.forget`, `ada.learn`, `ada.calibrate`. A program's
-write is one too, with its run, and a line in the run's log.
+`ada.model.create`, `ada.model.delete`, `ada.model.spec`, `ada.model.settings`, `ada.model.activate`,
+`ada.model.note` (`model_version`), `ada.record` (`cases`, `added`, `replaced`, `precedents`), `ada.grade`,
+`ada.forget`, `ada.learn`, `ada.calibrate` (run within a call), and a job's: `ada.job.start`, `ada.job.cancel`,
+`ada.job.upload` (`job`, `job_kind`). A program's write is one too, with its run, and a line in the run's log. A
+job's end is in its own record, not in the audit log.
 
 **In a cluster** the models are node-local, as the graph is: they are not in the replicated log, so the head keeps
 them. A follower sends the API's Ada calls to its head, and every call of a program that names `ada` runs there
@@ -1482,7 +1450,7 @@ carries none.
 
 | Job | What |
 |---|---|
-| `checks` | ruff (lint and format), mypy strict, pytest with 100% line and branch coverage of `rrotor` and `rrotord`, the sample programs' tests, the built-in programs' tests (`programs/`, with the Glyphh SDK and the Claude Agent SDK they need; the agent's tests fake the SDK's client, so no Claude Code runs) |
+| `checks` | ruff (lint and format), mypy strict, pytest with 100% line and branch coverage of `rrotor` and `rrotord`, the sample programs' tests, the built-in program's tests (`programs/glyphh_swarm`) |
 | `deploy` | Compose (the air-gapped overlay, the cluster file and the per-node file, which refuses to render without its node's settings) from `.env.example`, the Caddyfiles, `helm lint --strict` and `helm template` with each `ci/` values file (one replica, and two clusters of three), `terraform fmt -check` and `validate` for both modules and their examples (one node and a cluster). Nothing is started |
 | `image` | Builds the base (with the vendors' CLIs, their downloads checked against `image/clis.json`) and runs the sandbox tests inside it (each vendor CLI deployed as at boot and run in the sandbox; their sign-ins reach the vendors only with `RROTOR_VENDOR_SIGN_IN=1`); starts the daemon in `local` mode and checks every sandbox layer is ready; starts it self-hosted with no server, runtime id or token and checks it answers at its public host only (421 elsewhere), its link `off`; brings up the three-node Compose cluster, with no key, and checks every node ready, `rrotor-0` the head of three |
 | `image-hosted` (main, `PUBLISH_IMAGES=true`) | The `hosted` target with the release public key baked in: to `registry.fly.io/<FLY_RUNTIME_APP>` (amd64, which the server's machines run) and to `ghcr.io/glyphh-ai/rrotor:<version>` and `:latest` (amd64 and arm64, public) |

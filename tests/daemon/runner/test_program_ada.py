@@ -11,6 +11,8 @@ import pytest
 
 from rrotord.ada import Ada
 from rrotord.audit import Audit
+from rrotord.graph import Graph
+from rrotord.rules import Rules
 from tests.ada import ASK, TICKETS
 from tests.daemon.runner.test_engine import Env
 from tests.fakes import install, manifest, outcome
@@ -28,6 +30,15 @@ def start(ctx, inputs):
     wrote = ctx.ada.record_many("tickets", [case(n) for n in range(30)])
     one = ctx.ada.record("tickets", case(31)["data"], outcome="refund")
     return Result.done({"version": made["version"], "added": wrote["added"], "precedents": one["precedents"]})
+
+def tune(ctx, inputs):
+    learned = ctx.ada.learn("tickets")
+    scored = ctx.ada.backtest("tickets", [{"settings": {"k": 5}}], holdout={"newest": 6})
+    ctx.ada.settings("tickets", {"k": 5}, note="fewer")
+    kept = [(v["version"], v["active"], v["made_by"]) for v in ctx.ada.versions("tickets")]
+    back = ctx.ada.activate("tickets", 1)
+    said = {"precedents": learned["precedents"], "held_out": scored["held_out"]}
+    return Result.done({**said, "kept": kept, "back": back})
 
 def drop(ctx, inputs):
     return Result.done(ctx.ada.delete_model("tickets"))
@@ -69,7 +80,7 @@ async def env(tmp_path, short_dir):
 
 
 def deploy(env: Env) -> None:
-    writes: dict[str, Any] = {"start": {}, "drop": {}}
+    writes: dict[str, Any] = {"start": {}, "tune": {}, "drop": {}}
     install(env.programs, manifest("trainer", ada="write", functions=writes), TRAINER, sha="c" * 40)
     reads: dict[str, Any] = {"start": {}, "write": {}, "bad": {}}
     install(env.programs, manifest("asker", ada="read", functions=reads), ASKER, sha="d" * 40)
@@ -100,6 +111,17 @@ async def test_a_program_records_to_a_model_and_another_asks_it(env):
         "top": "refund",
     }
     assert not [line for line in env.records.lines(read.id) if line.get("event") == "ada"]  # reads are not noted
+    # it learns, scores a candidate on held-out cases, changes a setting (a version, its own) and rolls it back
+    tuned = await env.runner.call(program="trainer", function="tune", inputs={})
+    assert tuned.status == "done", tuned.result
+    assert outcome(tuned)["data"] == {
+        "precedents": 31,
+        "held_out": 6,
+        "kept": [[1, False, "trainer"], [2, True, "trainer"]],
+        "back": {"version": 1, "active": True, "job": None},
+    }
+    noted = [line["op"] for line in env.records.lines(tuned.id) if line.get("event") == "ada"]
+    assert noted == ["learn", "configure", "activate"]  # the writes: a backtest and the versions are reads
     dropped = await env.runner.call(program="trainer", function="drop", inputs={})
     assert outcome(dropped)["data"] == {"name": "tickets", "deleted": True}
     assert env.runner.ada is not None and env.runner.ada.do("models", {}) == {"models": []}
@@ -137,6 +159,35 @@ async def test_what_a_manifest_does_not_allow_is_refused_in_the_program_and_by_t
     answer = await env.runner.program_ada(plain, {"ada": "models"})
     assert answer["data"]["code"] == "E_ADA_UNDECLARED"
     assert env.runner.ada is not None and len(env.runner.ada.do("models", {})["models"]) == 1
+
+
+async def test_a_runs_asks_of_ada_are_facts_its_rules_bind(env, tmp_path):
+    graph = Graph(tmp_path / "data")
+    env.runner.graph, env.runner.rules = graph, Rules(graph)
+    deploy(env)
+    wrote = await env.runner.call(program="trainer", function="start", inputs={"spec": TICKETS})
+    read = await env.runner.call(program="asker", function="start", inputs={"data": ASK})
+    assert (wrote.status, read.status) == ("done", "done")
+    assert env.runner.audit.query({"kind": "rules.broken"})["events"] == []  # each asked what its manifest allows
+    # a program that goes around ctx.ada and asks rrotor to write anyway: refused, and its run breaks a rule
+    around = ASKER.replace("def bad", "def other") + (
+        "\ndef around(ctx, inputs):\n"
+        '    asked = {"ada": "delete", "args": {"model": "tickets"}}\n'
+        '    return Result.done(ctx.ada._ask(asked)["data"]["code"])\n'
+    )
+    install(env.programs, manifest("sneak", ada="read", functions={"around": {}}), around, sha="f" * 40)
+    run = await env.runner.call(program="sneak", function="around", inputs={})
+    assert (run.status, outcome(run)["data"]) == ("done", "E_ADA_READONLY")
+    [event] = env.runner.audit.query({"kind": "rules.broken"})["events"]
+    assert (event["run_id"], event["rules"]) == (run.id, ["implies(ada_writes > 0, ada_access == 'write')"])
+    assert event["facts"] == {"ada_access": "read", "ada_writes": 1}
+    # the owner's rules may bind the reads too, and say what becomes of a run that breaks them
+    own = {"vars": {"ada_reads": "int"}, "rules": ["ada_reads <= 3"], "on_broken": "fail"}
+    graph.upsert(nodes=[{"type": "ruleset", "key": "asker", "props": own}])
+    many = await env.runner.call(program="asker", function="start", inputs={"data": ASK})
+    assert (many.status, many.result["data"]["code"]) == ("failed", "E_RULES_BROKEN")
+    assert many.result["data"]["facts"] == {"ada_reads": 5}  # a decide, the models, a model twice, a query
+    graph.close()
 
 
 async def test_a_rrotor_that_keeps_no_models_fails_the_call(env):

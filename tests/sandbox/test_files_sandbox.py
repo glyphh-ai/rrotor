@@ -1,4 +1,4 @@
-"""rrotor.files from inside the real sandbox, as a bot's file tools use it (programs/glyphh_bot/file_agent.py): a file
+"""rrotor.files from inside the real sandbox, as a program's file tools use it: a file
 in a folder given to read is read; a write there is refused; a file is written in a folder given to change; a path
 outside the folders and a link out of them are refused; and a change the program asks the person about waits for
 their yes, and is not made on a no. The sandbox mounts only the folders given, so the refusals here are rrotor.files'

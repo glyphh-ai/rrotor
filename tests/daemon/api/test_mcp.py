@@ -85,6 +85,16 @@ async def test_initialize_discover_ping_and_the_tools_listed(api):
         "ada_record",
         "ada_decide",
         "ada_model_delete",
+        "ada_query",
+        "ada_grade",
+        "ada_forget",
+        "ada_learn",
+        "ada_spec",
+        "ada_settings",
+        "ada_versions",
+        "ada_backtest",
+        "ada_job",
+        "ada_beam",
     ]
     assert tools[2]["annotations"]["readOnlyHint"] is True and tools[3]["inputSchema"]["required"] == ["program"]
     assert tools[1]["inputSchema"]["required"] == ["name", "title", "files"]

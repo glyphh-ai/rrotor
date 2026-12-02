@@ -20,6 +20,7 @@ from rrotord.programs import Programs
 from rrotord.proxy import EgressProxy
 from rrotord.runner.engine import Runner
 from rrotord.runner.record import Records
+from rrotord.vault import Vault
 from tests.fakes import DONE_PROGRAM, FakeLink, GitRepo, LocalLauncher, install, manifest, ready, token
 
 WAITS = "from rrotor import Result\n\ndef start(ctx, inputs):\n    return Result.needs_input('day?')\n"
@@ -111,32 +112,26 @@ async def test_a_call_carries_the_folders_its_run_is_given(env, tmp_path):
 
 
 async def test_a_call_with_no_version_runs_the_active_one_a_builtin_program_too(env, tmp_path):
-    from tests.daemon.test_builtin_clis import builtin_folder
-
-    await env.deployer.builtin(builtin_folder(tmp_path / "clis", "claude"))
-    await env.deployer.builtin(Path(__file__).resolve().parents[3] / "programs" / "glyphh_bot")
+    await env.deployer.builtin(Path(__file__).resolve().parents[3] / "programs" / "glyphh_swarm")
+    env.runner.vault = Vault(tmp_path / "vault")
+    env.runner.vault.set("glyphh_swarm", "ANTHROPIC_API_KEY", "sk-ant-not-used-here")  # its one secret, which it needs
     message = p.Call.model_validate(
         {
             "type": "call",
             "run_id": str(uuid.uuid4()),
-            "program": "glyphh_bot",
+            "program": "glyphh_swarm",
             "version": None,  # built-ins are not in the hello's deployed: the server cannot know their versions
-            "function": "run",
-            "inputs": {
-                "package": {"bot.json": {}},
-                "ada_base": "https://ada.glyphh.ai",
-                "ada_key": "k",
-                "tool_url": "https://platform.glyphh.ai/v1/bots/runs/1/tool",
-                "tool_token": "t",
-            },
+            "function": "merge",
+            "inputs": {"repo": "not a repo", "pr_url": "https://github.com/acme/site/pull/1", "github_token": "t"},
             "caller": "routine",
         }
     )
     assert message.version is None
     await env.handler.on_call(message)
     result = env.results()[0]["result"]
-    # it ran glyphh_bot's own code: this test's Python has no Glyphh SDK, which the program says itself
-    assert (result["status"], result["data"]["code"]) == ("failed", "E_SDK"), result
+    # it ran glyphh_swarm's own code, which refuses the repo's name itself before it reaches for anything
+    assert (result["status"], result["data"]["code"]) == ("failed", "E_SWARM"), result
+    assert "repo is owner/name on GitHub" in result["data"]["reason"]
 
 
 async def test_continue_and_cancel_of_a_waiting_run(env):

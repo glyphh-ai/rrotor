@@ -265,11 +265,24 @@ class FakeAda:
     library only), so nothing is decided: `ctx.ada.decide` answers what `decided` says of the question asked
     (`{model, data, output?, outputs?, …}`), `ask` with no outcome unless the test sets it. `models` ({name: spec})
     are the models there, and `cases` ({name: [case]}) hold what was recorded, each with the `id` it was answered
-    (`p1`, `p2`, …). Every other call (query, probabilities, facts, beam, settings, set_spec, learn, calibrate)
-    answers what `said[<its operation>]` says of its arguments, and fails E_ADA when the test set none. `access` is
-    the manifest's `ada`: "write", "read" or None."""
+    (`p1`, `p2`, …). A model here has the one version it was made with (`ctx.ada.versions`; `activate` refuses as
+    rrotor does: 1 is active already, any other was never made). Every other call (query, probabilities, facts,
+    beam, settings, set_spec, learn, calibrate, backtest) answers what `said[<its operation>]` says of its
+    arguments, and fails E_ADA when the test set none. `access` is the manifest's `ada`: "write", "read" or None."""
 
-    KEPT = ("models", "model", "create", "delete", "record", "record_many", "grade", "forget", "decide")
+    KEPT = (
+        "models",
+        "model",
+        "create",
+        "delete",
+        "history",
+        "activate",
+        "record",
+        "record_many",
+        "grade",
+        "forget",
+        "decide",
+    )
 
     def __init__(self, access: str | None = "write", models: Mapping[str, Mapping[str, Any]] | None = None) -> None:
         self.access = access
@@ -316,6 +329,15 @@ class FakeAda:
     def _delete(self, args: dict[str, Any]) -> dict[str, Any]:
         del self.models[args["model"]], self.cases[args["model"]]
         return {"name": args["model"], "deleted": True}
+
+    def _history(self, _: dict[str, Any]) -> dict[str, Any]:
+        one = {"version": 1, "active": True, "note": None, "made_by": None, "ada": "fake"}
+        return {"versions": [one]}
+
+    def _activate(self, args: dict[str, Any]) -> dict[str, Any]:
+        if args.get("version") == 1:
+            raise _Refused("E_NO_CHANGE", "Version 1 is the active one already.")
+        raise _Refused("E_VERSION_MISSING", f"{args['model']} has no version {args.get('version')}.")
 
     def _record_many(self, args: dict[str, Any]) -> dict[str, Any]:
         held, ids = self.cases[args["model"]], []

@@ -168,18 +168,18 @@
     "glyphh": {
       "vendor": "Glyphh",
       "title": "Glyphh CLI",
-      "version": "3.12.0",
+      "version": "5.0.0",
       "command": "glyphh",
       "sdk": { "entry": "glyphh.cli:main" },
       "manifest": {
-        "description": "The glyphh command: Ada Cloud from a terminal (the Glyphh SDK, image/sdk.lock). Sign in once with cli_login (paste an API key from platform.glyphh.ai), or set GLYPHH_API_KEY.",
+        "description": "The glyphh command: Ada from a terminal (the Glyphh SDK, image/sdk.lock), asking this rrotor's own Ada models at this rrotor's own address (its configuration: GLYPHH_ADA_URL is rrotor:address). Sign in once with cli_login (paste glyphh_ak_ followed by one of this rrotor's runtime keys), or set GLYPHH_API_KEY to the same. It reaches a rrotor at a public https address; a local rrotor's loopback is no host a run reaches.",
         "cli": {
           "approvals": ["delete *", "forget *", "logout"],
-          "env": { "GLYPHH_API_KEY": "secret?:GLYPHH_API_KEY" },
+          "env": { "GLYPHH_API_KEY": "secret?:GLYPHH_API_KEY", "GLYPHH_ADA_URL": "rrotor:address" },
           "home": true,
           "login": { "args": ["login"], "signed_in": ".glyphh/credentials.json" }
         },
-        "hosts": ["ada.glyphh.ai", "platform.glyphh.ai"],
+        "hosts": [],
         "secrets": ["GLYPHH_API_KEY"],
         "limits": { "seconds": 300, "memory_mb": 512 }
       }
