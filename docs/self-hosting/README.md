@@ -1,9 +1,9 @@
 # Self-hosting rrotor
 
-rrotor is the runtime your programs run in ([architecture](../architecture.md)). You run it yourself, on your own
+rrotor is the runtime your programs run in ([how it is put together](../concepts/overview.md)). You run it yourself, on your own
 machine, cluster or cloud account, at your own address; Glyphh does not host it. It is one image,
 `ghcr.io/glyphh-ai/rrotor:<version>` (and `:latest`). Ada models run in it too, kept on its `/data` under `ada/`
-([architecture, 8](../architecture.md#8-ada)): a backup of `/data` holds them, with their versions and their jobs.
+([Ada models](../concepts/ada.md)): a backup of `/data` holds them, with their versions and their jobs.
 
 **The glyphh SDK against your rrotor.** The published `glyphh` SDK and its `glyphh` command (5.0.0) use a
 self-hosted rrotor as their Ada: the address is your rrotor's (`GLYPHH_ADA_URL=https://<RROTOR_PUBLIC_HOST>`, or
@@ -11,7 +11,7 @@ self-hosted rrotor as their Ada: the address is your rrotor's (`GLYPHH_ADA_URL=h
 keys. The SDK takes only a key that starts so; rrotor takes that key as the runtime key it carries, so no second
 kind of key is made or kept. `glyphh login` checks it with `GET /v1/usage`, which answers the plan `rrotor` and no
 caps. A write the SDK sends again (it sends an `Idempotency-Key` with each) is made once, on the node that got it
-and until that node restarts ([architecture, 7](../architecture.md#7-the-api)).
+and until that node restarts ([a write made once](../reference/rest-api.md#a-write-made-once)).
 
 A self-hosted rrotor is **one box** unless you make it a [cluster](#a-cluster): one container, one `/data`, one
 public host. A second copy of the same runtime outside a cluster is not a replica: each keeps its own programs and
@@ -20,7 +20,7 @@ data (and with a server, the second takes the link over from the first). There i
 **Nothing is licensed and nothing is gated.** There is no licence key, no plan and no limit on a cluster's nodes: a
 cluster of any size, the audit log and elected heads are there for everyone. rrotor needs no server either: with no
 `RROTOR_SERVER` it has no link and calls nobody, and its callers use runtime keys. A server of your own that speaks
-the link protocol ([architecture, section 6](../architecture.md#6-the-link-protocol-3)) is optional
+the link protocol ([the link](../reference/link-protocol.md)) is optional
 ([With your own server](#with-your-own-server)).
 
 **Built:** structured logs, the audit log and log drains ([Logs, audit and drains](#logs-audit-and-drains)); a
@@ -60,7 +60,7 @@ What rrotor reads in `self` mode. Each package sets these for you.
 | `RROTOR_DATA` | no, default `/data` | The persistent volume. One rrotor writes it, never two |
 | `RROTOR_FOLDERS` | no, default none | The folders of this machine a bot may be given, absolute paths joined by `:` (e.g. `/srv/shared:/home/ana/Documents`). Mount each into the container at the same path. None by default: a bot's run then sees nothing of the machine but its own workspace, and a folder picker lists nothing. Never `/`, the data volume, or a system path |
 | `RROTOR_PLATFORM_ORIGIN` | no, default none | The one web origin whose pages may read this rrotor from the browser (`GET /v1/folders`, `/v1/work`). None: no web origin may |
-| `RROTOR_TICKET_PUBLIC_KEYS` | no, default none | The keys a work ticket may be signed with, comma-separated, each the base64 of a raw 32-byte Ed25519 public key. A work ticket is how such a page gets in ([architecture, 7.1](../architecture.md#71-the-work-read-from-the-browser)). None: no ticket is taken |
+| `RROTOR_TICKET_PUBLIC_KEYS` | no, default none | The keys a work ticket may be signed with, comma-separated, each the base64 of a raw 32-byte Ed25519 public key. A work ticket is how such a page gets in ([the work routes](../reference/work-api.md)). None: no ticket is taken |
 
 What it logs and where that goes are [below](#logs-audit-and-drains).
 
@@ -72,7 +72,7 @@ server-side logging is on.
 ### With your own server
 
 A server is optional. Set `RROTOR_SERVER` to one that speaks the link protocol
-([architecture, section 6](../architecture.md#6-the-link-protocol-3)), with the runtime's id and token there, and
+([the link](../reference/link-protocol.md)), with the runtime's id and token there, and
 rrotor opens **the link** to it: one outbound WebSocket, authenticated with the runtime token. The server never
 connects in. What it adds:
 
@@ -279,7 +279,7 @@ server of your own, turn on server-side logging.
 
 Every program run is sandboxed inside rrotor: bubblewrap gives it its own user, mount, PID and network namespaces,
 Landlock limits the files it can touch, a seccomp filter refuses the dangerous system calls, and an egress proxy is
-its only way out ([architecture, section 4](../architecture.md#4-rrotor-inside)). Making namespaces and mounting a
+its only way out ([the sandbox](../concepts/sandbox.md)). Making namespaces and mounting a
 fresh `/proc` from inside a container is exactly what a container runtime's defaults forbid, so rrotor's container
 needs three of them lifted:
 

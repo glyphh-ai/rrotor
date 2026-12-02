@@ -1,4 +1,4 @@
-"""Automated reasoning: whether a claim follows from rules and facts, by proof (docs/architecture.md, 5.9).
+"""Automated reasoning: whether a claim follows from rules and facts, by proof (docs/concepts/reasoning.md).
 
 A question is **variables** (each `bool`, `int`, `real`, or a list of the words it may be), **rules** over them,
 **facts** (the value some of them have now) and a **claim**. Rules and claims are written as Python writes a

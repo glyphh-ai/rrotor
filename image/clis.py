@@ -1,4 +1,4 @@
-"""The vendors' agent CLIs into the image (docs/architecture.md, 5.7, built-in CLIs), at build, from image/clis.json.
+"""The vendors' agent CLIs into the image (docs/concepts/clis.md, built-in CLIs), at build, from image/clis.json.
 
     python3 image/clis.py <clis.json> <root> <arch>      # arch: amd64 or arm64 (the build's TARGETARCH)
 

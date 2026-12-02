@@ -1,6 +1,6 @@
 # cli_gh
 
-GitHub's `gh` as a CLI on rrotor (`"kind": "cli"`, `docs/architecture.md`, 5.7): installed at deploy from its release
+GitHub's `gh` as a CLI on rrotor (`"kind": "cli"`, `docs/concepts/clis.md`): installed at deploy from its release
 tarball, run one command at a time in the sandbox.
 
 **Placeholders:** the release (`v2.62.0`) and its `sha256` (64 zeros) are placeholders. Pin the release you want

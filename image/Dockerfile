@@ -1,4 +1,4 @@
-# rrotor's image (docs/architecture.md, section 4): the base, and on it the published image.
+# rrotor's image (docs/development/image-and-ci.md): the base, and on it the published image.
 #   docker buildx build -f image/Dockerfile --target hosted -t ghcr.io/glyphh-ai/rrotor:<version> .
 
 FROM debian:trixie-slim AS os
@@ -11,7 +11,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.10 /uv /usr/local/bin/uv
 
 # The vendors' agent CLIs (Claude Code, Codex, Gemini, Cursor, Grok, Copilot), pinned in image/clis.json by version
 # and the SHA-256 of each architecture's download, checked before anything is unpacked; each with its built-in
-# manifest beside it, which rrotord deploys at boot (docs/architecture.md, 5.7). The Glyphh SDK (image/sdk.lock, hashed)
+# manifest beside it, which rrotord deploys at boot (docs/concepts/clis.md). The Glyphh SDK (image/sdk.lock, hashed)
 # under /usr/local/lib/rrotor-sdk, for every program and the built-in glyphh CLI.
 FROM os AS clis
 ARG TARGETARCH
@@ -44,7 +44,7 @@ LABEL org.opencontainers.image.source="https://github.com/glyphh-ai/glyphh" \
 COPY --from=build /opt/rrotord /opt/rrotord
 COPY --from=clis /clis/ /
 # Glyphh's own program (programs/glyphh_swarm, which a server calls over the link), deployed at boot as a built-in
-# after the CLIs (docs/architecture.md, 5.10): its code and manifest, not its tests.
+# after the CLIs (docs/concepts/projects.md): its code and manifest, not its tests.
 COPY programs/glyphh_swarm/glyphh.json programs/glyphh_swarm/vendor.json programs/glyphh_swarm/program.py \
      programs/glyphh_swarm/swarm_turns.py programs/glyphh_swarm/terminal.py \
      /usr/local/lib/rrotor-programs/glyphh_swarm/

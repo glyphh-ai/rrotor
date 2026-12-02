@@ -1,4 +1,4 @@
-"""CLIs: command-line tools rrotor installs at deploy and runs in the sandbox (docs/architecture.md, 5.7).
+"""CLIs: command-line tools rrotor installs at deploy and runs in the sandbox (docs/concepts/clis.md).
 
 **Install**, once per version, under its folder (`/data/programs/<name>/versions/<sha>/cli/`), pinned: the download's
 SHA-256 is checked before anything is unpacked, and no code of the CLI runs outside the sandbox (no npm or setup
@@ -73,7 +73,7 @@ def refused(message: str, code: str = "E_CLI_INSTALL") -> DeployError:
     return DeployError(message, code=code)
 
 
-# Whose HOME a CLI's run gets (docs/architecture.md, 5.7, `home`): a Glyphh sign-in's subject has their own,
+# Whose HOME a CLI's run gets (docs/concepts/clis.md, `home`): a Glyphh sign-in's subject has their own,
 # `homes/<subject>`, so each person on a rrotor is signed in as themselves; everything else (a runtime key, the local
 # token, the link, a schedule, rrotor itself) shares the CLI's own, `home`. A subject plain enough to be a folder name
 # is used as is; any other is hashed.

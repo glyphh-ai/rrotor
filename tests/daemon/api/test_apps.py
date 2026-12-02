@@ -1,4 +1,4 @@
-"""Apps over the API (docs/architecture.md, 5.8): published from Claude (REST and MCP), listed, served to a browser
+"""Apps over the API (docs/concepts/apps.md): published from Claude (REST and MCP), listed, served to a browser
 (a local rrotor's own, or one signed in to Glyphh for a self-hosted one), gated by the catalogue's review and the
 viewer's roles, and their pages' calls run as the viewer. The Glyphh server (the sign-in, the introspection) is faked
 at the HTTP layer."""

@@ -1,4 +1,4 @@
-"""`ctx`: what a run was granted, and nothing else (docs/architecture.md, 5.3)."""
+"""`ctx`: what a run was granted, and nothing else (docs/reference/sdk.md)."""
 
 from __future__ import annotations
 

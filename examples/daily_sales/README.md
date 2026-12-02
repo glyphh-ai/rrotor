@@ -1,6 +1,6 @@
 # daily_sales
 
-A program that needs no part, used to test rrotor's base end to end (`docs/architecture.md`, section 2.2).
+A program that needs no part, used to test rrotor's base end to end (`docs/concepts/programs.md`).
 
 - `start {day?}` reads `sales/<day>.csv` from its folder (yesterday by default), adds it up, converts the total to
   euros with `api.frankfurter.dev` (its one declared host), asks approval for its `write` step and writes the day to

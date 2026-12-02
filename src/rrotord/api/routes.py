@@ -1,4 +1,4 @@
-"""The API's routes (docs/architecture.md, 7): on loopback for a local rrotor's caller, at `<machine>.<domain>` for a
+"""The API's routes (docs/reference/rest-api.md): on loopback for a local rrotor's caller, at `<machine>.<domain>` for a
 hosted one's callers, at its one public host for a self-hosted one's. The operations themselves are in ops.py, shared
 with the MCP server (mcp.py).
 
@@ -42,7 +42,7 @@ from rrotord.sandbox.probe import Layers
 from rrotord.scheduler import Scheduler
 
 BODY_MAX = 96 * 1024 * 1024  # a bundle in base64, with room
-# Ada's API (docs/architecture.md, 8): every answer says the contract it keeps and the Ada version here
+# Ada's API (docs/concepts/ada.md): every answer says the contract it keeps and the Ada version here
 ADA_HEADERS = {"Glyphh-Contract": str(adas.CONTRACT), "Glyphh-Ada": adas.VERSION}
 DOWNLOADS = {"zip": "application/zip", "sqlite3": "application/vnd.sqlite3"}  # an export's file, by its ending
 
@@ -83,7 +83,7 @@ class Services:
     cluster: Cluster | None = None  # this node's place in its cluster; none: standalone
     gathered: ClusterAudit | None = None  # the cluster's audit store, read on its head
     scheduler: Scheduler | None = None  # the programs' schedules: fired by the daemon, listed and paused here
-    catalogue: Catalogue | None = None  # the catalogue's word on the apps here (docs/architecture.md, 5.8)
+    catalogue: Catalogue | None = None  # the catalogue's word on the apps here (docs/concepts/apps.md)
     browser: Browser | None = None  # public, the link on: a browser's Glyphh sign-in, to open the apps
 
 
@@ -201,7 +201,7 @@ def setup(app: web.Application, s: Services) -> None:
 
     async def graph_op(request: web.Request) -> web.Response:
         """One operation of the graph by its name (search, node, nodes, neighbours, upsert, delete), its arguments
-        the body (docs/architecture.md, 5.9)."""
+        the body (docs/concepts/graph.md)."""
         return web.json_response(await ops.graph(s, request.match_info["op"], await body(request)))
 
     async def rules_show(_: web.Request) -> web.Response:
@@ -373,7 +373,7 @@ def setup(app: web.Application, s: Services) -> None:
         return apps.Apps(s.programs, s.catalogue, s.config.address)
 
     async def app_page(request: web.Request) -> web.Response:
-        """The app's page or one of its files, to a browser the gate let in (docs/architecture.md, 5.8); a
+        """The app's page or one of its files, to a browser the gate let in (docs/concepts/apps.md); a
         refusal is a page too, since a browser is reading."""
         name, path = request.match_info["name"], request.match_info.get("path", "")
         asked = request.query.get("version")

@@ -1,6 +1,6 @@
 # Apps: what Claude made, published to this rrotor, served to the org's people
 
-**Status: built, rrotor 0.3.0 (branch `apps-types`, 2026-11-02): [`architecture.md`, 5.8](../architecture.md#58-apps).**
+**Status: built, rrotor 0.3.0 (branch `apps-types`, 2026-11-02): [apps](../concepts/apps.md).**
 The spec is the server's [`docs/specs/apps.md`](https://github.com/glyphh-ai/server/blob/main/docs/specs/apps.md)
 (section 4 is rrotor's part); this file is its pointer so the rrotor repo carries the contract too. One word
 everywhere: app. "Artifact" is Claude's word for the file in the session, and names nothing a person reads or

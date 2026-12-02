@@ -1,6 +1,6 @@
 """The programs this rrotor holds: each version a checked-out commit with its venv, immutable, and which one is
-active. On /data/programs/<name>/ (docs/architecture.md, 4); an earlier release's /data/models/ is moved there when
-the daemon starts, if /data/programs/ is not there yet."""
+active. On /data/programs/<name>/ (docs/reference/data-volume.md); an earlier release's /data/models/ is moved there
+when the daemon starts, if /data/programs/ is not there yet."""
 
 from __future__ import annotations
 

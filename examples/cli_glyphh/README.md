@@ -1,6 +1,6 @@
 # cli_glyphh
 
-The `glyphh` command, the first packaged CLI on rrotor (`"kind": "cli"`, `docs/architecture.md`, 5.7): the wheel of
+The `glyphh` command, the first packaged CLI on rrotor (`"kind": "cli"`, `docs/concepts/clis.md`): the wheel of
 the PyPI package `glyphh`, installed at deploy (found through PyPI's JSON API by its SHA-256, unpacked by rrotor, its
 `glyphh` console script run with the image's Python), run one command at a time in the sandbox.
 

@@ -1,0 +1,20 @@
+# Not built yet
+
+[Docs](README.md)
+
+What is decided but not built. Its build specs are in [`specs/`](specs/), and nowhere else.
+
+- **Database parts:** Postgres with pgvector, MongoDB and Neo4j for a program's `databases` (a run of a program
+  that declares one fails `E_PART_MISSING`; `ctx.db` is SQLite, built).
+- **The graph, further** ([the graph](concepts/graph.md)): search by meaning (embeddings: it is by words, BM25, today); the
+  graph replicated across a cluster (it is the head's alone); read access by role inside the graph (an app's roles
+  gate what its functions answer); removing what a source no longer holds (a pipeline deletes by key itself);
+  connections signed in once and shared by pipelines (each pipeline holds its own secret).
+- **SSO and SAML, roles (RBAC).**
+- **Interactive CLI sessions:** `cli_start`, `cli_send`, `cli_read`, `cli_stop` on a pseudo-terminal, for tools that
+  prompt (`"interactive": true`, refused today) ([`specs/cli-server.md`](specs/cli-server.md), build step 3). A CLI's
+  sign-in runs on one already (`login`, [CLIs](concepts/clis.md)).
+- **Programs:** coding-agent CLIs run on the runtime, scheduled from the cluster's head
+  ([`specs/cluster.md`](specs/cluster.md#8-programs-and-the-gateway-later)).
+- **The gateway:** programs behind OpenAI- and Anthropic-compatible endpoints, configured at the head
+  ([`specs/cluster.md`](specs/cluster.md#8-programs-and-the-gateway-later)).

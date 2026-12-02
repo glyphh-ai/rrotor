@@ -1,5 +1,5 @@
 """Every sandbox layer checked at start; a layer that cannot work makes rrotor refuse runs, saying which and why.
-Nothing is skipped silently (docs/architecture.md, section 4). When bwrap cannot start, what the container lacks is
+Nothing is skipped silently (docs/concepts/sandbox.md). When bwrap cannot start, what the container lacks is
 read from /proc and said plainly (a self-hosted rrotor's health carries it)."""
 
 from __future__ import annotations

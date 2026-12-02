@@ -42,7 +42,7 @@ class Limits(BaseModel):
 
 
 class Reviewed(BaseModel):
-    """What the catalogue says of one of this rrotor's apps (docs/architecture.md, 5.8)."""
+    """What the catalogue says of one of this rrotor's apps (docs/concepts/apps.md)."""
 
     program: Name
     version: int = Field(ge=1)

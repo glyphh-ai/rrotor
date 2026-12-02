@@ -1,4 +1,4 @@
-"""The vault: each program's secrets, on this rrotor only (docs/architecture.md, 5.5).
+"""The vault: each program's secrets, on this rrotor only (docs/concepts/secrets.md).
 
 A secret is a value set by name for one program (`PUT /v1/programs/{name}/secrets/{secret}`, MCP `secret_set`),
 read by that program as `ctx.secrets["NAME"]` when its manifest declares the name. Values are encrypted at rest with

@@ -1,4 +1,4 @@
-"""The files of the machine's folders a run was given (`ctx.folders`; docs/architecture.md, 5.11), for a program that
+"""The files of the machine's folders a run was given (`ctx.folders`; docs/concepts/folders.md), for a program that
 lets something else choose the paths (a model's tool calls): list a folder, read a file, search by name or text,
 write a file and move one. Standard library only.
 

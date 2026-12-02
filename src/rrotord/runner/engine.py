@@ -1,6 +1,6 @@
 """Runs: a call opens one, each continue resumes it, cancel and expiry end it; `end` always runs. The worker stays
 up while a run waits (up to 15 minutes); if it is gone (rrotor restarted), a continue starts a new one that loads
-again and reads its checkpoints back (docs/architecture.md, 5.4). Every call answers a Result, never an exception:
+again and reads its checkpoints back (docs/concepts/runs.md). Every call answers a Result, never an exception:
 the errors raised here are about the call itself (no such program, inputs refused), never about the program.
 
 Every call, continue and cancel is an audit event with its outcome, and every run's end one with its final status

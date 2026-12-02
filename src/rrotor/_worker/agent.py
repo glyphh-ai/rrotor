@@ -1,4 +1,4 @@
-"""A CLI spoken to as an agent (docs/architecture.md, 5.7, agents), by the Agent Client Protocol (ACP,
+"""A CLI spoken to as an agent (docs/concepts/acp-agents.md), by the Agent Client Protocol (ACP,
 agentclientprotocol.com): the worker starts the CLI's own ACP mode in its sandbox and is its client, over the
 command's stdin and stdout: JSON-RPC 2.0, one message a line.
 

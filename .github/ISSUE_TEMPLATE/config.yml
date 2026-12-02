@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/glyphh-ai/rrotor/blob/main/SECURITY.md
+    about: Please do not open a public issue. Email support@glyphh.ai.
+  - name: Documentation
+    url: https://github.com/glyphh-ai/rrotor/blob/main/docs/README.md
+    about: How rrotor works and how to run it.

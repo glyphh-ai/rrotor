@@ -1,4 +1,4 @@
-"""The rules every run is held to, checked by rrotor itself when the run ends (docs/architecture.md, 5.9).
+"""The rules every run is held to, checked by rrotor itself when the run ends (docs/concepts/rules.md).
 
 A program cannot see this check or answer it: the **facts** are what rrotor observed of the run (`FACTS`: its
 status and time, what it asked of the graph and of Ada, the hosts its sandbox reached for, the CLIs it ran), never

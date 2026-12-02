@@ -2,7 +2,8 @@
 
 Status: decided 2026-10-19; build order steps 5 to 10 built (the skeleton, replication, manual failover with
 membership in the log, elected heads, the aggregate drain, the packages), as
-[architecture](../architecture.md#14-the-cluster) sections 13 and 14 describe. Today a self-hosted rrotor is one box ([architecture](../architecture.md));
+[the cluster](../operations/cluster.md) and [logs, audit and drains](../operations/observability.md) describe. Today a
+self-hosted rrotor is one box ([self-hosting](../self-hosting/README.md));
 this is how several become one runtime, and how what they log reaches the customer. Nothing gates it: there is no
 licence key, no tier and no limit on the nodes (decided 2026-12: the licence key, its caps and the heartbeat this
 spec once leaned on are removed; elected heads, once a tier's, are the setting `RROTOR_CLUSTER_HA`, and the audit
@@ -21,8 +22,6 @@ balancer, each with its own `/data`. One is the **head**: the single writer of e
 of the cluster's link and its aggregate state, and where its drain is exported from. The rest are **followers**:
 they hold every deployed version, serve the reads of programs without data locally and forward every write, and every
 call of a program with data, to the head.
-
-![The cluster](../img/cluster-topology.png)
 
 ```mermaid
 flowchart LR
@@ -44,8 +43,7 @@ flowchart LR
     H -- "the link" --> G
 ```
 
-(The picture, `cluster-topology.png`, was drawn before the heartbeat was removed and still shows it; the diagram
-above is right.) With `RROTOR_CLUSTER` off there is no head: everything here is off and rrotor is today's one box.
+With `RROTOR_CLUSTER` off there is no head: everything here is off and rrotor is today's one box.
 
 ## 2. What syncs
 

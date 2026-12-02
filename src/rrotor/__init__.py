@@ -3,7 +3,7 @@
     from rrotor import Ctx, Result
 
 A program is a module with `load(ctx)`, its functions `fn(ctx, inputs) -> Result` and `end(ctx)`; rrotor runs it in
-its sandbox (docs/architecture.md, section 5)."""
+its sandbox (docs/concepts/programs.md)."""
 
 from rrotor.ada import Ada
 from rrotor.ctx import Agent, AgentTurn, CliResult, Ctx, Secrets

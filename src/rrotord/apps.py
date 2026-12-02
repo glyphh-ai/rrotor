@@ -1,4 +1,4 @@
-"""Apps: what Claude made, published to this rrotor and served to the org's people (docs/architecture.md, 5.8; the
+"""Apps: what Claude made, published to this rrotor and served to the org's people (docs/concepts/apps.md; the
 server's docs/specs/apps.md, 4). Publishing takes the app's files and makes a version of `"kind": "app"`
 (rrotord/deploy.py, `from_files`); serving answers the active version's `src/` to a browser whose sign-in the
 gate admitted (rrotord/browser.py), when the catalogue says the version is approved (rrotord/catalogue.py) and the

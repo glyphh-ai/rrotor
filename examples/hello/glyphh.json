@@ -1,0 +1,13 @@
+{
+  "name": "hello",
+  "description": "Greets someone, once a person approves",
+  "python": "3.13",
+  "functions": {
+    "start": {
+      "description": "Greet the person named",
+      "inputs": { "type": "object", "properties": { "name": { "type": "string" } } },
+      "approvals": ["greet"]
+    }
+  },
+  "limits": { "seconds": 30, "memory_mb": 128 }
+}

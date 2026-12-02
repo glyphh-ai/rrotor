@@ -1,4 +1,4 @@
-"""A write sent twice is made once: `Idempotency-Key` (docs/architecture.md, 7).
+"""A write sent twice is made once: `Idempotency-Key` (docs/reference/rest-api.md).
 
 A request that changes something (any method but GET, HEAD and OPTIONS) and carries an `Idempotency-Key` is done
 the first time and its answer kept, for the caller who sent it; the same request sent again with the same key is

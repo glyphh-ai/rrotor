@@ -1,6 +1,6 @@
 # hubspot_pipeline
 
-A pipeline into the rrotor's graph (`docs/architecture.md`, section 5.9): HubSpot's companies, contacts and deals,
+A pipeline into the rrotor's graph (`docs/concepts/graph.md`): HubSpot's companies, contacts and deals,
 written as nodes with the edges between them, each hour.
 
 - `sync` runs three steps, each a plain function: **extract** reads a kind of record from `api.hubapi.com` a page at a

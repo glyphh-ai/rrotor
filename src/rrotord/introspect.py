@@ -1,7 +1,7 @@
 """A Glyphh sign-in on a hosted rrotor. Claude connects to the runtime's address and signs in once, to Glyphh: the
 server is the runtime's OAuth authorization server (`/.well-known/oauth-protected-resource` here names it) and issues
 a token bound to this runtime's address. rrotor cannot read that token; it asks the Cloud whether it is good for this
-runtime (`POST /v1/runtime/introspect`, the runtime's own token as auth; docs/architecture.md, section 6) and keeps
+runtime (`POST /v1/runtime/introspect`, the runtime's own token as auth; docs/reference/rest-api.md) and keeps
 the answer a minute, good or bad, so a chatty client costs the Cloud one call a minute. No Cloud, no answer: a
 runtime key still works without one. The answer's `sub`, the subject signed in, is who the audit log names."""
 
@@ -79,7 +79,7 @@ class Introspector:
 
     async def who(self, token: str) -> Identity:
         """Whether the token is a live sign-in for this runtime, and who: the subject, their role in the org and
-        their groups (the identity provider's, docs/architecture.md, 5.8), as the Cloud names them."""
+        their groups (the identity provider's, docs/concepts/apps.md), as the Cloud names them."""
         key = digest(token)
         now = self.clock()
         held = self.answers.get(key)

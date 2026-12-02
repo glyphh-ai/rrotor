@@ -1,4 +1,4 @@
-"""daily_sales, the base edition (docs/architecture.md, section 2): a day's sales export from the program's own
+"""daily_sales, the base edition (docs/concepts/programs.md): a day's sales export from the program's own
 folder, added up, converted to euros with a public exchange-rate API (its one declared host), and written to its
 ledger once the person approves the `write` step."""
 

@@ -74,7 +74,7 @@ class LinkHandler:
 
     async def on_app(self, message: p.App) -> None:
         """The catalogue's word on an app changed: kept; an approved version is the one served, and activated when
-        this rrotor holds it and another was active (docs/architecture.md, 5.8)."""
+        this rrotor holds it and another was active (docs/concepts/apps.md)."""
         if self.catalogue is None:
             return
         self.catalogue.set_one(message.program, message.version, message.state, message.roles)

@@ -1,4 +1,4 @@
-"""`ctx.ada`: the Ada models this rrotor keeps (docs/architecture.md, 8).
+"""`ctx.ada`: the Ada models this rrotor keeps (docs/concepts/ada.md).
 
 An Ada model decides from precedents, with no LLM: cases recorded with their outcomes, in the shape its spec gives
 them (`{layer: {segment: {role: value}}}`), and a new case answered from the ones like it. A program that asks

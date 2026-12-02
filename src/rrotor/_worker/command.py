@@ -1,4 +1,4 @@
-"""A CLI's one command, run by the worker in its sandbox (docs/architecture.md, 5.7): the runner says what to run, with
+"""A CLI's one command, run by the worker in its sandbox (docs/concepts/clis.md): the runner says what to run, with
 which environment, in which working folder, with what on stdin. The worker keeps the head of stdout and stderr for
 the Result (each capped) and passes the whole of both to its own output, which the runner keeps in the run's log
 (line by line, long lines cut, a few MB at most)."""

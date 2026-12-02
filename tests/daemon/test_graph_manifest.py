@@ -1,4 +1,4 @@
-"""The manifest's `graph` (docs/architecture.md, 5.9): read or write, the head's alone in a cluster, never a CLI's,
+"""The manifest's `graph` (docs/concepts/graph.md): read or write, the head's alone in a cluster, never a CLI's,
 and carried into an app's manifest when app_publish names it."""
 
 from __future__ import annotations

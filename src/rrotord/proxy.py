@@ -1,7 +1,7 @@
 """The egress proxy: the only network a run has. One unix socket per run, bound into its sandbox; an HTTP CONNECT
 proxy that lets through port 443 of the hosts the manifest declares, checks that the TLS server name is the host
 asked for, refuses addresses that resolve to loopback, private, link-local or other non-public ranges, and records
-every connection, let through or refused, in the run's log (docs/architecture.md, section 4)."""
+every connection, let through or refused, in the run's log (docs/concepts/sandbox.md)."""
 
 from __future__ import annotations
 

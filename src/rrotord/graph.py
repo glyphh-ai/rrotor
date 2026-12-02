@@ -1,4 +1,4 @@
-"""The graph: this rrotor's semantic layer (docs/architecture.md, 5.9).
+"""The graph: this rrotor's semantic layer (docs/concepts/graph.md).
 
 One knowledge graph for the whole rrotor, in `/data/graph/graph.sqlite3`: **nodes** (a type and a key, with a title,
 properties and text), **edges** between them (a relation, with properties) and each node's words cut into **chunks**
