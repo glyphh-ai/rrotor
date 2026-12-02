@@ -130,6 +130,8 @@ async def _serve(s: Services, op: Any, args: dict[str, Any]) -> dict[str, Any]:
             return await ops.cli_run(s, dict(args.get("data") or {}), str(args.get("caller") or "claude"))
         case "cli_login":
             return await ops.cli_login(s, dict(args.get("data") or {}), str(args.get("caller") or "claude"))
+        case "cli_agent":
+            return await ops.cli_agent(s, dict(args.get("data") or {}), str(args.get("caller") or "claude"))
         case "deploy":
             return await ops.deploy(s, dict(args.get("data") or {}))
         case "app_publish":
@@ -154,4 +156,6 @@ async def _serve(s: Services, op: Any, args: dict[str, Any]) -> dict[str, Any]:
             return await ops.schedules(s)
         case "graph":
             return await ops.graph(s, str(args.get("graph") or ""), dict(args.get("data") or {}))
+        case "ada":
+            return await ops.ada(s, str(args.get("ada") or ""), dict(args.get("data") or {}))
     raise BadRequest(f"There is no forwarded operation {op!r}.", code="E_CLUSTER_MESSAGE")

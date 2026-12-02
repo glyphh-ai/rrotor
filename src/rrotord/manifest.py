@@ -208,6 +208,15 @@ class Login(BaseModel):
         return value
 
 
+class Agent(BaseModel):
+    """How a CLI is spoken to as an agent (docs/architecture.md, 5.7, agents): the arguments that start it in its
+    Agent Client Protocol mode (ACP: JSON-RPC over its stdin and stdout), kept running across the session's turns."""
+
+    model_config = ConfigDict(extra="forbid")
+    args: list[Annotated[str, Field(max_length=8192)]] = Field(max_length=16)  # e.g. ["--acp"]
+    seconds: int = Field(1800, ge=30, le=3600)  # its time working, over the session (not the time it waits)
+
+
 class Cli(BaseModel):
     """A command-line tool rrotor runs in the sandbox (`"kind": "cli"`, docs/architecture.md, 5.7)."""
 
@@ -220,6 +229,7 @@ class Cli(BaseModel):
     home: bool = False  # a private HOME kept across calls
     interactive: bool = False
     login: Login | None = None  # how it signs in from afar (cli_login); needs its private HOME to keep the sign-in
+    agent: Agent | None = None  # how it is spoken to as an agent, by ACP (agent_start); none: one-shot commands only
 
     @field_validator("command")
     @classmethod
@@ -350,6 +360,8 @@ class Manifest(BaseModel):
     clis: list[Annotated[str, Field(pattern=NAME)]] = []  # the CLIs on this rrotor its functions run (ctx.cli)
     # the rrotor's graph (rrotord/graph.py), as ctx.graph: read it, or write it too (a pipeline); unset: neither
     graph: Literal["read", "write"] | None = None
+    # the rrotor's Ada models (rrotord/ada.py), as ctx.ada: decide and describe, or record, make and delete too
+    ada: Literal["read", "write"] | None = None
     # its calls may carry folders of this machine (rrotord/folders.py), mounted for the run and told as ctx.folders
     folders: bool = False
 
@@ -424,6 +436,7 @@ class Manifest(BaseModel):
                 ("needs", self.needs),
                 ("clis", self.clis),
                 ("graph", self.graph),
+                ("ada", self.ada),
                 ("folders", self.folders),
             )
             if value
@@ -461,9 +474,10 @@ class Manifest(BaseModel):
     def head_only(self) -> bool:
         """A program that keeps state in its data folder (its SQLite database too), which never replicates, or reads
         secrets, which only the head's vault holds, or a CLI (its install, the head's build, and its home never
-        replicate), or a program that runs CLIs (which run on the head), or one that names the graph (the head's
-        alone, as the vault is): every call to it runs on the head."""
-        return self.keeps_data or bool(self.secrets) or self.kind == "cli" or bool(self.clis) or self.graph is not None
+        replicate), or a program that runs CLIs (which run on the head), or one that names the graph or Ada (the
+        head's alone, as the vault is): every call to it runs on the head."""
+        local = self.graph is not None or self.ada is not None
+        return self.keeps_data or bool(self.secrets) or self.kind == "cli" or bool(self.clis) or local
 
     def writes(self, function: str) -> bool:
         """Whether a call of `function` runs on the cluster's head: it writes, or its program is the head's alone. A

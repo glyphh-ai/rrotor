@@ -196,6 +196,13 @@ def test_logging_audit_and_drain_settings_default_to_everything_kept_here():
     assert [c.endpoint(s) for s in ("logs", "metrics", "traces")] == [None, None, None]
 
 
+def test_an_agent_is_run_by_a_program_unless_the_owner_opens_sessions_to_callers():
+    assert config.load(SELF).agent_sessions is False
+    assert config.load(SELF | {"RROTOR_AGENT_SESSIONS": "on"}).agent_sessions is True
+    with pytest.raises(RrotorError, match="RROTOR_AGENT_SESSIONS is on or off"):
+        config.load(SELF | {"RROTOR_AGENT_SESSIONS": "yes"})
+
+
 def test_logging_audit_and_drain_settings_are_read():
     c = config.load(
         {

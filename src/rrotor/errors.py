@@ -104,6 +104,29 @@ class GraphError(ProgramError):
         )
 
 
+class AdaError(ProgramError):
+    """`ctx.ada` refused or failed: a program whose manifest does not name `ada`, one that only asks recording, a
+    model that is not there (E_MODEL_MISSING), a case or a spec the kernel refused (E_SPEC, with where), or a call
+    Ada refused (E_ADA, with why)."""
+
+    def __init__(self, message: str, code: str = "E_ADA") -> None:
+        super().__init__(message)
+        self.code = code
+
+    @classmethod
+    def undeclared(cls) -> AdaError:
+        return cls(
+            'ctx.ada is the rrotor\'s Ada models: add "ada": "read" (or "write") to glyphh.json.', "E_ADA_UNDECLARED"
+        )
+
+    @classmethod
+    def readonly(cls) -> AdaError:
+        return cls(
+            'This program asks Ada: recording, making or deleting needs "ada": "write" in glyphh.json.',
+            "E_ADA_READONLY",
+        )
+
+
 class NotJson(ProgramError):
     """A checkpoint's value or a Result's data that JSON cannot carry."""
 

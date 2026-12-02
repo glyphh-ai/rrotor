@@ -7,7 +7,9 @@ or cancelled stops where it is (a signal in the main thread) and `end` still run
 A CLI's run (`cli` in `start`) imports no program: once locked down, the worker runs its one command
 (rrotor/_worker/command.py), timed and cancellable the same way, answers its `result` and, at `end`, `ended`. A CLI's
 sign-in (`login` in its `cli`) keeps its command running on a pseudo-terminal across the person's wait
-(rrotor/_worker/login.py): `needs_input` with the address it shows, each `continue` typed into it."""
+(rrotor/_worker/login.py): `needs_input` with the address it shows, each `continue` typed into it. A CLI spoken to
+as an agent (`agent` in its `cli`) keeps its command running the same way, as an Agent Client Protocol session
+(rrotor/_worker/agent.py): each turn's reply a `needs_input`, each `continue` the next prompt."""
 
 from __future__ import annotations
 
@@ -23,10 +25,11 @@ from pathlib import Path
 from types import FrameType, ModuleType
 from typing import Any
 
-from rrotor._worker import command, login
+from rrotor._worker import agent, command, login
 from rrotor._worker.channel import Channel
 from rrotor._worker.forward import Forwarder
 from rrotor._worker.landlock import Landlock, Rules
+from rrotor.ada import Ada
 from rrotor.ctx import Ctx, RunState, Secrets
 from rrotor.graph import Graph
 from rrotor.http import Http
@@ -69,7 +72,9 @@ class Worker:
         self.channel = channel
         self.landlock = landlock
         self.inbox: queue.Queue[dict[str, Any] | None] = queue.Queue()
-        self.replies: queue.Queue[dict[str, Any] | None] = queue.Queue()  # what rrotor answered ctx.cli, ctx.graph
+        self.replies: queue.Queue[dict[str, Any] | None] = (
+            queue.Queue()
+        )  # rrotor's answers to ctx.cli, ctx.graph, ctx.ada
         self.asked = 0
         self.running = threading.Event()
         self._main = threading.get_ident()  # a cancel is a signal to this thread: it interrupts a blocking call too
@@ -80,7 +85,7 @@ class Worker:
                 if self.running.is_set():
                     signal.pthread_kill(self._main, signal.SIGUSR1)
                 continue
-            if message.get("op") in ("cli_result", "graph_result"):
+            if message.get("op") in ("cli_result", "graph_result", "ada_result"):
                 self.replies.put(message)
                 continue
             self.inbox.put(message)
@@ -105,6 +110,10 @@ class Worker:
     def _graph(self, ask: dict[str, Any]) -> dict[str, Any]:
         """A call of the rrotor's graph a program made (ctx.graph), done by rrotor: its Result."""
         return self._asked("graph", ask, "E_GRAPH")
+
+    def _ada(self, ask: dict[str, Any]) -> dict[str, Any]:
+        """A call of the rrotor's Ada models a program made (ctx.ada), done by rrotor: its Result."""
+        return self._asked("ada", ask, "E_ADA")
 
     def _sink(self, op: str, data: dict[str, Any]) -> None:
         self.channel.send(op, **data)
@@ -153,6 +162,8 @@ class Worker:
         threading.Thread(target=self._read, daemon=True).start()
         if start.get("cli") and start["cli"].get("login") is not None:  # a CLI's sign-in: kept running across waits
             return self._sign_in(dict(start["cli"]), float(start.get("seconds_left", 300)))
+        if start.get("cli") and start["cli"].get("agent") is not None:  # a CLI as an agent: a session across waits
+            return self._agent(dict(start["cli"]), float(start.get("seconds_left", 300)))
         if start.get("cli"):  # a CLI's run: its one command, no program
             spec = dict(start["cli"])
             outcome = self._timed(float(start.get("seconds_left", 300)), lambda: Outcome(command.run(spec)), "cli")
@@ -181,6 +192,7 @@ class Worker:
             clis=start.get("clis"),
             request=self._cli,
             graph=Graph(start.get("graph"), self._graph),
+            ada=Ada(start.get("ada"), self._ada),
             folders=start.get("folders") or (),
         )
         for sdk in SDKS:  # the SDKs the image carries (glyphh), after the program's own venv
@@ -226,8 +238,28 @@ class Worker:
         return self._finish(None, None)
 
     @staticmethod
-    def _answered(session: login.Session, answer: Any) -> Outcome:
+    def _answered(session: login.Session | agent.Session, answer: Any) -> Outcome:
         return Outcome(session.answer(answer))
+
+    def _agent(self, spec: dict[str, Any], seconds: float) -> int:
+        """A CLI as an agent (rrotor/_worker/agent.py): its command started in its ACP mode, its first prompt's turn,
+        then each `continue` the next prompt (or a permission's answer), until the session is ended; stopped at
+        `end`, a cancel or its seconds."""
+        session = agent.Session(spec)
+        try:
+            outcome = self._timed(seconds, lambda: Outcome(session.start()), agent.STEP)
+            while True:
+                waiting = outcome.result.waiting
+                self.channel.send("result", result=outcome.result.to_json(), pending=agent.PENDING if waiting else None)
+                message = self.inbox.get()
+                if not waiting or message is None or message.get("op") != "continue":
+                    break
+                left = float(message.get("seconds_left", seconds))
+                answered = functools.partial(self._answered, session, message.get("answer"))
+                outcome = self._timed(left, answered, agent.STEP)
+        finally:
+            session.stop()
+        return self._finish(None, None)
 
     @staticmethod
     def _load(program: ModuleType, ctx: Ctx) -> Outcome:

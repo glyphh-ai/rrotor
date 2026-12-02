@@ -66,6 +66,9 @@ async def test_initialize_discover_ping_and_the_tools_listed(api):
         "clis_list",
         "cli_run",
         "cli_login",
+        "agent_start",
+        "agent_prompt",
+        "agent_stop",
         "graph_schema",
         "graph_search",
         "graph_node",
@@ -77,6 +80,11 @@ async def test_initialize_discover_ping_and_the_tools_listed(api):
         "rules_show",
         "rules_set",
         "rules_remove",
+        "ada_models",
+        "ada_model_create",
+        "ada_record",
+        "ada_decide",
+        "ada_model_delete",
     ]
     assert tools[2]["annotations"]["readOnlyHint"] is True and tools[3]["inputSchema"]["required"] == ["program"]
     assert tools[1]["inputSchema"]["required"] == ["name", "title", "files"]

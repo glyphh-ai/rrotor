@@ -5,8 +5,10 @@
 A program is a module with `load(ctx)`, its functions `fn(ctx, inputs) -> Result` and `end(ctx)`; rrotor runs it in
 its sandbox (docs/architecture.md, section 5)."""
 
-from rrotor.ctx import CliResult, Ctx, Secrets
+from rrotor.ada import Ada
+from rrotor.ctx import Agent, AgentTurn, CliResult, Ctx, Secrets
 from rrotor.errors import (
+    AdaError,
     CliError,
     DatabaseUndeclared,
     GraphError,
@@ -22,6 +24,10 @@ from rrotor.result import STATUSES, Result
 
 __all__ = [
     "STATUSES",
+    "Ada",
+    "AdaError",
+    "Agent",
+    "AgentTurn",
     "CliError",
     "CliResult",
     "Ctx",

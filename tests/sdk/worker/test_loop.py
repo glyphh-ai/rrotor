@@ -347,6 +347,48 @@ def test_a_clis_sign_in_ends_at_end_or_when_it_cannot_start(tmp_path):
     assert runner.results()[0]["data"]["code"] == "E_CLI_EXEC" and runner.ops() == ["result", "ended"]
 
 
+def agent_spec(tmp_path: Path, prompt: str) -> dict[str, Any]:
+    from tests.acp import AGENT
+
+    tool = tmp_path / "tool"
+    tool.write_text(AGENT)
+    tool.chmod(0o755)
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+    return {"run": "exec", "path": str(tool), "args": [], "env": env, "cwd": str(tmp_path), "agent": {"prompt": prompt}}
+
+
+def test_a_cli_as_an_agent_keeps_its_session_across_the_turns_until_it_is_ended(tmp_path):
+    def react(message: dict[str, Any], runner: Runner) -> None:
+        if message["op"] != "result":
+            return
+        if message["result"]["status"] == "needs_approval":
+            runner.send("continue", answer={"approved": True}, seconds_left=10)
+        elif message["result"]["status"] == "needs_input" and len(runner.results()) < 3:
+            runner.send("continue", answer="write made.txt", seconds_left=10)
+        elif message["result"]["status"] == "needs_input":
+            runner.send("continue", answer={"end": True})
+        else:
+            runner.send("end")
+
+    runner = run({"function": "cli", "cli": agent_spec(tmp_path, "hello"), "seconds_left": 10}, react)
+    assert runner.ops() == ["result", "result", "result", "result", "ended"]
+    first, asked, wrote, ended = runner.results()
+    assert (first["status"], first["data"]["reply"]) == ("needs_input", "You said: hello")
+    assert asked["status"] == "needs_approval" and wrote["data"]["tools"][0]["status"] == "completed"
+    assert [m["pending"] for m in runner.got[:4]] == [{"kind": "agent", "key": "cli"}] * 3 + [None]
+    assert ended == {"status": "done", "data": {"ended": True}, "step": None, "prompt": None}
+    assert (tmp_path / "made.txt").read_text() == "made\n"
+
+
+def test_a_cli_as_an_agent_ends_at_end_or_when_it_cannot_start(tmp_path):
+    spec = agent_spec(tmp_path, "hello")
+    runner = run({"function": "cli", "cli": spec, "seconds_left": 10})  # `end` while it waits for its next prompt
+    assert runner.ops() == ["result", "ended"] and runner.results()[0]["status"] == "needs_input"
+    spec["path"] = str(tmp_path / "missing")
+    runner = run({"function": "cli", "cli": spec, "seconds_left": 10})
+    assert runner.results()[0]["data"]["code"] == "E_CLI_EXEC" and runner.ops() == ["result", "ended"]
+
+
 def test_a_sandbox_that_cannot_lock_fails_the_run(tmp_path):
     folder = write(tmp_path / "p", PROGRAM)
     box: dict[str, Any] = {"landlock": {"read": [], "write": []}}

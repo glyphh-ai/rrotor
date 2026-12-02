@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, overload
 
+from rrotor.ada import Ada
 from rrotor.errors import (
     CliError,
     DatabaseUndeclared,
@@ -96,6 +97,74 @@ def _no_cli(_: dict[str, Any]) -> dict[str, Any]:
     return {"status": "failed", "data": {"code": "E_CLI_MISSING", "reason": "No CLI runs here."}}
 
 
+@dataclass(frozen=True, slots=True)
+class AgentTurn:
+    """What an agent answered one prompt (`ctx.agent(name).prompt`): its reply, each tool it used and how it ended
+    (`{title, kind, status}`), and why its turn stopped."""
+
+    reply: str
+    tools: list[dict[str, Any]]
+    stop_reason: str | None = None
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> AgentTurn:
+        return cls(str(data.get("reply") or ""), list(data.get("tools") or []), data.get("stop_reason"))
+
+
+class Agent:
+    """`ctx.agent(name)`: a session with a CLI of this rrotor spoken to as an agent, by the Agent Client Protocol.
+    rrotor runs the agent in that CLI's own sandbox, with its private HOME (its sign-in), its hosts and its secrets;
+    the program sends it prompts, turn after turn, and ends it.
+
+        agent = ctx.agent("gemini")
+        turn = agent.prompt("Summarise notes.txt in a line.", files={"notes.txt": notes})
+        again = agent.prompt("Shorter.")                 # the same session: it remembers
+        made = agent.end()                               # the files it made or changed, by path
+
+    The first prompt opens the session (with `files`, written into its working folder); `end` closes it (rrotor
+    closes one a program left open when its run ends). Each turn runs once per run: a resumed run reads what the
+    agent answered. A tool the agent asks permission for is answered by `approve` (False, the default: declined;
+    True: allowed): a program that wants the person's word asks for it itself, as a step, first."""
+
+    def __init__(self, name: str, approve: bool, request: Request, checkpoint: Callable[..., Any]) -> None:
+        self.name, self._approve, self._request, self._checkpoint = name, approve, request, checkpoint
+        self._session: str | None = None
+        self._turns = 0
+
+    def _asked(self, step: str, ask: dict[str, Any], waits: bool) -> dict[str, Any]:
+        """One call of the session, once per run: what rrotor answered (kept with the session it is)."""
+
+        def go() -> dict[str, Any]:
+            given = {"session": self._session, "approve": self._approve, **ask}
+            answer = self._request({"cli": self.name, "agent": given})
+            data: dict[str, Any] = answer["data"] if isinstance(answer.get("data"), dict) else {}
+            if answer.get("status") != ("needs_input" if waits else "done"):
+                why = data.get("reason") or f"the session ended {answer.get('status')}"
+                raise CliError(f"{self.name} (agent): {why}", str(data.get("code") or "E_AGENT"))
+            return {**data, "session": answer.get("run_id")}
+
+        kept: dict[str, Any] = self._checkpoint(step, go)
+        return kept
+
+    def prompt(self, text: str, files: Mapping[str, Any] | None = None) -> AgentTurn:
+        """One turn: `text` sent to the agent, and what it answered."""
+        self._turns += 1
+        digest = hashlib.sha256(json.dumps([self.name, self._turns, text]).encode()).hexdigest()[:16]
+        ask = {"prompt": text} | ({"files": dict(files)} if files and self._session is None else {})
+        kept = self._asked(f"agent:{self.name}:{digest}", ask, waits=True)
+        self._session = kept.get("session")
+        return AgentTurn.from_json(kept)
+
+    def end(self) -> dict[str, Any]:
+        """The session ended: the files the agent made or changed in its working folder, by path. A session never
+        opened has none."""
+        if self._session is None:
+            return {}
+        kept = self._asked(f"agent:{self.name}:end:{self._session}", {"end": True}, waits=False)
+        self._session = None
+        return dict(kept.get("files") or {})
+
+
 class Secrets:
     """`ctx.secrets`: the values of the secrets the manifest declares, by name. A name it does not declare is refused
     (E_SECRET_UNDECLARED); rrotor stops a run with a declared one unset before the function runs."""
@@ -132,7 +201,7 @@ class Secrets:
 
 class Ctx:
     """The run's context. Programs read `inputs`, `answer`, `files`, `data`, `home`, `clearance`, `caller`, `db`,
-    `graph` and `folders`, and call the methods below."""
+    `graph`, `ada` and `folders`, and call the methods below."""
 
     def __init__(
         self,
@@ -156,8 +225,11 @@ class Ctx:
         request: Request | None = None,
         graph: Graph | None = None,
         folders: Iterable[Mapping[str, str]] = (),
+        ada: Ada | None = None,
     ) -> None:
         self.data, self.home, self.clearance, self.caller = data, home, clearance, caller
+        # the rrotor's Ada models (rrotor/ada.py): a manifest that does not name them gets one that refuses every call
+        self.ada: Ada = ada or Ada()
         # the machine's folders this run was given, at their own paths: ({"path", "access": "read" | "write"}, ...)
         self.folders: tuple[dict[str, str], ...] = tuple(dict(f) for f in folders)
         # the rrotor's graph (rrotor/graph.py): a manifest that does not name it gets one that refuses every call
@@ -243,6 +315,18 @@ class Ctx:
             code = str(data.get("code") or "E_CLI")
             raise CliError(f"{name} {line}: {data.get('reason') or answer.get('status')}", code)
         return CliResult.from_json(self.checkpoint(step, lambda: CliResult.from_json(data).to_json()))
+
+    def agent(self, name: str, approve: bool = False) -> Agent:
+        """A session with a CLI on this rrotor spoken to as an agent (named in the manifest's `clis`; one whose own
+        manifest has `agent`: gemini, copilot, cursor come so): see `Agent`. Nothing starts until its first prompt."""
+        if name not in self._clis:
+            raise CliError.undeclared(name)
+        patterns = self._clis[name]
+        if patterns is None:
+            raise CliError.missing(name)
+        if not patterns.get("agent"):
+            raise CliError(f"The CLI {name!r} is not spoken to as an agent (no agent in its manifest).", "E_CLI_AGENT")
+        return Agent(name, approve, self._request, self.checkpoint)
 
     def log(self, message: str, **detail: Any) -> None:
         self._sink("log", {"message": str(message), "detail": _json_value(detail, "A log line's detail")})
