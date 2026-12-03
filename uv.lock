@@ -1591,7 +1591,7 @@ wheels = [
 
 [[package]]
 name = "rrotor"
-version = "0.10.0"
+version = "0.11.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },

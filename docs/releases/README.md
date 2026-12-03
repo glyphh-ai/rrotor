@@ -11,7 +11,7 @@ go forwards only.
 
 | Version | Date | In short |
 |---|---|---|
-| [Unreleased](../../CHANGELOG.md#unreleased) | | Apache-2.0; all licensing removed; reasoning by proof; rules on every run; agents over ACP; Ada models native with the `glyphh` SDK 5.0.0; program removal; the end-to-end eval; `glyphh_bot` removed; these docs |
+| [0.11.0](../../CHANGELOG.md#0110---2026-12-03) | 2026-12-03 | Apache-2.0; all licensing removed; reasoning by proof; rules on every run; agents over ACP; Ada models native with the `glyphh` SDK 5.0.0; program removal; the end-to-end eval; `glyphh_bot` removed; these docs; DuckDB, the data catalog and the access plan; applets; reviews and data traced to its program |
 | [0.10.0](../../CHANGELOG.md#0100---2026-11-23) | 2026-11-23 | A bot's run is one Claude Agent SDK turn |
 | [0.8.0](../../CHANGELOG.md#080---2026-11-22) | 2026-11-22 | The machine's folders |
 | [0.7.0](../../CHANGELOG.md#070---2026-11-22) | 2026-11-22 | The work, read from the browser |
@@ -24,7 +24,7 @@ go forwards only.
 
 There was no 0.9.0: the version went from 0.8.0 to 0.10.0.
 
-## Upgrading to what is unreleased
+## Upgrading to 0.11.0
 
 - **A licence key is no longer read.** `GLYPHH_LICENSE_KEY`, `RROTOR_LICENCE` and a key file on `/data` can be
   removed. A cluster, the audit log and elected heads need none.
