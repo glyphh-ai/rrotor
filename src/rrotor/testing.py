@@ -14,9 +14,13 @@ h = Harness(program, tmp_path, approvals={"start": {"write"}}, http=FakeHttp({"h
 # Ada (ctx.ada): ada=FakeAda("write", models={"tickets": spec}) (or "read"); ctx.ada.decide answers what
 #   h.ada.decided says (no kernel runs in tests); h.ada.cases["tickets"] holds what the program recorded
 # DuckDB (ctx.duck): duck=FakeDuck("write") (or "read"), a real DuckDB in memory where duckdb is installed (else
-#   h.duck.answers says what a call answers); h.duck.shared["duck:billing/subs"] = rows is what `use` reads
+#   h.duck.answers says what a call answers); h.duck.shared["duck:billing/subs"] = rows is what `use` reads;
+#   FakeDuck("write", keys={"customers": ["id"]}) publishes (ctx.duck.publish): h.duck.published, h.duck.watermarks
 # the data catalog (ctx.catalog): catalog=FakeCatalog([{"name": "duck:billing/subs", "kind": "duck", ...}])
 # the machine's folders the run is given (ctx.folders): folders=[{"path": str(tmp_path / "docs"), "access": "read"}]
+# other programs' functions (ctx.call): calls={"billing.check": {"ok": True}} (data, a Result, or a function of the
+#   inputs); h.call_calls lists each call made
+# Ada's approved learning: h.ada.approvals lists each (op, approval) a grade or a record named
 r = h.call("start", {"day": "2026-10-14"})   # Result needs_approval
 r = h.resume({"approved": True})               # Result done
 """
@@ -304,11 +308,14 @@ class FakeAda:
         self.said: dict[str, Callable[[dict[str, Any]], Any]] = {}
         self.models: dict[str, dict[str, Any]] = {name: dict(spec) for name, spec in (models or {}).items()}
         self.cases: dict[str, list[dict[str, Any]]] = {name: [] for name in self.models}
+        self.approvals: list[tuple[str, str]] = []  # each (op, approval) a grade or a record named
         self._recorded = 0
 
     def ask(self, ask: dict[str, Any]) -> dict[str, Any]:
         """One call of Ada, answered as rrotor answers the worker."""
         op, args = str(ask["ada"]), dict(ask["args"])
+        if "approval" in args:  # the step an outcome stands on (rrotor checks it against the run): kept to look at
+            self.approvals.append((op, str(args.pop("approval"))))
         try:
             if op not in ("models", "create", "beam") and args.get("model") not in self.models:
                 raise _Refused("E_MODEL_MISSING", f"There is no model named {args.get('model')} here.")
@@ -424,13 +431,28 @@ class FakeDuck:
     The kinds of statement rrotor runs are held to here; its limits, and the access plan (an agent here still reads
     the program's own tables), are not. Where `duckdb` is not installed, each call answers what `answers` says of
     it (`{"duck": <operation>, ...}`), and fails E_DUCK when the test set none. `access` is the manifest's `duck`:
-    "write", "read" or None."""
+    "write", "read" or None.
 
-    def __init__(self, access: str | None = "write", files: Path | None = None, data: Path | None = None) -> None:
+    A publication (`ctx.duck.publish`) needs the table's key in `keys` ({table: [columns]}, as glyphh.json's
+    `datasets` says it): its rows are merged by it (a key's last row wins), its deleted keys marked `_deleted_at`,
+    its watermarks kept (`watermarks`), each one listed in `published`, and an id published again answers the same
+    publication. rrotor's checks, rules, quarantine and schema comparison are not run here."""
+
+    def __init__(
+        self,
+        access: str | None = "write",
+        files: Path | None = None,
+        data: Path | None = None,
+        keys: Mapping[str, list[str]] | None = None,
+    ) -> None:
         self.access, self.files, self.data = access, files, data
+        self.keys: dict[str, list[str]] = {k: list(v) for k, v in (keys or {}).items()}
         self.shared: dict[str, list[dict[str, Any]]] = {}
         self.asked_as: list[tuple[str, str]] = []
         self.answers: Callable[[dict[str, Any]], Any] | None = None
+        self.watermarks: dict[str, Any] = {}
+        self.published: list[dict[str, Any]] = []
+        self._stages: dict[str, dict[int, dict[str, list[Any]]]] = {}
         self._db: Any = None  # opened on first use
 
     def ask(self, ask: dict[str, Any]) -> dict[str, Any]:
@@ -550,6 +572,69 @@ class FakeDuck:
             )
         return {"tables": out}
 
+    def _watermark(self, ask: dict[str, Any]) -> dict[str, Any]:
+        return {"source": ask["source"], "value": self.watermarks.get(ask["source"])}
+
+    def _publish(self, ask: dict[str, Any]) -> dict[str, Any]:
+        """A publication as rrotor's is, merged by the key `keys` says: a batch staged, then, with `final`, all."""
+        table, stage = str(ask["table"]), str(ask["stage"])
+        key = self.keys.get(table)
+        if key is None:
+            raise _Refused(
+                "E_PUBLISH", f"{table} is not one of this program's datasets: say its key in FakeDuck(keys=)."
+            )
+        if not ask.get("final"):
+            batch = {"rows": list(ask.get("rows") or []), "deleted": list(ask.get("deleted") or [])}
+            self._stages.setdefault(stage, {})[int(ask["batch"])] = batch
+            return {"stage": stage, "batch": ask["batch"], "rows": len(batch["rows"]), "deleted": len(batch["deleted"])}
+        staged = self._stages.pop(stage, {})
+        seen = next((p for p in self.published if (p["id"], p["table"]) == (stage, table)), None)
+        if seen is not None:
+            return {**seen, "repeated": True}
+        rows = {tuple(r.get(k) for k in key): r for n in sorted(staged) for r in staged[n]["rows"]}
+        gone = [g for n in sorted(staged) for g in staged[n]["deleted"]]
+        held = "select 1 from information_schema.tables where table_schema = 'main' and table_name = ?"
+        there, quoted = self._db.execute(held, [table]).fetchone(), _quoted(table)
+        if rows:
+            self._rows("create or replace temp table _rrotor_staged as", list(rows.values()))
+            if not there:
+                made = f"create table {quoted} as select *, null::timestamptz as _deleted_at from _rrotor_staged"  # noqa: S608
+                self._db.execute(made)
+            else:
+                matched = " and ".join(f"s.{_quoted(k)} = {quoted}.{_quoted(k)}" for k in key)
+                kept = f"exists (select 1 from _rrotor_staged s where {matched})"  # noqa: S608
+                self._db.execute(f"delete from {quoted} where {'true' if ask.get('replace') else kept}")  # noqa: S608
+                self._db.execute(f"insert into {quoted} by name select * from _rrotor_staged")  # noqa: S608
+        deleted = 0
+        for one in gone if rows or there else []:
+            values = (
+                one if isinstance(one, dict) else dict(zip(key, one if isinstance(one, list) else [one], strict=False))
+            )
+            where = " and ".join(f"{_quoted(k)} = ?" for k in key)
+            marked = self._db.execute(
+                f"update {quoted} set _deleted_at = now() where _deleted_at is null and {where}",  # noqa: S608
+                [values.get(k) for k in key],
+            ).fetchone()
+            deleted += int(marked[0])
+        self.watermarks.update(ask.get("watermark") or {})
+        version = 1 + sum(p["table"] == table for p in self.published)
+        done = {
+            "seq": len(self.published) + 1,
+            "id": stage,
+            "table": table,
+            "version": version,
+            "verdict": "passed",
+            "rows_in": sum(len(staged[n]["rows"]) for n in staged),
+            "merged": len(rows),
+            "quarantined": 0,
+            "deleted": deleted,
+            "inputs": [{"dataset": d} for d in ask.get("uses") or []],
+            "watermark": dict(ask.get("watermark") or {}),
+            "repeated": False,
+        }
+        self.published.append(done)
+        return done
+
 
 class FakeCatalog:
     """The rrotor's data catalog as a program's ctx.catalog meets it in tests: `entries`, each a dataset as the
@@ -611,7 +696,12 @@ class Harness:
         ada: FakeAda | None = None,
         duck: FakeDuck | None = None,
         catalog: FakeCatalog | None = None,
+        calls: Mapping[str, Any] | None = None,
     ) -> None:
+        # ctx.call: what each `<program>.<function>` answers: a Result, its data (done), or a function of the inputs
+        # answering either; one not named is refused E_CALL_UNDECLARED, as its absence from `calls` is on rrotor
+        self.calls = dict(calls or {})
+        self.call_calls: list[tuple[str, dict[str, Any]]] = []  # each call made: (program.function, inputs)
         self.program, self.files, self.database = program, files, database
         self.duck = duck or FakeDuck(None)  # ctx.duck: a manifest that names none refuses, as on rrotor
         self.duck.files, self.duck.data = self.duck.files or files, self.duck.data or data  # its files: the run's own
@@ -667,7 +757,21 @@ class Harness:
             folders=self.folders,
         )
 
+    def _call(self, ask: dict[str, Any]) -> dict[str, Any]:
+        """ctx.call, answered as the test says the callee answers."""
+        callee, inputs = f"{ask['program']}.{ask['function']}", dict(ask["inputs"])
+        if callee not in self.calls:
+            reason = f"{callee} is not in this test's calls (on rrotor: not in the function's calls)."
+            return {"status": "failed", "data": {"code": "E_CALL_UNDECLARED", "reason": reason}}
+        self.call_calls.append((callee, inputs))
+        said = self.calls[callee]
+        answer = said(inputs) if callable(said) else said
+        found = answer if isinstance(answer, Result) else Result.done(answer)
+        return {**found.to_json(), "run_id": f"call-{callee}"}
+
     def _cli(self, ask: dict[str, Any]) -> dict[str, Any]:
+        if "call" in ask:
+            return self._call(ask["call"])
         name = ask["cli"]
         fake = self.clis[name]
         assert fake is not None  # noqa: S101  (ctx.cli refuses a CLI that is not here first)

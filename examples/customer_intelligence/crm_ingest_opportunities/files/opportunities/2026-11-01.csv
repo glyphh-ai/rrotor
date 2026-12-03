@@ -1,0 +1,9 @@
+opp_id,customer_id,name,stage,amount,close_date,updated_at
+O-1,C001,Acme expansion,proposal,20000.00,2026-12-15,2026-11-01 10:00:00
+O-2,C003,Initech renewal,negotiation,5000.00,2027-01-10,2026-11-01 10:01:00
+O-3,C005,Stark platform,won,30000.00,2026-10-01,2026-11-01 10:02:00
+O-4,C007,Hooli seats,prospect,15000.00,2027-02-01,2026-11-01 10:03:00
+O-5,C008,Hooli analytics,proposal,8000.00,2027-01-15,2026-11-01 10:04:00
+O-6,C010,Nova Labs pilot,lost,3000.00,2026-10-20,2026-11-01 10:05:00
+O-7,C011,Vandelay renewal,negotiation,2000.00,2026-12-31,2026-11-01 10:06:00
+O-8,C002,Globex renewal,won,8000.00,2026-10-31,2026-11-01 10:07:00

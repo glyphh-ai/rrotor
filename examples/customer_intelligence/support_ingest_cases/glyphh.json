@@ -1,0 +1,40 @@
+{
+  "name": "support_ingest_cases",
+  "version": 1,
+  "description": "The support desk's case exports (files/cases/*.csv), read since the last watermark and published as the dataset cases",
+  "python": "3.13",
+  "duck": "write",
+  "contract": {
+    "classifications": ["SOURCE"],
+    "purpose": "Bring the support desk's cases in as they change: what each CRM customer has open, and how urgent",
+    "produces": ["duck:support_ingest_cases/cases"],
+    "side_effects": "internal",
+    "idempotent": true
+  },
+  "datasets": {
+    "cases": {
+      "key": ["case_id"],
+      "columns": {
+        "case_id": "varchar",
+        "customer_id": "varchar",
+        "subject": "varchar",
+        "priority": "bigint",
+        "status": "varchar",
+        "opened_at": "date",
+        "updated_at": "varchar"
+      },
+      "checks": ["status in ('open', 'pending', 'closed')"],
+      "freshness": "P2D"
+    }
+  },
+  "functions": {
+    "run": {
+      "writes": true,
+      "description": "Publish the case rows changed since the last run; nothing when none changed",
+      "inputs": { "type": "object" },
+      "outputs": { "type": "object" }
+    }
+  },
+  "limits": { "seconds": 120, "memory_mb": 256 },
+  "schedules": [{ "function": "run", "cron": "13 * * * *", "name": "each_hour" }]
+}

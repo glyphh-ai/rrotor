@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Customer pipeline</title>
+<style>
+  :root { color-scheme: dark; --bg: #0b0b0d; --panel: #15151a; --line: #26262e; --text: #f2f2f4; --label: #a3a3ad; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
+  h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--label); margin: 22px 0 8px; }
+  .sub, .label { color: var(--label); }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; color: var(--label); font-weight: 500; font-size: 12px; padding: 7px 6px; border-bottom: 1px solid var(--line); }
+  td { padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  code { font-size: 12px; color: #d6d6dc; }
+  .passed { color: #7ee2a8; } .quarantined { color: #f5c96a; } .refused { color: #ff8a8a; } .stale { color: #ff8a8a; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<h1>Customer pipeline</h1>
+<div class="sub">Publications, refusals and quarantine of each dataset, where renewal risk comes from, and the dead letter.</div>
+<div id="out"></div>
+<h2>Dead letter</h2>
+<div id="dead" class="sub">Asking rrotor…</div>
+<script>
+const out = document.getElementById("out");
+const esc = (v) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const dataOf = (r) => (r && r.data) || r || {};
+const short = (n) => esc(String(n).replace(/^duck:/, ""));
+
+function render(r) {
+  const d = dataOf(r);
+  const rows = (d.datasets || []).map((x) => {
+    const last = (x.publications || [])[0] || {};
+    return `<tr><td><code>${short(x.dataset)}</code></td><td class="num">${esc(x.version)}</td>
+      <td class="${esc(x.quality)}">${esc(x.quality || "not published")}</td><td class="${x.fresh === false ? "stale" : ""}">${x.fresh === false ? "stale" : x.fresh ? "fresh" : ""}</td>
+      <td class="label">${esc((x.published_at || "").replace("T", " ").slice(0, 19))}</td><td class="num">${esc(last.quarantined ?? "")}</td></tr>`;
+  }).join("");
+  const refused = (d.refused || []).map((p) => `<div class="card"><code>${short(p.dataset)}</code> <span class="refused">refused</span>
+    ${esc(p.refusal && p.refusal.code)} ${esc(p.refusal && (p.refusal.reason || [...(p.refusal.removed || []), ...(p.refusal.retyped || []).map((t) => `${t.column} ${t.was} to ${t.now}`)].join(", ")))}
+    ${p.refusal && p.refusal.consumers ? `<div class="label">consumers: ${esc(p.refusal.consumers.join(", "))}</div>` : ""}</div>`).join("");
+  const quarantine = (d.datasets || []).flatMap((x) => (x.quarantine || []).map((q) => `<tr><td><code>${short(x.dataset)}</code></td>
+    <td>${esc((q.reasons || []).join("; "))}</td><td><code>${esc(typeof q.row === "string" ? q.row : JSON.stringify(q.row))}</code></td></tr>`)).join("");
+  const lineage = ((d.lineage || {}).derives_from || []).map((l) => `<tr><td class="num">${esc(l.steps)}</td><td><code>${short(l.dataset)}</code></td><td class="label">feeds ${short(l.from)}</td></tr>`).join("");
+  out.innerHTML = `<h2>Datasets</h2><table><tr><th>Dataset</th><th class="num">Version</th><th>Quality</th><th>Freshness</th><th>Published</th><th class="num">Quarantined</th></tr>${rows}</table>
+    <h2>Refused publications</h2>${refused || `<div class="sub">None.</div>`}
+    <h2>Quarantine (${esc(d.quarantined || 0)})</h2><table><tr><th>Dataset</th><th>Why</th><th>Row as sent</th></tr>${quarantine}</table>
+    <h2>Lineage of <code>${short((d.lineage || {}).of || "")}</code></h2><table><tr><th class="num">Steps</th><th>Derives from</th><th></th></tr>${lineage}</table>`;
+}
+
+async function dead() {
+  const slot = document.getElementById("dead");
+  try {
+    const host = await rrotor.ready;
+    const r = await host.callServerTool({ name: "runs_dead", arguments: {} });
+    const list = (r && r.structuredContent && r.structuredContent.dead) || [];
+    slot.innerHTML = list.length ? `<table><tr><th>Event</th><th>Program</th><th>Code</th><th class="num">Attempts</th></tr>${list.map((e) =>
+      `<tr><td><code>${esc(e.event)}</code></td><td>${esc(e.program)}.${esc(e.function)}</td><td>${esc(e.code)}</td><td class="num">${esc(e.attempts)}</td></tr>`).join("")}</table>` : "Nothing in dead letter.";
+  } catch (e) { slot.textContent = "Only rrotor's admin reads the dead letter (runs_dead)."; }
+}
+window.addEventListener("rrotor:result", (e) => render(e.detail));
+if (window.rrotor && rrotor.result) render(rrotor.result);
+else if (window.rrotor) rrotor.call("monitor", {}).then(render).catch((e) => { out.textContent = e.message; });
+if (window.rrotor) dead();
+</script>
+</body>
+</html>

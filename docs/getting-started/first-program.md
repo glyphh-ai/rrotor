@@ -116,6 +116,7 @@ uv run pytest examples/daily_sales/tests -o addopts="" -p no:cacheprovider --imp
 
 - A larger program with a declared host, a schedule and tests: [`examples/daily_sales`](../../examples/daily_sales).
 - A pipeline into the graph: [`examples/hubspot_pipeline`](../../examples/hubspot_pipeline).
+- Programs that publish datasets and wake each other: [`examples/customer_intelligence`](../../examples/customer_intelligence).
 - Let an AI client do all of the above through MCP: [build with MCP](../building/with-mcp.md).
 - [Programs](../concepts/programs.md), [secrets](../concepts/secrets.md), [schedules](../concepts/schedules.md),
   [Ada models](../concepts/ada.md), [agents](../concepts/acp-agents.md).

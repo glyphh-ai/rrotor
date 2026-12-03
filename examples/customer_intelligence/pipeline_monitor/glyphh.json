@@ -1,0 +1,25 @@
+{
+  "name": "pipeline_monitor",
+  "version": 1,
+  "description": "The customer pipeline inside Claude: each dataset's version, freshness and quality, its publications and refusals, what was quarantined and why, the lineage of renewal risk, and the dead letter",
+  "python": "3.13",
+  "duck": "read",
+  "graph": "read",
+  "contract": {
+    "classifications": ["PRESENT"],
+    "purpose": "Show whether the customer pipeline is healthy: what was published, refused and quarantined, and where it came from",
+    "consumes": ["graph:publication", "graph:dataset"],
+    "side_effects": "none",
+    "idempotent": true
+  },
+  "functions": {
+    "monitor": {
+      "writes": false,
+      "ui": "monitor.html",
+      "description": "The pipeline's datasets, publications, refusals, quarantine and lineage",
+      "inputs": { "type": "object", "additionalProperties": false },
+      "outputs": { "type": "object" }
+    }
+  },
+  "limits": { "seconds": 60, "memory_mb": 256 }
+}

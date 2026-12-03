@@ -13,6 +13,9 @@ here ask it over the run's own channel, and DuckDB is not in the sandbox.
     ctx.duck.query("select * from subs", use={"subs": "duck:billing/subscriptions"})   # another's, by a grant
     ctx.duck.query("select * from subs", use={"subs": "duck:billing/subscriptions"}, as_agent="stats_agent")
     ctx.duck.tables()
+    since = ctx.duck.watermark("crm")                                # where the last publication left a source
+    ctx.duck.publish("customers", rows, deleted=["c9"], watermark={"crm": cursor},
+                     uses=["duck:crm_ingest/customers"])            # a dataset its glyphh.json says, published
 
 A statement names no path: a file is a parameter (`ctx.duck.file`, in the program's `files/`; `ctx.duck.data`, in
 its data folder; a `*` in the last part takes each file it matches). Another program's table or file is read only
@@ -23,7 +26,8 @@ none of the program's own tables: what the agent may be told."""
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable, Mapping
+import uuid
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Any
 
 from rrotor.errors import DuckError
@@ -32,7 +36,7 @@ from rrotor.graph import plain
 Ask = Callable[[dict[str, Any]], dict[str, Any]]  # one call, done by rrotor: its Result as JSON
 BATCH = 5000  # the rows of one load
 BATCH_BYTES = 4 * 1024 * 1024  # and its size, as JSON: a load is one message on the run's channel
-WRITES = frozenset({"execute", "load"})
+WRITES = frozenset({"execute", "load", "publish"})
 
 
 def _nowhere(_: dict[str, Any]) -> dict[str, Any]:
@@ -124,6 +128,62 @@ class Duck:
     def tables(self) -> list[dict[str, Any]]:
         """What the database holds: `[{name, kind, rows, columns: [{name, type}]}]`."""
         return list(self._call("tables")["tables"])
+
+    def publish(
+        self,
+        table: str,
+        rows: Iterable[Mapping[str, Any]] = (),
+        deleted: Iterable[Any] | None = None,
+        watermark: Mapping[str, Any] | None = None,
+        uses: Iterable[str] | None = None,
+        replace: bool = False,
+        id: str | None = None,
+    ) -> dict[str, Any]:
+        """Publish one of the program's `datasets` (docs/concepts/duck.md, publication): `rows` (dicts by column)
+        merged into `table` by its key, those its checks fail quarantined, the keys in `deleted` marked `_deleted_at`
+        (a key: a value, a list in the key's order, or a dict by column), each `watermark` ({source: value}) moved,
+        and `uses` (the datasets it derives from) kept as its lineage; with `replace`, the table's rows replaced. The
+        rows go a batch at a time (5,000, or 4 MB) to a stage; nothing reaches the table until the last call, which
+        publishes them all in one transaction or none. `id` makes it effectively once: published again, the same id
+        answers the same publication (a fresh one each call when not given). Answers the publication: `{seq, id,
+        table, version, verdict, rows_in, merged, quarantined, deleted, inputs, columns, watermark, run, at,
+        repeated}`. A refused one raises DuckError E_PUBLISH_REFUSED (its rules) or E_SCHEMA_INCOMPATIBLE."""
+        stage, batch = id or uuid.uuid4().hex, 0
+        for field, given in (("rows", (dict(r) for r in rows)), ("deleted", iter(deleted or ()))):
+            for held in _batches(given):
+                self._call("publish", table=table, stage=stage, batch=batch, **{field: held})
+                batch += 1
+        published: dict[str, Any] = self._call(
+            "publish",
+            table=table,
+            stage=stage,
+            final=True,
+            watermark=plain(dict(watermark)) if watermark else None,
+            uses=list(uses) if uses is not None else None,
+            replace=replace or None,
+        )
+        return published
+
+    def watermark(self, source: str) -> Any:
+        """The watermark a publication last moved for `source` (a timestamp, a cursor, a log position: the
+        program's own), kept by rrotor beside its data; None until one has."""
+        return self._call("watermark", source=source)["value"]
+
+
+def _batches(items: Iterator[Any]) -> Iterator[list[Any]]:
+    """Items as JSON carries them, in batches of at most 5,000 or 4 MB: one message on the run's channel each."""
+    held: list[Any] = []
+    size = 0
+    for item in items:
+        one = plain(item)
+        weight = len(json.dumps(one))
+        if held and (len(held) == BATCH or size + weight > BATCH_BYTES):
+            yield held
+            held, size = [], 0
+        held.append(one)
+        size += weight
+    if held:
+        yield held
 
 
 class Catalog:

@@ -336,3 +336,63 @@ def test_a_programs_tests_read_a_catalog_they_say(tmp_path):
     }
     empty = Harness(program(start=lambda ctx, inputs: Result.done(ctx.catalog.list())), tmp_path).call("start")
     assert empty.data == []
+
+
+def test_a_publication_streams_its_batches_to_one_stage_then_publishes_it(monkeypatch):
+    ask = Recorder(done({"version": 1, "rows": 0}))
+    duck = Duck("write", ask)
+    rows = ({"id": i, "at": dt.date(2026, 12, 3)} for i in range(BATCH + 2))
+    marks = {"crm": dt.date(2026, 12, 3)}
+    answer = duck.publish("customers", rows, deleted=["c1", ["c2"]], watermark=marks, uses=("duck:a/b",))
+    assert answer == {"version": 1, "rows": 0}
+    stage = ask.asked[0]["stage"]
+    shown = [(a.get("batch"), len(a.get("rows", a.get("deleted", []))), a["stage"] == stage) for a in ask.asked]
+    assert shown == [(0, BATCH, True), (1, 2, True), (2, 2, True), (None, 0, True)]
+    assert ask.asked[0]["rows"][0] == {"id": 0, "at": "2026-12-03"} and ask.asked[2]["deleted"] == ["c1", ["c2"]]
+    assert ask.asked[-1] == {
+        "duck": "publish",
+        "table": "customers",
+        "stage": stage,
+        "final": True,
+        "watermark": {"crm": "2026-12-03"},
+        "uses": ["duck:a/b"],
+    }
+    ask.asked.clear()
+    duck.publish("customers", [], id="day-1", replace=True)  # an id of its own; nothing but the last call
+    assert ask.asked == [{"duck": "publish", "table": "customers", "stage": "day-1", "final": True, "replace": True}]
+    monkeypatch.setattr("rrotor.duck.BATCH_BYTES", 30)
+    ask.asked.clear()
+    duck.publish("t", [{"text": "x" * 20}, {"text": "y" * 20}])
+    assert [len(a["rows"]) for a in ask.asked[:-1]] == [1, 1]
+    assert Duck("write", Recorder(done({"source": "crm", "value": 7}))).watermark("crm") == 7
+    with pytest.raises(DuckError) as readonly:
+        Duck("read", ask).publish("t", [])
+    assert readonly.value.code == "E_DUCK_READONLY"
+    refused = Duck("write", Recorder(failed("E_PUBLISH_REFUSED", "its rules broke")))
+    with pytest.raises(DuckError) as broken:
+        refused.publish("t", [], id="x")
+    assert (broken.value.code, str(broken.value)) == ("E_PUBLISH_REFUSED", "its rules broke")
+
+
+def test_a_programs_tests_publish_to_the_fake_by_the_key_they_say(tmp_path):
+    fake = FakeDuck(keys={"customers": ["id"]})
+    ask = asks(fake, tmp_path)
+    rows = [{"id": "c1", "name": "Ada"}, {"id": "c2", "name": "Bo"}, {"id": "c1", "name": "Ada L"}]
+    first = ask(lambda d: d.publish("customers", rows, watermark={"crm": 5}, uses=["duck:crm_ingest/customers"]))
+    assert (first["version"], first["merged"], first["rows_in"], first["repeated"]) == (1, 2, 3, False)
+    assert first["inputs"] == [{"dataset": "duck:crm_ingest/customers"}]
+    assert ask(lambda d: d.watermark("crm")) == 5 and ask(lambda d: d.watermark("erp")) is None
+    second = ask(lambda d: d.publish("customers", [{"id": "c2", "name": "B"}], deleted=["c1"], id="day-2"))
+    assert (second["version"], second["deleted"]) == (2, 1)
+    live = "select id, name from customers where _deleted_at is null order by id"
+    assert ask(lambda d: d.query(live)) == [{"id": "c2", "name": "B"}]
+    again = ask(lambda d: d.publish("customers", [{"id": "c9", "name": "Z"}], id="day-2"))
+    assert again == {**second, "repeated": True}
+    marked = ask(lambda d: d.publish("customers", deleted=[["c2"], {"id": "c3"}]))
+    assert marked["deleted"] == 1
+    replaced = ask(lambda d: d.publish("customers", [{"id": "c7", "name": "G"}], replace=True))
+    assert replaced["version"] == 4 and ask(lambda d: d.query("select id from customers")) == [{"id": "c7"}]
+    assert len(fake.published) == 4 and fake.watermarks == {"crm": 5}
+    fresh = FakeDuck(keys={"t": ["id"]})
+    assert asks(fresh, tmp_path)(lambda d: d.publish("t", deleted=["x"]))["deleted"] == 0  # no table yet: none marked
+    assert ask(lambda d: d.publish("orders", [{"id": 1}]))[0] == "E_PUBLISH"

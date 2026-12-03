@@ -131,31 +131,41 @@ class Ada:
         *,
         outcome: str | None = None,
         ts: float | None = None,
+        approval: str | None = None,
     ) -> dict[str, Any]:
         """One case, with what was decided when known: `outcome` (the default output's) or `outcomes` (`{output:
         value}`, for a spec's named outputs). Answers `{id, precedents}`; a case whose key parts name one held
-        already replaces it."""
+        already replaces it. `approval`: the step of this run whose approval the outcome stands on, which a
+        manifest with `"learn": "approved"` needs (docs/concepts/ada.md, approved learning)."""
         named = dict(outcomes) if outcomes is not None else None
         done: dict[str, Any] = self._call(
-            "record", model=model, data=dict(data), outcome=outcome, outcomes=named, ts=ts
+            "record", model=model, data=dict(data), outcome=outcome, outcomes=named, ts=ts, approval=approval
         )
         return done
 
-    def record_many(self, model: str, cases: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    def record_many(
+        self, model: str, cases: Iterable[Mapping[str, Any]], *, approval: str | None = None
+    ) -> dict[str, Any]:
         """Cases (`{data, outcome?, outcomes?, ts?}`), sent a batch at a time (500, or 4 MB), each kept whole or
-        not at all: `{ids, added, replaced, precedents}`."""
+        not at all: `{ids, added, replaced, precedents}`. `approval`, as `record`'s."""
         total: dict[str, Any] = {"ids": [], "added": 0, "replaced": 0, "precedents": 0}
         for batch in batches(plain(list(cases))):
-            done = self._call("record_many", model=model, cases=batch)
+            done = self._call("record_many", model=model, cases=batch, approval=approval)
             total["ids"] += list(done["ids"])
             total["added"] += int(done["added"])
             total["replaced"] += int(done["replaced"])
             total["precedents"] = int(done["precedents"])
         return total
 
-    def grade(self, model: str, precedent_id: str, value: Any, *, output: str | None = None) -> dict[str, Any]:
-        """One output's outcome on a case already recorded (None takes it away)."""
-        done: dict[str, Any] = self._call("grade", model=model, id=precedent_id, value=value, output=output)
+    def grade(
+        self, model: str, precedent_id: str, value: Any, *, output: str | None = None, approval: str | None = None
+    ) -> dict[str, Any]:
+        """One output's outcome on a case already recorded (None takes it away). `approval`: the step of this run
+        whose approval the outcome stands on, which a manifest with `"learn": "approved"` needs: an `ask_approval`
+        of that step the person approved in this run (else E_GRADE_UNAPPROVED)."""
+        done: dict[str, Any] = self._call(
+            "grade", model=model, id=precedent_id, value=value, output=output, approval=approval
+        )
         return done
 
     def forget(self, model: str, precedent_id: str) -> dict[str, Any]:

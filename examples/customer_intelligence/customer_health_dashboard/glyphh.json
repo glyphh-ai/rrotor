@@ -1,0 +1,28 @@
+{
+  "name": "customer_health_dashboard",
+  "version": 1,
+  "description": "The customers' health and renewal risk at a glance inside Claude: the bands, the risk and the revenue at stake, and who to call first",
+  "python": "3.13",
+  "duck": "read",
+  "contract": {
+    "classifications": ["PRESENT"],
+    "purpose": "Show how the customers are doing and which renewals are at risk",
+    "consumes": [
+      "duck:customer_publish/canonical_customers",
+      "duck:customer_health/customer_health",
+      "duck:customer_renewal_risk/renewal_risk"
+    ],
+    "side_effects": "none",
+    "idempotent": true
+  },
+  "functions": {
+    "dashboard": {
+      "writes": false,
+      "ui": "dashboard.html",
+      "description": "The customers' health bands, renewal risk and revenue at stake, and the customers at risk",
+      "inputs": { "type": "object", "additionalProperties": false },
+      "outputs": { "type": "object" }
+    }
+  },
+  "limits": { "seconds": 60, "memory_mb": 256 }
+}

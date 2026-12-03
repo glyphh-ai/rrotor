@@ -1,0 +1,49 @@
+{
+  "name": "customer_revenue",
+  "version": 1,
+  "description": "Each canonical customer's invoiced revenue (US dollars), open pipeline and won deals, from the validated invoices and the CRM's opportunities",
+  "python": "3.13",
+  "duck": "write",
+  "graph": "write",
+  "contract": {
+    "classifications": ["REASON"],
+    "purpose": "Say what each canonical customer is worth: invoiced, in the pipeline, won",
+    "consumes": [
+      "duck:customer_publish/canonical_customers",
+      "duck:customer_resolve/resolution",
+      "duck:customer_validate/invoices",
+      "duck:crm_ingest_opportunities/opportunities"
+    ],
+    "produces": ["duck:customer_revenue/customer_revenue", "graph:revenue"],
+    "side_effects": "internal",
+    "idempotent": true
+  },
+  "datasets": {
+    "customer_revenue": {
+      "key": ["customer_id"],
+      "columns": {
+        "customer_id": "varchar",
+        "invoices": "bigint",
+        "invoiced_usd": "double",
+        "pipeline_usd": "double",
+        "won_usd": "double"
+      },
+      "checks": ["invoiced_usd >= 0", "pipeline_usd >= 0"]
+    }
+  },
+  "functions": {
+    "run": {
+      "writes": true,
+      "description": "Publish each canonical customer's revenue from what is published now",
+      "inputs": { "type": "object" },
+      "outputs": { "type": "object" },
+      "on": [
+        { "published": "duck:customer_publish/canonical_customers" },
+        { "published": "duck:customer_validate/invoices" },
+        { "published": "duck:crm_ingest_opportunities/opportunities" }
+      ],
+      "retry": { "max": 2, "backoff": "PT10S" }
+    }
+  },
+  "limits": { "seconds": 120, "memory_mb": 256 }
+}

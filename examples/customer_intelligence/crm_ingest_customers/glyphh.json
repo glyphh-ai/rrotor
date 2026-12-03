@@ -1,0 +1,40 @@
+{
+  "name": "crm_ingest_customers",
+  "version": 1,
+  "description": "The CRM's customer exports (files/customers/*.csv), read since the last watermark and published as the dataset customers",
+  "python": "3.13",
+  "duck": "write",
+  "contract": {
+    "classifications": ["SOURCE"],
+    "purpose": "Bring the CRM's customer records in as they change, by their CRM id",
+    "produces": ["duck:crm_ingest_customers/customers"],
+    "side_effects": "internal",
+    "idempotent": true
+  },
+  "datasets": {
+    "customers": {
+      "key": ["customer_id"],
+      "columns": {
+        "customer_id": "varchar",
+        "name": "varchar",
+        "website": "varchar",
+        "country": "varchar",
+        "postal_code": "varchar",
+        "phone": "varchar",
+        "updated_at": "varchar"
+      },
+      "checks": ["length(trim(name)) > 0"],
+      "freshness": "P2D"
+    }
+  },
+  "functions": {
+    "run": {
+      "writes": true,
+      "description": "Publish the customer rows changed since the last run; nothing when none changed",
+      "inputs": { "type": "object" },
+      "outputs": { "type": "object" }
+    }
+  },
+  "limits": { "seconds": 120, "memory_mb": 256 },
+  "schedules": [{ "function": "run", "cron": "7 * * * *", "name": "each_hour" }]
+}

@@ -32,6 +32,7 @@ from rrotord.programs import Version
 from rrotord.reviews import Reviews
 from rrotord.runner.record import Run
 from rrotord.scheduler import Scheduler
+from rrotord.triggers import Triggers
 from rrotord.vault import Vault
 
 if TYPE_CHECKING:
@@ -487,6 +488,54 @@ def programs(s: Services) -> list[dict[str, Any]]:
     return [{**p, "state": held.state(p["name"], p["active"] is not None)} for p in s.programs.describe()]
 
 
+FILTERS = ("classification", "consumes", "produces", "q")
+
+
+async def programs_list(s: Services, data: dict[str, Any]) -> dict[str, Any]:
+    """The programs here (`programs`), narrowed by their contracts (docs/specs/semantic-pipelines.md, D12): those
+    of a `classification`, those that say they `consume` or `produce` a dataset, and those whose words answer `q`
+    (BM25 over the graph's program nodes, the best first). Discovery: finding a program grants nothing. A search
+    reads the head's graph: a follower sends one to its head."""
+    asked = {k: data[k] for k in FILTERS if data.get(k) not in (None, "")}
+    for key, value in asked.items():
+        if not isinstance(value, str) or len(value) > 2000:
+            raise BadRequest(f"{key} is text.", code="E_INPUTS")
+    if asked.get("classification", manifests.CLASSIFICATIONS[0]) not in manifests.CLASSIFICATIONS:
+        raise BadRequest(f"classification is one of {', '.join(manifests.CLASSIFICATIONS)}.", code="E_INPUTS")
+    if "q" in asked and forward.follower(s):
+        return await forward.relayed(s, "programs", {"data": asked})
+    found = programs(s)
+    for key, side in (("classification", "classifications"), ("consumes", "consumes"), ("produces", "produces")):
+        if key in asked:
+            found = [p for p in found if p["contract"] is not None and asked[key] in p["contract"][side]]
+    if "q" in asked:
+        ranked = {name: rank for rank, name in enumerate(guarded(s).access.programs(asked["q"]))}
+        found = sorted((p for p in found if p["name"] in ranked), key=lambda p: ranked[p["name"]])
+    return {"programs": found}
+
+
+async def datasets_find(s: Services, data: dict[str, Any]) -> dict[str, Any]:
+    """The catalog's datasets found (docs/specs/semantic-pipelines.md, D12): by `q` (BM25 over their names,
+    descriptions, columns and tags), `kind`, `owner`, `tag` and `classification` (those at most that), each with the
+    programs whose contracts produce and consume it. Discovery: what is found is described, its data still behind the
+    access plan. A query string's classification is read as a number."""
+    said = dict(data)
+    if isinstance(said.get("classification"), str):
+        try:
+            said["classification"] = float(said["classification"])
+        except ValueError:
+            raise BadRequest("classification is a number from 0 to 1.", code="E_INPUTS") from None
+    return await catalog(s, "find", said)
+
+
+async def lineage(s: Services, data: dict[str, Any]) -> dict[str, Any]:
+    """A dataset's lineage (docs/specs/semantic-pipelines.md, D3, D12): `{dataset, direction: up | down, depth}`,
+    the datasets and programs it comes from or that come of it, by `produces`, `consumes` and `derives_from`, each
+    dataset with its version, freshness, quality and last publications. Metadata, as discovery reads it: no row, no
+    grant. Kept in the head's graph: a follower sends the call."""
+    return await catalog(s, "lineage", data)
+
+
 async def app_publish(s: Services, data: dict[str, Any]) -> dict[str, Any]:
     """An app published from Claude (docs/concepts/apps.md): its files and manifest made a version of
     `"kind": "app"`, not activated while an approved version is active (the catalogue activates the one it approves);
@@ -778,6 +827,8 @@ async def graph(s: Services, op: str, data: dict[str, Any]) -> dict[str, Any]:
     done = await s.runner.graph.call(op, data)
     if op in graphs.WRITES and s.audit is not None:
         s.audit.emit(f"graph.{op}", nodes=done["nodes"], edges=done["edges"], outcome={"status": "done", "code": None})
+    if op in graphs.WRITES and s.runner.triggers is not None:  # the functions on {graph: <type>} (triggers.py)
+        s.runner.triggers.written(op, Guard.types(data))
     return guard.graph_after(who, op, data, done) if guard is not None else done
 
 
@@ -847,6 +898,13 @@ async def access_plan(s: Services, op: str, data: dict[str, Any]) -> dict[str, A
         return done
     if op != "check":
         raise BadRequest(f"There is no access operation {op!r}: show, set, check.", code="E_ACCESS")
+    if data.get("action") == policies.CALL:  # {principal, action: call, callee: <program>.<function>, at?}
+        callee = data.get("callee")
+        if not isinstance(callee, str) or not re.match(manifests.CALLEE, callee):
+            raise BadRequest("A check of call names its callee: <program>.<function>.", code="E_ACCESS", status=422)
+        who = policies.asked({**data, "action": "read", "dataset": callee})
+        program, function = callee.split(".")
+        return access.decide_call(who, program, function, policies.at(data.get("at")))
     who, moment = policies.asked(data), policies.at(data.get("at"))
     return access.decide(who, data["action"], data["dataset"], moment)
 
@@ -995,6 +1053,50 @@ async def rules_remove(s: Services, name: str) -> dict[str, Any]:
     if s.audit is not None:
         s.audit.emit("rules.remove", name=name, outcome={"status": "done", "code": None})
     return {"name": name, "removed": done["nodes"] == 1}
+
+
+def triggered(s: Services) -> Triggers:
+    if s.runner.triggers is None:
+        raise Unavailable("This rrotor keeps no trigger queue.", code="E_TRIGGERS")
+    return s.runner.triggers
+
+
+async def hook(s: Services, program: str, function: str, event: Any, body: Any) -> dict[str, Any]:
+    """A hook posted to a function whose `on` has `{hook: true}` (docs/concepts/runs.md, triggers): kept once by its
+    event id, then run from the queue; `{event, program, function, queued}`. The queue is the head's: a follower
+    sends the hook to it. An audit event `trigger.hook`, its refusal too (a full queue, E_QUEUE_FULL)."""
+    if forward.follower(s):
+        args = {"program": program, "function": function, "event": event, "data": body}
+        return await forward.relayed(s, "hook", args)
+    said: dict[str, Any] = {
+        "program": program,
+        "function": function,
+        "event": event if isinstance(event, str) else None,
+    }
+    try:
+        done = triggered(s).hook(program, function, event, body)
+    except RrotorError as err:
+        if s.audit is not None:
+            s.audit.emit("trigger.hook", **said, outcome={"status": "refused", "code": err.code})
+        raise
+    noted(s, "trigger.hook", **said, queued=done["queued"])
+    return done
+
+
+async def runs_dead(s: Services, data: dict[str, Any]) -> dict[str, Any]:
+    """The dead letter: events whose runs failed past their function's retries, or that their chain refused (too
+    deep, a cycle), the newest first; a `program`'s alone when one is named. A follower asks its head."""
+    if forward.follower(s):
+        return await forward.relayed(s, "runs_dead", {"data": data})
+    return {"dead": triggered(s).dead(data.get("program") or None)}
+
+
+async def run_replay(s: Services, data: dict[str, Any]) -> dict[str, Any]:
+    """A dead event run again, from the queue, as a fresh chain: the admin's (the local token's) alone."""
+    admin_only(s, "Replaying a dead event")
+    if forward.follower(s):
+        return await forward.relayed(s, "run_replay", {"data": data})
+    return triggered(s).replay(data.get("id"))
 
 
 def scheduler(s: Services) -> Scheduler:

@@ -16,6 +16,7 @@ from typing import Any, overload
 from rrotor.ada import Ada
 from rrotor.duck import Catalog, Duck
 from rrotor.errors import (
+    CallError,
     CliError,
     DatabaseUndeclared,
     NotJson,
@@ -36,9 +37,11 @@ class RunState:
     approvals: dict[str, bool] = field(default_factory=dict)
     answers: dict[str, Any] = field(default_factory=dict)
     checkpoints: dict[str, Any] = field(default_factory=dict)
+    calls: dict[str, str] = field(default_factory=dict)  # each call's step (ctx.call): the child run rrotor opened
 
     def to_json(self) -> dict[str, Any]:
-        return {"approvals": self.approvals, "answers": self.answers, "checkpoints": self.checkpoints}
+        kept = {"approvals": self.approvals, "answers": self.answers, "checkpoints": self.checkpoints}
+        return kept | ({"calls": self.calls} if self.calls else {})
 
     def record(self, pending: dict[str, str], answer: Any) -> None:
         """Keep a continue's answer where the function reads it: an approval by its step ({"approved": bool}), an
@@ -51,7 +54,8 @@ class RunState:
     @classmethod
     def from_json(cls, data: dict[str, Any] | None) -> RunState:
         data = data or {}
-        return cls(dict(data.get("approvals", {})), dict(data.get("answers", {})), dict(data.get("checkpoints", {})))
+        kept = (dict(data.get(k, {})) for k in ("approvals", "answers", "checkpoints", "calls"))
+        return cls(*kept)
 
 
 def _json_value(value: Any, what: str) -> Any:
@@ -71,6 +75,13 @@ def cli_step(name: str, args: list[str], stdin: str | None) -> str:
     the command, so each command is approved for itself."""
     digest = hashlib.sha256(json.dumps([name, args, stdin]).encode()).hexdigest()[:16]
     return f"cli:{name}:{digest}"
+
+
+def call_step(program: str, function: str, inputs: Any, key: str | None) -> str:
+    """The step (and the checkpoint) of one call of another program's function: the function, and a digest of its
+    inputs and the call's own key, so each call is made once per run."""
+    digest = hashlib.sha256(json.dumps([program, function, inputs, key], sort_keys=True).encode()).hexdigest()[:16]
+    return f"call:{program}.{function}:{digest}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,6 +345,31 @@ class Ctx:
         if not patterns.get("agent"):
             raise CliError(f"The CLI {name!r} is not spoken to as an agent (no agent in its manifest).", "E_CLI_AGENT")
         return Agent(name, approve, self._request, self.checkpoint)
+
+    def call(
+        self, program: str, function: str, inputs: Mapping[str, Any] | None = None, *, key: str | None = None
+    ) -> Any:
+        """Another program's function, run by rrotor as a child run of this one (docs/concepts/runs.md, calls): its
+        Result's data once it is done. It needs `<program>.<function>` in this function's `calls` in glyphh.json and
+        a grant of `call` in the access plan; the child runs as its own program, with its own grants and no more
+        clearance than this run. Once per run, like a checkpoint: the same call (its inputs and `key`) answers what
+        it answered. A child that waits for a person puts this run in waiting with the child's step; the person's
+        answer to this run goes to the child. A child that fails, or a call refused, raises `CallError` with its
+        code (E_CALL_UNDECLARED, E_CALL_DENIED, E_CALL_DEPTH, E_CALL_CYCLE, E_BUDGET, or the child's own)."""
+        given = _json_value(dict(inputs or {}), "A call's inputs")
+        step = call_step(program, function, given, key)
+        if step in self._state.checkpoints:
+            return self._state.checkpoints[step]
+        answer = self._request({"call": {"program": program, "function": function, "inputs": given, "step": step}})
+        status, data = answer.get("status"), answer.get("data")
+        if status == "done":
+            return self.checkpoint(step, lambda: data)
+        if status in ("needs_input", "needs_approval"):
+            waiting = Result(str(status), data, step=answer.get("step"), prompt=answer.get("prompt"))
+            raise Wait(waiting, {"kind": "call", "key": step, "run": str(answer.get("run_id") or "")})
+        failed: dict[str, Any] = data if isinstance(data, dict) else {}
+        why = failed.get("reason") or f"the run ended {status}"
+        raise CallError(f"{program}.{function}: {why}", str(failed.get("code") or "E_CALL"))
 
     def log(self, message: str, **detail: Any) -> None:
         self._sink("log", {"message": str(message), "detail": _json_value(detail, "A log line's detail")})

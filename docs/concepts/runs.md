@@ -29,6 +29,79 @@ stateDiagram-v2
 - **Every call answers a `Result`**, never an exception: a crash is `failed` with the error and the step.
 - **Seconds** are the time a run spent running, not waiting.
 
+## Calls
+
+A program's function calls another program's function with `ctx.call(program, function, inputs, key=None)`. rrotor
+runs the callee as a child run of the caller and answers the child's Result's data.
+
+- **Declared and granted:** the callee must be in the calling function's `calls` in `glyphh.json`
+  (`E_CALL_UNDECLARED`), and the [access plan](access-control.md#calls) must grant `call` on it to
+  `program:<caller>` (`E_CALL_DENIED`). Nothing is allowed by default, and the owner rule does not apply: a program
+  calling itself needs a grant too.
+- **As itself:** the child runs as the callee, with the callee's own manifest, secrets and grants. Its clearance is
+  the caller's run's, so the clearance of a chain is the least along it: a caller with low clearance cannot read
+  through a callee with high clearance.
+- **A chain:** every call carries its chain: a depth, the path of `program.function` entries, and a shared budget.
+  A call past the depth (`RROTOR_CALL_DEPTH`, 4 by default) is refused `E_CALL_DEPTH`. A call of a function already
+  in the path is refused `E_CALL_CYCLE`. The chain's children share a budget of runs (`RROTOR_CALL_RUNS`, 32) and
+  seconds from its first run (`RROTOR_CALL_SECONDS`, 900); once it is spent, a call is refused `E_BUDGET`.
+- **Once per run:** a call is a checkpoint. The same call again (the same callee, inputs and `key`) answers what it
+  answered, and a resumed run never opens a second child.
+- **A child that waits puts its caller in waiting.** The caller's run waits with the child's step and prompt, and
+  only the caller's run is listed in `approvals`. The answer given to the caller goes to the child. The caller's
+  function then runs again and reads how the child stands now. A caller that is cancelled, or that ends, cancels
+  any child that still waits or still runs.
+- **A failure is the caller's to handle:** a refusal, or a child that ends other than `done`, raises `CallError`
+  with its code (the child's own: `E_CANCELLED` for a child cancelled while it ran; `E_CALL` for one cancelled
+  while it waited, or expired).
+- **On the head:** a program that calls runs on the cluster's head, and so do its calls. A run that goes on on a
+  node no longer the head (a waiting run continued after a deposal) has its call refused, `E_NOT_HEAD`.
+- **Seen:** a call is an audit event `run.call` with `by` (the caller's run) and `depth`. A refused call is one too,
+  with its code. Activation writes an edge `calls` from the caller's program node to each callee's, with the
+  functions it calls.
+
+## Triggers
+
+A function runs on events when its `on` names them (in [the manifest](../reference/manifest.md#calls-on-and-retry)):
+
+| `on` | The event | Its id |
+|---|---|---|
+| `{"published": "duck:<program>/<table>"}` | A publication of that dataset was applied (one that was not refused) | `published:<program>/<seq>` |
+| `{"completed": "<program>.<function>"}` | A run of that function ended `done` | `completed:<run_id>` |
+| `{"graph": "<type>"}` | Nodes or edges of that type were written, by a program or a caller | `graph:<uuid>` |
+| `{"hook": true}` | `POST /v1/hooks/<program>/<function>` with `Rrotor-Event-Id` | `hook:<the sender's id>` |
+
+The function is called with `inputs = {"event": {id, kind, subject, ...}}`. A publication adds `dataset`,
+`version`, `seq` and `verdict`; a completion adds `run_id`; a graph write adds `type` and `op`; a hook adds `data`,
+its body.
+
+- **A durable queue:** each event is a row of `/data/triggers/queue.sqlite3` on the head, kept before anything runs.
+  A restart keeps every event: one whose run never began is started, and one whose run ended while rrotor was away
+  is told its end.
+- **At most once:** an event id runs a function at most once. A hook sent twice, or a publication applied again
+  after a crash, adds nothing. Done events are kept, and deduped, for 30 days.
+- **Its cause's chain:** a triggered run carries the chain of the run that caused its event, one deeper, with that
+  run's function in the path. So a loop (a function triggered by its own publication, or A triggering B triggering
+  A) is stopped: its event goes straight to dead letter with `E_CALL_CYCLE` or `E_CALL_DEPTH`, never retried. A
+  triggered run starts a budget of its own.
+- **Bounded:** at most `RROTOR_TRIGGER_CONCURRENCY` triggered runs (4) go at once; the rest wait in the queue and are
+  never dropped. A hook is refused `503 E_QUEUE_FULL` (with `Retry-After`) while `RROTOR_TRIGGER_QUEUE` events
+  (10,000) wait, so its sender keeps it and sends it again. rrotor's own events are always kept.
+- **Retry, then dead letter:** a run that ends other than `done`, or is refused before it runs, goes again after its
+  function's `retry.backoff`, doubled each time, up to `retry.max` times. After that its event is dead letter.
+  `runs_dead` (`GET /v1/dead`) lists dead letter, and `run_replay` (`POST /v1/dead/{id}/replay`, the admin's alone)
+  runs an event again, as a fresh chain with its attempts from zero.
+- **Clearance:** a triggered run reads with the operator's `RROTOR_UNATTENDED_CLEARANCE` (1 by default), and never
+  with more than the run that caused its event.
+- **The head's:** only the cluster's head runs the queue, and only the head adds to it. A run that ends on a
+  follower is not an event, then or when that node leads later, so mark a function whose completion triggers
+  others `"writes": true` and it runs on the head. The queue is the node's own file, never replicated: what a
+  deposed head holds waits there until it leads again, and a triggered run its deposal stopped (`E_HEAD_LOST`)
+  waits again with no attempt spent. What is and is not promised is in
+  [pipelines](../operations/pipelines.md#in-a-cluster).
+- **Seen:** audit events `trigger.hook` (a refused hook too, with its code), `trigger.retry`, `trigger.dead` and
+  `trigger.replay`. A triggered run's `run.call` carries `by`, the run that caused it.
+
 How a program asks (`ctx.ask_approval`, `ctx.needs_input`, `ctx.checkpoint`) is in
 [the SDK reference](../reference/sdk.md); the routes and tools (`POST /v1/runs`, `program_continue`, `GET /v1/approvals`)
 are in [the REST API](../reference/rest-api.md) and [the MCP tools](../reference/mcp-tools.md).

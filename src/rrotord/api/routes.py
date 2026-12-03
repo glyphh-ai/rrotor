@@ -46,6 +46,7 @@ BODY_MAX = 96 * 1024 * 1024  # a bundle in base64, with room
 # Ada's API (docs/concepts/ada.md): every answer says the contract it keeps and the Ada version here
 ADA_HEADERS = {"Glyphh-Contract": str(adas.CONTRACT), "Glyphh-Ada": adas.VERSION}
 DOWNLOADS = {"zip": "application/zip", "sqlite3": "application/vnd.sqlite3"}  # an export's file, by its ending
+EVENT_HEADER = "Rrotor-Event-Id"  # a hook's event id: the same id twice runs its function once
 
 
 Handler = Callable[[web.Request], Awaitable[web.Response]]
@@ -168,8 +169,9 @@ def setup(app: web.Application, s: Services) -> None:
         s.credentials.set(data.get("runtime_id"), data.get("token"))  # type: ignore[arg-type]
         return web.json_response({"runtime_id": s.credentials.runtime_id, "link": "connecting"})
 
-    async def programs(_: web.Request) -> web.Response:
-        return web.json_response({"programs": ops.programs(s)})
+    async def programs(request: web.Request) -> web.Response:
+        """The programs here: `?classification=`, `?consumes=`, `?produces=`, `?q=` narrow them by their contracts."""
+        return web.json_response(await ops.programs_list(s, dict(request.query)))
 
     async def deploy(request: web.Request) -> web.Response:
         return web.json_response(await ops.deploy(s, await body(request)), status=201)
@@ -245,6 +247,16 @@ def setup(app: web.Application, s: Services) -> None:
     async def catalog_list(request: web.Request) -> web.Response:
         """The data catalog's datasets (docs/concepts/data-catalog.md): `?kind=`, `?owner=`, `?tag=`, `?query=`."""
         return web.json_response(await ops.catalog(s, "list", dict(request.query)))
+
+    async def datasets_find(request: web.Request) -> web.Response:
+        """The datasets found: `?q=`, `?kind=`, `?owner=`, `?tag=`, `?classification=` (at most), each with the
+        programs that produce and consume it (docs/concepts/data-catalog.md, discovery)."""
+        return web.json_response(await ops.datasets_find(s, dict(request.query)))
+
+    async def lineage(request: web.Request) -> web.Response:
+        """A dataset's lineage: `?direction=up|down`, `?depth=` (docs/concepts/data-catalog.md, lineage)."""
+        said = {**dict(request.query), "dataset": request.match_info["dataset"]}
+        return web.json_response(await ops.lineage(s, said))
 
     async def catalog_show(request: web.Request) -> web.Response:
         return web.json_response(await ops.catalog(s, "show", {"dataset": request.match_info["dataset"]}))
@@ -388,6 +400,22 @@ def setup(app: web.Application, s: Services) -> None:
     async def approvals(_: web.Request) -> web.Response:
         return web.json_response({"approvals": await ops.approvals(s)})
 
+    async def hook(request: web.Request) -> web.Response:
+        """A hook (docs/concepts/runs.md, triggers): its event id in `Rrotor-Event-Id`, its body any JSON (none: {})."""
+        raw = await request.read()
+        try:
+            sent = json.loads(raw) if raw.strip() else None
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise BadRequest("A hook's body is JSON.", code="E_HOOK") from None
+        m, event = request.match_info, request.headers.get(EVENT_HEADER)
+        return web.json_response(await ops.hook(s, m["program"], m["function"], event, sent), status=202)
+
+    async def runs_dead(request: web.Request) -> web.Response:
+        return web.json_response(await ops.runs_dead(s, dict(request.query)))
+
+    async def run_replay(request: web.Request) -> web.Response:
+        return web.json_response(await ops.run_replay(s, {"id": request.match_info["id"]}))
+
     async def parts_list(_: web.Request) -> web.Response:
         return web.json_response({"parts": Parts.view(s.parts.installed())})
 
@@ -526,6 +554,8 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_get("/v1/duck/{program}", duck_tables)
     app.router.add_post("/v1/duck/{program}/query", duck_query)
     app.router.add_get("/v1/catalog", catalog_list)
+    app.router.add_get("/v1/datasets", datasets_find)
+    app.router.add_get("/v1/lineage/{dataset:.+}", lineage)
     app.router.add_get("/v1/catalog/{dataset:.+}", catalog_show)
     app.router.add_patch("/v1/catalog/{dataset:.+}", catalog_describe)
     app.router.add_get("/v1/access", access_show)
@@ -593,6 +623,9 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_get("/v1/runs/{run_id}", run_status)
     app.router.add_get("/v1/runs/{run_id}/log", run_log)
     app.router.add_get("/v1/approvals", approvals)
+    app.router.add_post("/v1/hooks/{program}/{function}", hook)
+    app.router.add_get("/v1/dead", runs_dead)
+    app.router.add_post("/v1/dead/{id}/replay", run_replay)
     app.router.add_get("/v1/parts", parts_list)
     app.router.add_post("/v1/parts", local_only(s.config.mode, part_install))
     app.router.add_delete("/v1/parts/{name}", local_only(s.config.mode, part_remove))

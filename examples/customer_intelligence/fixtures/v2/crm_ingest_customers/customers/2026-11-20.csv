@@ -1,0 +1,4 @@
+customer_id,name,website,country,postal_code,phone,owner,segment,updated_at
+C001,Acme Corporation,https://www.acme.com,United States,94105,(415) 555-0100,lena,enterprise,2026-11-20 09:00:00
+C012,Massive Dynamic,massivedynamic.com,United States,10010,212-555-0110,ravi,enterprise,2026-11-20 09:01:00
+C013,Pied Piper,piedpiper.com,USA,94025,650-555-0144,dana,smb,2026-11-20 09:02:00

@@ -9,6 +9,7 @@ Running a rrotor of your own.
 | [Self-hosting](../self-hosting/README.md) | The guide: the three packages, the environment, a cluster, logs, the container's privileges, what it reaches, upgrades, backups |
 | [Docker Compose](../self-hosting/compose.md), [Helm](../self-hosting/helm.md), [Terraform](../self-hosting/terraform.md) | Each package, step by step |
 | [The cluster](cluster.md) | How several nodes are one runtime: the head, the log, failover, elected heads |
+| [Pipelines](pipelines.md) | Running, watching, replaying and mending semantic pipelines: recovery after a crash, the size cap, cancelling, every refusal and its audit event, what a cluster promises |
 | [Logs, audit and drains](observability.md) | Log lines, the OpenTelemetry drain, what is never logged |
 | [Upgrades](../self-hosting/README.md#upgrades) | A new image tag; what a cluster does meanwhile |
 | [Backups](../self-hosting/README.md#backups) | `/data` is the whole rrotor; what is in it is in [the data volume](../reference/data-volume.md) |

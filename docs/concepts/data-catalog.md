@@ -35,6 +35,10 @@ It is not the apps' catalogue (`rrotord/catalogue.py`, the review of what is pub
     {"name": "subscription_length", "type": "INTEGER"}
   ],
   "last_access": {"at": "2026-12-02T10:30:00+00:00", "by": "person:coworker@example.com", "action": "read"},
+  "version": 0,
+  "published_at": null,
+  "quality": null,
+  "fresh": null,
   "trusted_engines": ["rrotor's DuckDB (ctx.duck, duck_query)"],
   "raw_access": "its owner alone (ctx.files, its sandbox)"
 }
@@ -49,6 +53,8 @@ It is not the apps' catalogue (`rrotord/catalogue.py`, the review of what is pub
 | `classification` | 0 to 1: the clearance reading it takes ([access control](access-control.md#classification-and-clearance)). 0 until an operator says |
 | `created_at`, `updated_at` | When it was registered and last changed, UTC |
 | `last_access` | `{at, by, action}`: the last access the plan let through, noted at most once a minute for the same principal |
+| `version`, `published_at`, `quality` | A published table's publications counted, the last one's moment and its verdict (`passed`, or `quarantined` when its checks quarantined rows) ([publication](duck.md#publication); [semantic pipelines](../specs/semantic-pipelines.md), D6). `0`, `null` and `null` until its first publication, and for every dataset not published |
+| `fresh` | Whether it is as fresh as its `freshness` in its program's `datasets` says: `true` while its last publication is within that long of now, `false` when it is older or never published, `null` when no `freshness` is said (and for every dataset that is not a program's DuckDB table). `datasets_find` and `catalog_show` answer it |
 | `trusted_engines` | The engines trusted to keep a grant on it: rrotor's DuckDB for `duck` and `file`, the graph for `graph`, Ada for `ada`, none for `sqlite` |
 | `raw_access` | Who may read it raw: its owner alone for `duck`, `file` and `sqlite`; nobody for `graph` and `ada`, which are rrotor's |
 
@@ -70,6 +76,36 @@ manifest names, and every caller the gate lets in:
 
 In a program's tests, `rrotor.testing.FakeCatalog([...])` is the catalog a test says there is.
 
+## Discovery
+
+`GET /v1/datasets` and `datasets_find` `{q?, kind?, owner?, tag?, classification?}` find datasets: `q` searches
+their names, descriptions, columns and tags (the graph's own search, by words; 50 at most), `classification` keeps
+those classified at most that. Each is answered as `catalog_list` answers it, with `produced_by` and `consumed_by`:
+the programs whose [contracts](../reference/manifest.md#contract) say they make it and read it. `programs_list`
+finds programs the same way ([the graph](graph.md#rrotors-own-nodes)).
+
+Discovery grants nothing. What it finds is described; reading the data still takes a grant of the access plan.
+
+## Lineage
+
+`GET /v1/lineage/{dataset}?direction=up|down&depth=` and `lineage` `{dataset, direction?, depth?}` walk the graph
+from a dataset, `depth` datasets away (3 when not said, 10 at most):
+
+- **`up`** (the default): where it comes from. The datasets it `derives_from` (the `uses` of its
+  [publications](duck.md#publication)), the programs that `produce` it (by their contracts, or by publishing it),
+  and the datasets those programs `consume`; and so on from each dataset reached.
+- **`down`**: what comes of it. The datasets that derive from it, the programs that consume it, and the datasets
+  those programs produce.
+
+The answer is `{dataset, direction, depth, nodes, edges}`. Each node is a dataset (`kind`, `owner`,
+`classification`, `version`, `published_at`, `quality`, its last 5 `publications`: each one's key, `seq`,
+`version`, `verdict`, counts, `inputs`, `run` and `at`) or a program (its `classifications`), with its `distance`;
+each edge is `{from, rel, to}`. A dataset not in the graph is 404 `E_DATASET_MISSING`; a `direction` or `depth`
+that is not one, 400 `E_INPUTS`.
+
+Lineage is discovery: metadata the catalog and the graph hold, never a row of any dataset, and it grants nothing.
+On a cluster a follower sends it to its head.
+
 ## Describing a dataset
 
 `PATCH /v1/catalog/{dataset}` and `catalog_describe` `{dataset, description?, tags?, classification?, owner?}` say
@@ -87,10 +123,18 @@ reach: describing a dataset changes who may read it from the next access.
 
 ## Kept
 
-The catalog and the access plan are kept together in a store of their own, `/data/catalog/graph/graph.sqlite3`. It
-is the graph's own engine (nodes of type `dataset`, and full-text search over them), but **not the rrotor's graph**:
-nothing a program or a caller writes to the graph reaches it, and it is in no search of the graph. It is on
-`/data`, so a backup of the volume holds it ([the data volume](../reference/data-volume.md)).
+Each entry is a node of **the rrotor's graph**, of type `dataset`, keyed by the dataset's name and written by rrotor
+(`source: "rrotor"`): `graph_search` and `graph_node` read it like any node, and the edges from program nodes say
+who produces and consumes it ([the graph](graph.md#rrotors-own-nodes)). Only rrotor writes it: a program's or a
+caller's graph write that names the type `dataset` is refused 403 `E_GRAPH_RESERVED`. A dataset a contract names
+before it is made is an empty node, out of the catalog until it is registered; a dataset dropped while a contract
+still names it is left as such an empty node.
+
+The access plan is kept in a store of its own, `/data/catalog/graph/graph.sqlite3`, where an earlier release kept
+the entries too. At the first start of this release rrotor copies them into the graph (each with `version` 0 and
+`published_at` and `quality` null, unless the graph already has one of that name) and leaves them in the store,
+read by nothing, for one release. Both are on `/data`, so a backup of the volume holds them
+([the data volume](../reference/data-volume.md)).
 
 Removing a program removes its own entries (`duck`, `file`, `sqlite`); a graph type and an Ada model it made stay,
 as the data does ([programs](programs.md#build-deploy-and-call)). In a cluster the catalog is the head's: a follower

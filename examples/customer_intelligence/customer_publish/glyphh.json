@@ -1,0 +1,45 @@
+{
+  "name": "customer_publish",
+  "version": 1,
+  "description": "The canonical customers, one row each with the source records it stands for, published under the ruleset customer_canonical and kept in the graph",
+  "python": "3.13",
+  "duck": "write",
+  "graph": "write",
+  "contract": {
+    "classifications": ["PUBLISH"],
+    "purpose": "Publish the canonical customers every consumer reads, and put them and their source records in the graph",
+    "consumes": ["duck:customer_resolve/resolution", "duck:customer_normalize/customers"],
+    "produces": ["duck:customer_publish/canonical_customers", "graph:customer", "graph:source_record", "graph:ruleset"],
+    "side_effects": "internal",
+    "idempotent": true
+  },
+  "datasets": {
+    "canonical_customers": {
+      "key": ["customer_id"],
+      "columns": {
+        "customer_id": "varchar",
+        "name": "varchar",
+        "domain": "varchar",
+        "country": "varchar",
+        "postal": "varchar",
+        "records": "bigint",
+        "crm_ids": "varchar",
+        "erp_ids": "varchar"
+      },
+      "checks": ["records >= 1", "country is not null"],
+      "rules": "ruleset/customer_canonical",
+      "freshness": "P2D"
+    }
+  },
+  "functions": {
+    "run": {
+      "writes": true,
+      "description": "Publish the canonical customers from the latest resolution, tombstoning those it no longer has",
+      "inputs": { "type": "object" },
+      "outputs": { "type": "object" },
+      "on": [{ "published": "duck:customer_resolve/resolution" }],
+      "retry": { "max": 2, "backoff": "PT10S" }
+    }
+  },
+  "limits": { "seconds": 120, "memory_mb": 256 }
+}

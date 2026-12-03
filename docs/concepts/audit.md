@@ -46,4 +46,8 @@ Access to data adds these ([access control](access-control.md)):
 | `agent.data` | A query a program ran as an agent it calls: `agent`, `datasets` (what fed that agent) |
 
 `access.deny` is the plan's refusal of a dataset; `access.denied` (above) is the gate's event for any 401 or 403,
-and a refusal by the plan over the API is both.
+and a refusal by the plan over the API is both. A program's own 403 refused by rrotor outside the plan (its
+`ctx.graph` writing rrotor's own types, `E_GRAPH_RESERVED`; its `ctx.duck` naming a `_rrotor_` table,
+`E_DUCK_DENIED`; a write or a read its manifest does not declare) is an `access.denied` too, with the run, `op`
+(`graph`, `duck`, `ada`) and the code. Every refusal semantic pipelines added, and its event, is listed in
+[pipelines](../operations/pipelines.md#security).

@@ -1,0 +1,52 @@
+{
+  "name": "customer_validate",
+  "version": 1,
+  "description": "The ERP's invoices held by proof (Z3) to the ruleset customer_invoice: a known canonical customer, an approved currency; those that break it quarantined",
+  "python": "3.13",
+  "duck": "write",
+  "graph": "write",
+  "contract": {
+    "classifications": ["VALIDATE"],
+    "purpose": "Validate every invoice against the canonical customers and the currencies the business takes, by proof",
+    "consumes": [
+      "duck:erp_ingest_invoices/invoices",
+      "duck:customer_resolve/resolution",
+      "duck:customer_publish/canonical_customers",
+      "graph:ruleset"
+    ],
+    "produces": ["duck:customer_validate/invoices", "graph:ruleset"],
+    "side_effects": "internal",
+    "idempotent": true
+  },
+  "datasets": {
+    "invoices": {
+      "key": ["invoice_id"],
+      "columns": {
+        "invoice_id": "varchar",
+        "erp_id": "varchar",
+        "customer_id": "varchar",
+        "invoice_date": "date",
+        "currency": "varchar",
+        "amount": "double",
+        "customer_known": "boolean",
+        "currency_approved": "boolean",
+        "verdict": "varchar"
+      },
+      "checks": ["customer_known", "currency_approved"]
+    }
+  },
+  "functions": {
+    "run": {
+      "writes": true,
+      "description": "Validate every invoice and publish them, those that break a rule quarantined",
+      "inputs": { "type": "object" },
+      "outputs": { "type": "object" },
+      "on": [
+        { "published": "duck:customer_publish/canonical_customers" },
+        { "published": "duck:erp_ingest_invoices/invoices" }
+      ],
+      "retry": { "max": 2, "backoff": "PT10S" }
+    }
+  },
+  "limits": { "seconds": 120, "memory_mb": 256 }
+}

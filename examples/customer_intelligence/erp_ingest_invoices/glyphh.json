@@ -1,0 +1,53 @@
+{
+  "name": "erp_ingest_invoices",
+  "version": 1,
+  "description": "The ERP's customer master and invoices (files/customers/*.csv, files/invoices/*.csv), read since their watermarks and published as customers and invoices",
+  "python": "3.13",
+  "duck": "write",
+  "contract": {
+    "classifications": ["SOURCE"],
+    "purpose": "Bring the ERP's customers and what it invoiced them in as they change, by the ERP's own numbers",
+    "produces": ["duck:erp_ingest_invoices/customers", "duck:erp_ingest_invoices/invoices"],
+    "side_effects": "internal",
+    "idempotent": true
+  },
+  "datasets": {
+    "customers": {
+      "key": ["erp_id"],
+      "columns": {
+        "erp_id": "varchar",
+        "legal_name": "varchar",
+        "email": "varchar",
+        "country_code": "varchar",
+        "zip": "varchar",
+        "phone": "varchar",
+        "updated_at": "varchar"
+      },
+      "checks": ["length(trim(legal_name)) > 0"],
+      "freshness": "P2D"
+    },
+    "invoices": {
+      "key": ["invoice_id"],
+      "columns": {
+        "invoice_id": "varchar",
+        "erp_id": "varchar",
+        "invoice_date": "date",
+        "currency": "varchar",
+        "amount": "double",
+        "updated_at": "varchar"
+      },
+      "checks": ["regexp_full_match(currency, '[A-Z]{3}')", "amount >= 0", "erp_id is not null"],
+      "freshness": "P2D"
+    }
+  },
+  "functions": {
+    "run": {
+      "writes": true,
+      "description": "Publish the ERP's customer and invoice rows changed since the last run; nothing when none changed",
+      "inputs": { "type": "object" },
+      "outputs": { "type": "object" }
+    }
+  },
+  "limits": { "seconds": 120, "memory_mb": 256 },
+  "schedules": [{ "function": "run", "cron": "11 * * * *", "name": "each_hour" }]
+}

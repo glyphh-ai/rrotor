@@ -1,0 +1,47 @@
+{
+  "name": "customer_normalize",
+  "version": 1,
+  "description": "The CRM's and the ERP's customer records in one shape: names, domains, countries, postal codes and phones written one way",
+  "python": "3.13",
+  "duck": "write",
+  "contract": {
+    "classifications": ["TRANSFORM"],
+    "purpose": "Put every source's customer records in one shape, so that records of one customer can be matched",
+    "consumes": ["duck:crm_ingest_customers/customers", "duck:erp_ingest_invoices/customers"],
+    "produces": ["duck:customer_normalize/customers"],
+    "side_effects": "internal",
+    "idempotent": true
+  },
+  "datasets": {
+    "customers": {
+      "key": ["source_id"],
+      "columns": {
+        "source_id": "varchar",
+        "source": "varchar",
+        "source_key": "varchar",
+        "name": "varchar",
+        "name_norm": "varchar",
+        "domain": "varchar",
+        "country": "varchar",
+        "postal": "varchar",
+        "phone": "varchar",
+        "updated_at": "varchar"
+      },
+      "checks": ["country is not null", "length(name_norm) > 0", "source in ('crm', 'erp')"]
+    }
+  },
+  "functions": {
+    "run": {
+      "writes": true,
+      "description": "Publish every source customer record, normalized",
+      "inputs": { "type": "object" },
+      "outputs": { "type": "object" },
+      "on": [
+        { "published": "duck:crm_ingest_customers/customers" },
+        { "published": "duck:erp_ingest_invoices/customers" }
+      ],
+      "retry": { "max": 2, "backoff": "PT10S" }
+    }
+  },
+  "limits": { "seconds": 120, "memory_mb": 256 }
+}

@@ -39,8 +39,8 @@ from pathlib import Path
 from typing import Any
 
 from rrotord import reason as reasons
-from rrotord.errors import BadRequest, NotFound
-from rrotord.manifest import NAME
+from rrotord.errors import BadRequest, Forbidden, NotFound
+from rrotord.manifest import NAME, RESERVED_TYPES
 
 KIND = re.compile(NAME)  # a node's type and an edge's relation
 PROP = re.compile(r"^[A-Za-z_][A-Za-z0-9_ .-]{0,62}$")  # a property a `nodes` filter may name
@@ -57,6 +57,9 @@ WAYS = (("src", "dst"), ("dst", "src"))  # an edge followed out of a node, and i
 WRITES = frozenset({"upsert", "delete"})
 OPS = WRITES | {"search", "node", "nodes", "neighbours", "schema", "reason"}
 RULESET = "ruleset"  # the type of a node whose props hold `vars` and `rules` (rrotord/reason.py)
+# What rrotor alone writes (docs/concepts/graph.md, rrotor's own nodes): the programs, the datasets and their links
+PROGRAM, DATASET, PUBLICATION = "program", "dataset", "publication"
+RESERVED_RELS = frozenset({"produces", "consumes", "derives_from", "calls", "validates", "presents", "supersedes"})
 
 SCHEMA = """
 create table if not exists nodes (
@@ -102,6 +105,19 @@ OWN_EDGES = (
 
 def refused(message: str) -> BadRequest:
     return BadRequest(message, code="E_GRAPH")
+
+
+def reserved(a: dict[str, Any]) -> None:
+    """A write from a program or a caller that names one of rrotor's own types (program, dataset, publication) or
+    relations (produces, consumes...): refused, 403 `E_GRAPH_RESERVED`. rrotor writes them itself, as `rrotor`."""
+    nodes = a["nodes"] if isinstance(a.get("nodes"), list) else []
+    edges = [e for e in a["edges"] if isinstance(e, dict)] if isinstance(a.get("edges"), list) else []
+    ends = [*nodes, *(e.get(end) for e in edges for end in ("from", "to"))]
+    types = {n.get("type") for n in ends if isinstance(n, dict)} & RESERVED_TYPES
+    rels = {e.get("rel") for e in edges} & RESERVED_RELS
+    if types or rels:
+        named = ", ".join(sorted(str(t) for t in types | rels))
+        raise Forbidden(f"{named}: rrotor's own to write in the graph.", code="E_GRAPH_RESERVED")
 
 
 def kind(value: Any, what: str) -> str:
@@ -305,6 +321,30 @@ class Graph:
             for edge in edges:
                 self._link(db, edge, source, at)
         return {"nodes": len(nodes), "edges": len(edges)}
+
+    def rewire(self, node: dict[str, Any], edges: list[dict[str, Any]], rels: Iterable[str], source: str) -> None:
+        """A node written with its edges out of it by `rels` replaced by `edges`, in one transaction: rrotor's own
+        program nodes and what they produce and consume (rrotord/policy.py)."""
+        at, rels = self._stamp(), sorted(rels)
+        with self._write() as db:
+            self._put(db, node, source, at)
+            here = self._id(db, ref(node))
+            db.execute(f"delete from edges where src = ? and rel in ({marks(rels)})", (here, *rels))  # noqa: S608
+            for edge in edges:
+                self._link(db, edge, source, at)
+
+    def prune(self, type: str, keys: Iterable[str]) -> int:
+        """The nodes of a type, of these keys, that are empty (no props, made only as an edge's end) and have no edge
+        left: deleted. Answers how many."""
+        gone = 0
+        with self._write() as db:
+            for key in keys:
+                gone += db.execute(
+                    "delete from nodes where type = ? and key = ? and props = '{}' and not exists (select 1 from edges "
+                    "where src = nodes.id or dst = nodes.id)",
+                    (type, key),
+                ).rowcount
+        return gone
 
     def delete(self, nodes: Any = None, edges: Any = None) -> dict[str, Any]:
         """Nodes removed (with their edges and chunks) and edges removed; one not there is not counted."""
@@ -548,7 +588,10 @@ class Graph:
 
     def do(self, op: str, a: dict[str, Any], source: str = "") -> dict[str, Any]:
         """One operation by its name, its arguments as the API, an MCP tool or a program's ctx.graph sent them; a
-        write is marked with `source`, the program that made it (none: Claude, or a caller of the API)."""
+        write is marked with `source`, the program that made it (none: Claude, or a caller of the API); one that names
+        rrotor's own types or relations is refused (`reserved`)."""
+        if op in WRITES:
+            reserved(a)
         match op:
             case "upsert":
                 return self.upsert(a.get("nodes"), a.get("edges"), source)

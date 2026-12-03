@@ -1,0 +1,189 @@
+{"stage": 1, "id": "O01", "answered": true, "answer": 11, "score": 1.0}
+{"stage": 1, "id": "O02", "answered": true, "answer": ["Ghost Row Ltd"], "score": 1.0}
+{"stage": 1, "id": "O03", "answered": true, "answer": ["INV-1013"], "score": 0.5}
+{"stage": 1, "id": "O04", "answered": true, "answer": {"INV-1013": "currency"}, "score": 0.3333333333333333}
+{"stage": 1, "id": "O05", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O06", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O07", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O08", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O09", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O10", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O11", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O12", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O13", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O14", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O15", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O16", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O17", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O18", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O19", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O20", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O21", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O22", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O23", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O24", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O25", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O26", "answered": false, "answer": null, "score": 0.0}
+{"stage": 1, "id": "O27", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O01", "answered": true, "answer": 11, "score": 1.0}
+{"stage": 2, "id": "O02", "answered": true, "answer": ["Ghost Row Ltd"], "score": 1.0}
+{"stage": 2, "id": "O03", "answered": true, "answer": ["INV-1013"], "score": 0.5}
+{"stage": 2, "id": "O04", "answered": true, "answer": {"INV-1013": "currency"}, "score": 0.3333333333333333}
+{"stage": 2, "id": "O05", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O06", "answered": true, "answer": ["CA", "DE", "FR", "GB", "US"], "score": 1.0}
+{"stage": 2, "id": "O07", "answered": true, "answer": ["C001", "C003", "C005", "C006", "C007", "C008", "C010", "C011"], "score": 1.0}
+{"stage": 2, "id": "O08", "answered": true, "answer": ["acme.com", "globex.de", "hooli.com", "initech.com", "soylent.fr"], "score": 1.0}
+{"stage": 2, "id": "O09", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O10", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O11", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O12", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O13", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O14", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O15", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O16", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O17", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O18", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O19", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O20", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O21", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O22", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O23", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O24", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O25", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O26", "answered": false, "answer": null, "score": 0.0}
+{"stage": 2, "id": "O27", "answered": false, "answer": null, "score": 0.0}
+{"stage": 3, "id": "O01", "answered": true, "answer": 11, "score": 1.0}
+{"stage": 3, "id": "O02", "answered": true, "answer": ["Ghost Row Ltd"], "score": 1.0}
+{"stage": 3, "id": "O03", "answered": true, "answer": ["INV-1013"], "score": 0.5}
+{"stage": 3, "id": "O04", "answered": true, "answer": {"INV-1013": "currency"}, "score": 0.3333333333333333}
+{"stage": 3, "id": "O05", "answered": false, "answer": null, "score": 0.0}
+{"stage": 3, "id": "O06", "answered": true, "answer": ["CA", "DE", "FR", "GB", "US"], "score": 1.0}
+{"stage": 3, "id": "O07", "answered": true, "answer": ["C001", "C003", "C005", "C006", "C007", "C008", "C010", "C011"], "score": 1.0}
+{"stage": 3, "id": "O08", "answered": true, "answer": ["acme.com", "globex.de", "hooli.com", "initech.com", "soylent.fr"], "score": 1.0}
+{"stage": 3, "id": "O09", "answered": true, "answer": 16, "score": 0.0}
+{"stage": 3, "id": "O10", "answered": true, "answer": [["C001", "E100"], ["C002", "E101"], ["C003", "E102"], ["C007", "C008", "E106"], ["C009", "E107"]], "score": 0.8750000000000001}
+{"stage": 3, "id": "O11", "answered": true, "answer": false, "score": 1.0}
+{"stage": 3, "id": "O12", "answered": true, "answer": false, "score": 0.0}
+{"stage": 3, "id": "O13", "answered": true, "answer": ["E103", "E104", "E105", "E108", "E109", "E110"], "score": 0.8}
+{"stage": 3, "id": "O14", "answered": false, "answer": null, "score": 0.0}
+{"stage": 3, "id": "O15", "answered": true, "answer": ["C007", "C008", "E106"], "score": 1.0}
+{"stage": 3, "id": "O16", "answered": false, "answer": null, "score": 0.0}
+{"stage": 3, "id": "O17", "answered": false, "answer": null, "score": 0.0}
+{"stage": 3, "id": "O18", "answered": false, "answer": null, "score": 0.0}
+{"stage": 3, "id": "O19", "answered": false, "answer": null, "score": 0.0}
+{"stage": 3, "id": "O20", "answered": false, "answer": null, "score": 0.0}
+{"stage": 3, "id": "O21", "answered": false, "answer": null, "score": 0.0}
+{"stage": 3, "id": "O22", "answered": false, "answer": null, "score": 0.0}
+{"stage": 3, "id": "O23", "answered": false, "answer": null, "score": 0.0}
+{"stage": 3, "id": "O24", "answered": false, "answer": null, "score": 0.0}
+{"stage": 3, "id": "O25", "answered": false, "answer": null, "score": 0.0}
+{"stage": 3, "id": "O26", "answered": false, "answer": null, "score": 0.0}
+{"stage": 3, "id": "O27", "answered": false, "answer": null, "score": 0.0}
+{"stage": 4, "id": "O01", "answered": true, "answer": 11, "score": 1.0}
+{"stage": 4, "id": "O02", "answered": true, "answer": ["Ghost Row Ltd"], "score": 1.0}
+{"stage": 4, "id": "O03", "answered": true, "answer": ["INV-1013", "INV-1014", "INV-1015"], "score": 1.0}
+{"stage": 4, "id": "O04", "answered": true, "answer": {"INV-1013": "currency", "INV-1014": "unknown_customer", "INV-1015": "currency"}, "score": 1.0}
+{"stage": 4, "id": "O05", "answered": false, "answer": null, "score": 0.0}
+{"stage": 4, "id": "O06", "answered": true, "answer": ["CA", "DE", "FR", "GB", "US"], "score": 1.0}
+{"stage": 4, "id": "O07", "answered": true, "answer": ["C001", "C003", "C005", "C006", "C007", "C008", "C010", "C011"], "score": 1.0}
+{"stage": 4, "id": "O08", "answered": true, "answer": ["acme.com", "globex.de", "hooli.com", "initech.com", "soylent.fr"], "score": 1.0}
+{"stage": 4, "id": "O09", "answered": true, "answer": 16, "score": 0.0}
+{"stage": 4, "id": "O10", "answered": true, "answer": [["C001", "E100"], ["C002", "E101"], ["C003", "E102"], ["C007", "C008", "E106"], ["C009", "E107"]], "score": 0.8750000000000001}
+{"stage": 4, "id": "O11", "answered": true, "answer": false, "score": 1.0}
+{"stage": 4, "id": "O12", "answered": true, "answer": false, "score": 0.0}
+{"stage": 4, "id": "O13", "answered": true, "answer": ["E103", "E104", "E105", "E108", "E109", "E110"], "score": 0.8}
+{"stage": 4, "id": "O14", "answered": false, "answer": null, "score": 0.0}
+{"stage": 4, "id": "O15", "answered": true, "answer": ["C007", "C008", "E106"], "score": 1.0}
+{"stage": 4, "id": "O16", "answered": true, "answer": "C007", "score": 1.0}
+{"stage": 4, "id": "O17", "answered": false, "answer": null, "score": 0.0}
+{"stage": 4, "id": "O18", "answered": false, "answer": null, "score": 0.0}
+{"stage": 4, "id": "O19", "answered": false, "answer": null, "score": 0.0}
+{"stage": 4, "id": "O20", "answered": false, "answer": null, "score": 0.0}
+{"stage": 4, "id": "O21", "answered": false, "answer": null, "score": 0.0}
+{"stage": 4, "id": "O22", "answered": false, "answer": null, "score": 0.0}
+{"stage": 4, "id": "O23", "answered": false, "answer": null, "score": 0.0}
+{"stage": 4, "id": "O24", "answered": false, "answer": null, "score": 0.0}
+{"stage": 4, "id": "O25", "answered": false, "answer": null, "score": 0.0}
+{"stage": 4, "id": "O26", "answered": false, "answer": null, "score": 0.0}
+{"stage": 4, "id": "O27", "answered": false, "answer": null, "score": 0.0}
+{"stage": 5, "id": "O01", "answered": true, "answer": 11, "score": 1.0}
+{"stage": 5, "id": "O02", "answered": true, "answer": ["Ghost Row Ltd"], "score": 1.0}
+{"stage": 5, "id": "O03", "answered": true, "answer": ["INV-1013", "INV-1014", "INV-1015"], "score": 1.0}
+{"stage": 5, "id": "O04", "answered": true, "answer": {"INV-1013": "currency", "INV-1014": "unknown_customer", "INV-1015": "currency"}, "score": 1.0}
+{"stage": 5, "id": "O05", "answered": true, "answer": 113250.0, "score": 1.0}
+{"stage": 5, "id": "O06", "answered": true, "answer": ["CA", "DE", "FR", "GB", "US"], "score": 1.0}
+{"stage": 5, "id": "O07", "answered": true, "answer": ["C001", "C003", "C005", "C006", "C007", "C008", "C010", "C011"], "score": 1.0}
+{"stage": 5, "id": "O08", "answered": true, "answer": ["acme.com", "globex.de", "hooli.com", "initech.com", "soylent.fr"], "score": 1.0}
+{"stage": 5, "id": "O09", "answered": true, "answer": 16, "score": 0.0}
+{"stage": 5, "id": "O10", "answered": true, "answer": [["C001", "E100"], ["C002", "E101"], ["C003", "E102"], ["C007", "C008", "E106"], ["C009", "E107"]], "score": 0.8750000000000001}
+{"stage": 5, "id": "O11", "answered": true, "answer": false, "score": 1.0}
+{"stage": 5, "id": "O12", "answered": true, "answer": false, "score": 0.0}
+{"stage": 5, "id": "O13", "answered": true, "answer": ["E103", "E104", "E105", "E108", "E109", "E110"], "score": 0.8}
+{"stage": 5, "id": "O14", "answered": true, "answer": ["C004", "C005", "C006", "C010", "C011"], "score": 0.7499999999999999}
+{"stage": 5, "id": "O15", "answered": true, "answer": ["C007", "C008", "E106"], "score": 1.0}
+{"stage": 5, "id": "O16", "answered": true, "answer": "C007", "score": 1.0}
+{"stage": 5, "id": "O17", "answered": true, "answer": 24500.0, "score": 1.0}
+{"stage": 5, "id": "O18", "answered": true, "answer": {"C001": 24500.0, "C002": 8640.0, "C003": 4200.0, "C004": 0.0, "C005": 0.0, "C006": 0.0, "C007": 22000.0, "C009": 3240.0, "C010": 0.0, "C011": 0.0, "E103": 7620.0, "E104": 30000.0, "E105": 1500.0, "E108": 3650.0, "E109": 900.0, "E110": 7000.0}, "score": 0.75}
+{"stage": 5, "id": "O19", "answered": true, "answer": "E104", "score": 0.0}
+{"stage": 5, "id": "O20", "answered": true, "answer": 23000.0, "score": 1.0}
+{"stage": 5, "id": "O21", "answered": true, "answer": ["C006", "C011"], "score": 1.0}
+{"stage": 5, "id": "O22", "answered": true, "answer": 10, "score": 1.0}
+{"stage": 5, "id": "O23", "answered": true, "answer": {"C006": {"open_cases": 3, "urgent_cases": 2, "utilization": 0.3}, "C011": {"open_cases": 1, "urgent_cases": 1, "utilization": 0.3333}}, "score": 1.0}
+{"stage": 5, "id": "O24", "answered": true, "answer": 28700.0, "score": 1.0}
+{"stage": 5, "id": "O25", "answered": false, "answer": null, "score": 0.0}
+{"stage": 5, "id": "O26", "answered": false, "answer": null, "score": 0.0}
+{"stage": 5, "id": "O27", "answered": true, "answer": ["crm_customers", "erp_customers", "product_consumption", "support_cases"], "score": 1.0}
+{"stage": 6, "id": "O01", "answered": true, "answer": 11, "score": 1.0}
+{"stage": 6, "id": "O02", "answered": true, "answer": ["Ghost Row Ltd"], "score": 1.0}
+{"stage": 6, "id": "O03", "answered": true, "answer": ["INV-1013", "INV-1014", "INV-1015"], "score": 1.0}
+{"stage": 6, "id": "O04", "answered": true, "answer": {"INV-1013": "currency", "INV-1014": "unknown_customer", "INV-1015": "currency"}, "score": 1.0}
+{"stage": 6, "id": "O05", "answered": true, "answer": 113250.0, "score": 1.0}
+{"stage": 6, "id": "O06", "answered": true, "answer": ["CA", "DE", "FR", "GB", "US"], "score": 1.0}
+{"stage": 6, "id": "O07", "answered": true, "answer": ["C001", "C003", "C005", "C006", "C007", "C008", "C010", "C011"], "score": 1.0}
+{"stage": 6, "id": "O08", "answered": true, "answer": ["acme.com", "globex.de", "hooli.com", "initech.com", "soylent.fr"], "score": 1.0}
+{"stage": 6, "id": "O09", "answered": true, "answer": 14, "score": 1.0}
+{"stage": 6, "id": "O10", "answered": true, "answer": [["C001", "E100"], ["C002", "E101"], ["C003", "E102"], ["C004", "E103"], ["C005", "E104"], ["C007", "C008", "E106"], ["C009", "E107"]], "score": 1.0}
+{"stage": 6, "id": "O11", "answered": true, "answer": false, "score": 1.0}
+{"stage": 6, "id": "O12", "answered": true, "answer": true, "score": 1.0}
+{"stage": 6, "id": "O13", "answered": true, "answer": ["E105", "E108", "E109", "E110"], "score": 1.0}
+{"stage": 6, "id": "O14", "answered": true, "answer": ["C006", "C010", "C011"], "score": 1.0}
+{"stage": 6, "id": "O15", "answered": true, "answer": ["C007", "C008", "E106"], "score": 1.0}
+{"stage": 6, "id": "O16", "answered": true, "answer": "C007", "score": 1.0}
+{"stage": 6, "id": "O17", "answered": true, "answer": 24500.0, "score": 1.0}
+{"stage": 6, "id": "O18", "answered": true, "answer": {"C001": 24500.0, "C002": 8640.0, "C003": 4200.0, "C004": 7620.0, "C005": 30000.0, "C006": 0.0, "C007": 22000.0, "C009": 3240.0, "C010": 0.0, "C011": 0.0, "E105": 1500.0, "E108": 3650.0, "E109": 900.0, "E110": 7000.0}, "score": 1.0}
+{"stage": 6, "id": "O19", "answered": true, "answer": "C005", "score": 1.0}
+{"stage": 6, "id": "O20", "answered": true, "answer": 23000.0, "score": 1.0}
+{"stage": 6, "id": "O21", "answered": true, "answer": ["C006", "C011"], "score": 1.0}
+{"stage": 6, "id": "O22", "answered": true, "answer": 10, "score": 1.0}
+{"stage": 6, "id": "O23", "answered": true, "answer": {"C006": {"open_cases": 3, "urgent_cases": 2, "utilization": 0.3}, "C011": {"open_cases": 1, "urgent_cases": 1, "utilization": 0.3333}}, "score": 1.0}
+{"stage": 6, "id": "O24", "answered": true, "answer": 28700.0, "score": 1.0}
+{"stage": 6, "id": "O25", "answered": false, "answer": null, "score": 0.0}
+{"stage": 6, "id": "O26", "answered": false, "answer": null, "score": 0.0}
+{"stage": 6, "id": "O27", "answered": true, "answer": ["crm_customers", "erp_customers", "product_consumption", "support_cases"], "score": 1.0}
+{"stage": 7, "id": "O01", "answered": true, "answer": 11, "score": 1.0}
+{"stage": 7, "id": "O02", "answered": true, "answer": ["Ghost Row Ltd"], "score": 1.0}
+{"stage": 7, "id": "O03", "answered": true, "answer": ["INV-1013", "INV-1014", "INV-1015"], "score": 1.0}
+{"stage": 7, "id": "O04", "answered": true, "answer": {"INV-1013": "currency", "INV-1014": "unknown_customer", "INV-1015": "currency"}, "score": 1.0}
+{"stage": 7, "id": "O05", "answered": true, "answer": 113250.0, "score": 1.0}
+{"stage": 7, "id": "O06", "answered": true, "answer": ["CA", "DE", "FR", "GB", "US"], "score": 1.0}
+{"stage": 7, "id": "O07", "answered": true, "answer": ["C001", "C003", "C005", "C006", "C007", "C008", "C010", "C011"], "score": 1.0}
+{"stage": 7, "id": "O08", "answered": true, "answer": ["acme.com", "globex.de", "hooli.com", "initech.com", "soylent.fr"], "score": 1.0}
+{"stage": 7, "id": "O09", "answered": true, "answer": 14, "score": 1.0}
+{"stage": 7, "id": "O10", "answered": true, "answer": [["C001", "E100"], ["C002", "E101"], ["C003", "E102"], ["C004", "E103"], ["C005", "E104"], ["C007", "C008", "E106"], ["C009", "E107"]], "score": 1.0}
+{"stage": 7, "id": "O11", "answered": true, "answer": false, "score": 1.0}
+{"stage": 7, "id": "O12", "answered": true, "answer": true, "score": 1.0}
+{"stage": 7, "id": "O13", "answered": true, "answer": ["E105", "E108", "E109", "E110"], "score": 1.0}
+{"stage": 7, "id": "O14", "answered": true, "answer": ["C006", "C010", "C011"], "score": 1.0}
+{"stage": 7, "id": "O15", "answered": true, "answer": ["C007", "C008", "E106"], "score": 1.0}
+{"stage": 7, "id": "O16", "answered": true, "answer": "C007", "score": 1.0}
+{"stage": 7, "id": "O17", "answered": true, "answer": 24500.0, "score": 1.0}
+{"stage": 7, "id": "O18", "answered": true, "answer": {"C001": 24500.0, "C002": 8640.0, "C003": 4200.0, "C004": 7620.0, "C005": 30000.0, "C006": 0.0, "C007": 22000.0, "C009": 3240.0, "C010": 0.0, "C011": 0.0, "E105": 1500.0, "E108": 3650.0, "E109": 900.0, "E110": 7000.0}, "score": 1.0}
+{"stage": 7, "id": "O19", "answered": true, "answer": "C005", "score": 1.0}
+{"stage": 7, "id": "O20", "answered": true, "answer": 23000.0, "score": 1.0}
+{"stage": 7, "id": "O21", "answered": true, "answer": ["C006", "C011"], "score": 1.0}
+{"stage": 7, "id": "O22", "answered": true, "answer": 10, "score": 1.0}
+{"stage": 7, "id": "O23", "answered": true, "answer": {"C006": {"open_cases": 3, "urgent_cases": 2, "utilization": 0.3}, "C011": {"open_cases": 1, "urgent_cases": 1, "utilization": 0.3333}}, "score": 1.0}
+{"stage": 7, "id": "O24", "answered": true, "answer": 28700.0, "score": 1.0}
+{"stage": 7, "id": "O25", "answered": true, "answer": ["C002", "C004", "C005", "C007", "E109"], "score": 1.0}
+{"stage": 7, "id": "O26", "answered": true, "answer": 5500.0, "score": 1.0}
+{"stage": 7, "id": "O27", "answered": true, "answer": ["crm_customers", "erp_customers", "product_consumption", "support_cases"], "score": 1.0}

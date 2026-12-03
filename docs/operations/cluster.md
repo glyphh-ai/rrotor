@@ -112,7 +112,7 @@ write to the head.
   replicates; so does every call of a program that declares `secrets`, which only the head's vault holds
   ([secrets](../concepts/secrets.md): node-local, a follower refuses to set one), and of one that names the graph, Ada or DuckDB, which only the
   head keeps ([the graph](../concepts/graph.md), [Ada models](../concepts/ada.md), [DuckDB](../concepts/duck.md)). The data catalog
-  and the access plan are the head's too, in a store of their own (`catalog/`): a follower sends the API's DuckDB,
+  (in the graph) and the access plan (in a store of its own, `catalog/`) are the head's too: a follower sends the API's DuckDB,
   catalog and access calls to the head, as it sends the graph's and Ada's, and a node made head has its own, empty
   ([the data catalog](../concepts/data-catalog.md), [access control](../concepts/access-control.md)). A follower runs a `false` function of a program
   without data, secrets, the graph, Ada or DuckDB itself, with `/files` mounted read-only

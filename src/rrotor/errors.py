@@ -149,6 +149,16 @@ class DuckError(ProgramError):
         return cls('This program reads with DuckDB: writing needs "duck": "write" in glyphh.json.', "E_DUCK_READONLY")
 
 
+class CallError(ProgramError):
+    """`ctx.call` refused or failed: a function the manifest's `calls` does not name (E_CALL_UNDECLARED), no grant
+    of `call` (E_CALL_DENIED), a chain too deep (E_CALL_DEPTH), a function already in it (E_CALL_CYCLE), its budget
+    spent (E_BUDGET), or the child run's own failure, with its code."""
+
+    def __init__(self, message: str, code: str = "E_CALL") -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class NotJson(ProgramError):
     """A checkpoint's value or a Result's data that JSON cannot carry."""
 

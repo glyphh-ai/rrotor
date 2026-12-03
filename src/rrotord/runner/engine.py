@@ -55,7 +55,7 @@ import shutil
 import time
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from opentelemetry.trace import Span
@@ -85,7 +85,13 @@ from rrotord.sandbox import bwrap
 from rrotord.sandbox.probe import Layers
 from rrotord.vault import Vault
 
+if TYPE_CHECKING:
+    from rrotord.triggers import Triggers
+
 log = logging.getLogger("rrotor.runner")
+# a chain of calls (docs/concepts/runs.md, calls): how deep it goes, and the runs and seconds its children share
+CALL_DEPTH, CALL_RUNS, CALL_SECONDS = 4, 32, 900.0
+CALL = "call"  # a child run's origin, and the step a refused call fails at
 GRACE = 15.0  # past a run's seconds before its worker is killed (the worker stops itself first)
 END_WAIT = 35.0
 WAIT_LIMIT = 15 * 60.0
@@ -123,6 +129,15 @@ def about(run: Run) -> dict[str, Any]:
     return {"run_id": run.id, "program": run.program, "version": run.version, "function": run.function}
 
 
+def graded(op: str, args: dict[str, Any]) -> bool:
+    """Whether a call of Ada gives a case its outcome, what a model learns from (docs/concepts/ada.md, approved
+    learning): a grade, or a record with its outcome."""
+    if op == "grade":
+        return True
+    cases = [args] if op == "record" else list(args.get("cases") or []) if op == "record_many" else []
+    return any(isinstance(c, dict) and (c.get("outcome") is not None or bool(c.get("outcomes"))) for c in cases)
+
+
 def outcome(run: Run) -> dict[str, Any]:
     """How a call ended, for its audit event: the status, and a failure's code (never the Result's data)."""
     data = (run.result or {}).get("data")
@@ -154,7 +169,13 @@ class Runner:
         ada: Ada | None = None,
         address: str = "",
         guard: Guard | None = None,
+        call_depth: int = CALL_DEPTH,
+        call_runs: int = CALL_RUNS,
+        call_seconds: float = CALL_SECONDS,
     ) -> None:
+        self.call_depth, self.call_runs, self.call_seconds = call_depth, call_runs, call_seconds
+        self.spent: dict[str, int] = {}  # each chain's children so far, by the chain's id (its budget of runs)
+        self.triggers: Triggers | None = None  # the queue of events a run's end, a publication or a write adds to
         self.ada = ada  # the Ada models this rrotor keeps (rrotord/ada.py); none: it keeps none
         # the door every access to data passes (rrotord/guard.py): the catalog, the access plan, DuckDB; none: no
         # plan is kept, and no DuckDB
@@ -173,6 +194,7 @@ class Runner:
         self.workers: dict[str, Worker] = {}
         self.current: dict[str, Run] = {}  # each run with a worker, as the runner holds it now (a continue reloads it)
         self.stopping: dict[str, dict[str, Any]] = {}  # runs stopped from outside, with the Result they end with
+        self.cancelling: set[str] = set()  # runs cancelled while running: a worker still starting is told when it is
         self._locks: dict[str, asyncio.Lock] = {}
 
     def _lock(self, run_id: str) -> asyncio.Lock:
@@ -208,17 +230,24 @@ class Runner:
         run_id: str | None = None,
         clearance: float = 1.0,
         folders: Any = None,
+        chain: dict[str, Any] | None = None,
+        by: str | None = None,
     ) -> Run:
         """A run opened and its first Result; the call is an audit event either way (`refused` with its code when it
         never became a run). `folders`: the machine's folders the run is given (rrotord/folders.py); the call is
-        refused whole when the program's manifest takes none or the rrotor's owner does not offer one of them."""
+        refused whole when the program's manifest takes none or the rrotor's owner does not offer one of them.
+        `chain` and `by`: the chain a called or triggered run is part of, and the run that called it or caused its
+        event (docs/concepts/runs.md, calls), in its audit event too."""
+        linked = {"by": by, "depth": chain["depth"]} if chain is not None else {}
         try:
-            run = await self._call(program, function, inputs, version, caller, origin, run_id, clearance, folders)
+            run = await self._call(
+                program, function, inputs, version, caller, origin, run_id, clearance, folders, chain, by
+            )
         except RrotorError as err:
             asked = {"program": program, "version": version, "function": function, "run_id": run_id}
-            self._audit("run.call", **asked, outcome={"status": "refused", "code": err.code})
+            self._audit("run.call", **asked, **linked, outcome={"status": "refused", "code": err.code})
             raise
-        self._audit("run.call", **about(run), outcome=outcome(run), seconds=round(run.seconds, 3))
+        self._audit("run.call", **about(run), **linked, outcome=outcome(run), seconds=round(run.seconds, 3))
         return run
 
     async def _call(
@@ -232,6 +261,8 @@ class Runner:
         run_id: str | None,
         clearance: float,
         folders: Any = None,
+        chain: dict[str, Any] | None = None,
+        by: str | None = None,
     ) -> Run:
         if not self.layers.ready:
             raise Unavailable(
@@ -249,6 +280,7 @@ class Runner:
             run_id or new_id(self.node()), program, found.version, found.commit_sha, function, inputs, caller, origin
         )
         run.clearance, run.subject, run.folders = clearance, clis.subject_of(current().actor), given
+        run.chain, run.by = chain, by
         self.records.save(run)
         self.records.log(run.id, {"event": "called", "function": function, "caller": caller, "version": found.version})
         with logs.bind(**about(run)):
@@ -527,6 +559,9 @@ class Runner:
             run = self.get(run_id)
             if run.status not in WAITING:
                 raise Conflict("This run is not waiting for an answer.", code="E_RUN_STATE", run_status=run.status)
+            if (run.pending or {}).get("kind") == CALL:  # it waits on a child it called: the answer is the child's
+                with contextlib.suppress(RrotorError):  # one that ended meanwhile: the caller reads how, run again
+                    await self.resume(str((run.pending or {}).get("run")), answer)
             with logs.bind(**about(run)):
                 self.current[run.id] = run  # what its worker's checkpoints and commands go to from here
                 state = RunState.from_json(run.state)
@@ -560,7 +595,11 @@ class Runner:
         run = self.get(run_id)
         if run.final:
             raise Conflict("This run has ended.", code="E_RUN_STATE", run_status=run.status)
+        if run.status == "running":
+            self.cancelling.add(run_id)  # its worker, if it is still starting, is told once it is there (`_start`)
         worker = self.workers.get(run_id)
+        if self.guard is not None and self.guard.ducks is not None:
+            self.guard.ducks.interrupt(run_id)  # its DuckDB statement in flight stops, uncommitted (rrotord/duck.py)
         if run.status == "running" and worker is not None:
             await worker.send("cancel")  # the call in progress answers `cancelled`, then ends
         async with self._lock(run_id):
@@ -685,7 +724,7 @@ class Runner:
             sqlite="sqlite" in manifest.databases,
             clis={name: self._cli_patterns(name) for name in manifest.clis},
             graph=manifest.graph,
-            ada=manifest.ada,
+            ada=manifest.ada_access,
             duck=manifest.duck,
             **self.launcher.paths(mounts),
         )
@@ -746,6 +785,8 @@ class Runner:
         command's step (the worker asked for it), so a program cannot skip one. Answers the command's Result. With
         `agent` in what it asks, a call of a session with the CLI as an agent (`program_agent`)."""
         name, args, stdin = str(ask.get("cli") or ""), ask.get("args"), ask.get("stdin")
+        if isinstance(ask.get("call"), dict):  # ctx.call rides the same request (rrotor/ctx.py)
+            return await self.program_call(run, ask["call"])
         if isinstance(ask.get("agent"), dict):
             return await self.program_agent(run, name, ask["agent"])
         self._count(run, "cli_calls")
@@ -801,6 +842,8 @@ class Runner:
             return self._refused(run, "graph", err)
         if op in WRITES:
             self.records.log(run.id, {"event": "graph", "op": op, **data})
+            if self.triggers is not None:
+                self.triggers.written(op, Guard.types(ask), run)
         return {"status": "done", "data": data}
 
     async def program_ada(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
@@ -811,12 +854,16 @@ class Runner:
         op, given = str(ask.get("ada") or ""), ask.get("args")
         args: dict[str, Any] = dict(given) if isinstance(given, dict) else {}
         self._count(run, "ada_writes" if op in adas.WRITES else "ada_reads")
+        approval = args.pop("approval", None)
         try:
-            access = self.programs.get(run.program, run.version).manifest.ada
+            manifest = self.programs.get(run.program, run.version).manifest
+            access = manifest.ada_access
             if access is None:
                 raise Forbidden(f"{run.program} does not name ada in its glyphh.json.", code="E_ADA_UNDECLARED")
             if op in adas.WRITES and access != "write":
                 raise Forbidden(f'{run.program} asks Ada: recording needs "ada": "write".', code="E_ADA_READONLY")
+            if manifest.ada_learn == "approved" and graded(op, args):
+                self._approved(run, op, approval)
             if self.ada is None:
                 raise Unavailable("This rrotor keeps no Ada models.", code="E_ADA")
             asked = args.get("clearance")
@@ -836,6 +883,125 @@ class Runner:
             self._audit(kind, **about(run), **detail, outcome={"status": "done", "code": None})
         return {"status": "done", "data": data}
 
+    def _approved(self, run: Run, op: str, step: Any) -> None:
+        """An outcome given to a case by a program whose manifest says `"learn": "approved"`: only with `approval`,
+        a step of this run's function whose approval the person gave in this run (an `ask_approval` answered
+        approved); else refused, 403 E_GRADE_UNAPPROVED, and an audit event."""
+        state = RunState.from_json(self.current.get(run.id, run).state)
+        if isinstance(step, str) and state.approvals.get(step) is True:
+            return
+        refusal = {"status": "refused", "code": "E_GRADE_UNAPPROVED"}
+        self._audit(
+            "ada.unapproved", **about(run), op=op, approval=step if isinstance(step, str) else None, outcome=refusal
+        )
+        why = "names no approval" if step is None else f"names the step {step!r}, which this run holds no approval of"
+        raise Forbidden(
+            f'{run.program} learns from approved outcomes alone ("learn": "approved"), and this {op} {why}: ask with '
+            "ctx.ask_approval first and name its step as approval.",
+            code="E_GRADE_UNAPPROVED",
+        )
+
+    # calls (docs/concepts/runs.md, calls; docs/specs/semantic-pipelines.md, D9)
+
+    def chain_of(self, run: Run) -> dict[str, Any]:
+        """The chain a run is part of: its own, or one it starts (depth 0, its function alone in the path)."""
+        if run.chain is not None:
+            return run.chain
+        return {"id": run.id, "depth": 0, "path": [f"{run.program}.{run.function}"], "started": run.created_at}
+
+    def chained(self, parent: dict[str, Any], program: str, function: str, budget: str | None = None) -> dict[str, Any]:
+        """The chain a child of `parent` runs in, one deeper with `program.function` in its path; refused (403) past
+        the depth (E_CALL_DEPTH) or for a function already in the path (E_CALL_CYCLE). A call shares its parent's
+        budget (`budget` None): its runs and seconds, counted from the chain's start, refused once spent
+        (E_BUDGET); a triggered run (`budget`, its own id) starts a budget of its own."""
+        callee, depth = f"{program}.{function}", int(parent["depth"]) + 1
+        path = [str(p) for p in parent["path"]]
+        if callee in path:
+            raise Forbidden(
+                f"{callee} is in this chain already ({' → '.join([*path, callee])}): a cycle.", code="E_CALL_CYCLE"
+            )
+        if depth > self.call_depth:
+            raise Forbidden(
+                f"{callee} would be {depth} deep, past this rrotor's {self.call_depth}.", code="E_CALL_DEPTH"
+            )
+        if budget is not None:
+            return {"id": budget, "depth": depth, "path": [*path, callee], "started": now()}
+        spent = self.spent.get(parent["id"], 0) + 1
+        took = (dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(parent["started"])).total_seconds()
+        if spent > self.call_runs or took > self.call_seconds:
+            raise Forbidden(
+                f"This chain's budget is spent: {self.call_runs} runs and {self.call_seconds:g} seconds at most, from "
+                "its first run.",
+                code="E_BUDGET",
+            )
+        self.spent[parent["id"]] = spent
+        return {"id": parent["id"], "depth": depth, "path": [*path, callee], "started": parent["started"]}
+
+    async def program_call(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.call: another program's function, run as a child of this run. It must be in the calling
+        function's `calls` (E_CALL_UNDECLARED), granted by a grant of `call` (E_CALL_DENIED), and fit the chain
+        (E_CALL_DEPTH, E_CALL_CYCLE, E_BUDGET). The child runs as its own program, with its own grants, and with this
+        run's clearance (the least of its chain's); answers the child's Result with its run's id. The same call
+        again (its step: a resumed run asks again) answers the child it opened, as it stands now. Each refusal is an
+        audit event `run.call`."""
+        program, function = str(ask.get("program") or ""), str(ask.get("function") or "")
+        step, inputs = str(ask.get("step") or ""), ask.get("inputs")
+        self._count(run, "calls")
+        held = RunState.from_json(self.current.get(run.id, run).state).calls.get(step)
+        child = self.records.load(held) if held else None
+        if child is not None:
+            return {**dict(child.result or {}), "run_id": child.id}
+        started = False
+        try:
+            manifest = self.programs.get(run.program, run.version).manifest
+            if f"{program}.{function}" not in manifest.functions[run.function].calls:
+                raise Forbidden(
+                    f"{run.program}.{run.function} does not name {program}.{function} in its calls in glyphh.json.",
+                    code="E_CALL_UNDECLARED",
+                )
+            if self.guard is None:
+                raise Forbidden("This rrotor keeps no access plan, so no call is granted.", code="E_CALL_DENIED")
+            self._on_head(run, "A call")
+            self.guard.need_call(self._who(run), program, function)
+            chain = self.chained(self.chain_of(run), program, function)
+            child_id = new_id(self.node())
+            self._remember(run, step, child_id)
+            started = True  # from here a refusal is the child call's own, audited by `call`
+            child = await self.call(
+                program=program,
+                function=function,
+                inputs=inputs if isinstance(inputs, dict) else {},
+                caller=f"program:{run.program}",
+                origin=CALL,
+                run_id=child_id,
+                clearance=run.clearance,
+                chain=chain,
+                by=run.id,
+            )
+        except RrotorError as err:
+            if not started:
+                asked = {"program": program, "version": None, "function": function, "run_id": None, "by": run.id}
+                self._audit("run.call", **asked, outcome={"status": "refused", "code": err.code})
+            return failed(CALL, err.code, err.message)
+        self.records.log(run.id, {"event": "call", "callee": f"{program}.{function}", "run_id": child.id})
+        return {**dict(child.result or {}), "run_id": child.id}
+
+    def _remember(self, run: Run, step: str, child: str) -> None:
+        """A call's child kept in its caller's state, by the call's step, before the child starts."""
+        run = self.current.get(run.id, run)
+        state = RunState.from_json(run.state)
+        state.calls[step] = child
+        run.state = state.to_json()
+        self.records.save(run)
+
+    async def _end_children(self, run: Run) -> None:
+        """The children a run called that still wait, cancelled with it."""
+        for child in RunState.from_json(run.state).calls.values():
+            found = self.records.load(child)
+            if found is not None and not found.final:
+                with contextlib.suppress(RrotorError):
+                    await self.cancel(child)
+
     def _who(self, run: Run, agent: str | None = None) -> Principal:
         """The principal a run's access is for: its program, or an agent the program asks on behalf of; with the
         clearance the run was called with."""
@@ -843,10 +1009,24 @@ class Runner:
             return Principal("agent", agent, run.clearance, via=run.program)
         return Principal("program", run.program, run.clearance)
 
+    def _on_head(self, run: Run, what: str) -> None:
+        """What only the cluster's head does (a call, a write of DuckDB), refused on a follower: a run that went on
+        here after its node was deposed (a waiting run continued) would act on what is no longer the head's."""
+        if self.readonly():
+            raise Unavailable(
+                f"{what} is the cluster's head's, and this node is a follower now: call {run.program} again.",
+                code="E_NOT_HEAD",
+            )
+
     def _refused(self, run: Run, what: str, err: RrotorError) -> dict[str, Any]:
-        """A refusal as the program's Result; one the access plan made is counted among the run's facts."""
+        """A refusal as the program's Result; one the access plan made is counted among the run's facts. A 403 is
+        an audit event, `access.denied`, unless it was one already (the access plan's `access.deny`, an unapproved
+        grade's `ada.unapproved`)."""
         if err.code == "E_ACCESS_DENIED":
             self._count(run, "access_denied")
+        elif err.status == 403 and err.code != "E_GRADE_UNAPPROVED":
+            refusal = {"status": "refused", "code": err.code}
+            self._audit("access.denied", **about(run), op=what, reason=err.message, outcome=refusal)
         return failed(what, err.code, err.message)
 
     async def program_duck(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
@@ -868,9 +1048,17 @@ class Runner:
                 raise Unavailable("This rrotor keeps no DuckDB.", code="E_DUCK")
             if agent is not None and agent not in manifest.clis:
                 raise Forbidden(f"{run.program} does not name the CLI {agent} in its clis.", code="E_CLI_UNDECLARED")
-            data = await self.guard.duck(self._who(run, agent), run.program, op, ask)
+            if write:
+                self._on_head(run, "A write of DuckDB")
+            data = await self.guard.duck(self._who(run, agent), run.program, op, ask, manifest.datasets, run.id)
         except RrotorError as err:
+            if isinstance(err.detail.get("publication"), dict):
+                self._published(run, err.detail["publication"])
             return self._refused(run, "duck", err)
+        if op == "publish":
+            if ask.get("final"):
+                self._published(run, data)
+            return {"status": "done", "data": data}
         if write:
             detail = {"op": op, **{k: v for k, v in data.items() if k in ("table", "statements", "rows")}}
             self.records.log(run.id, {"event": "duck", **detail})
@@ -882,6 +1070,26 @@ class Runner:
             self.records.log(run.id, {"event": "agent_data", "agent": agent, "datasets": fed})
             self._audit("agent.data", **about(run), agent=agent, datasets=fed, outcome={"status": "done", "code": None})
         return {"status": "done", "data": data}
+
+    def _published(self, run: Run, done: dict[str, Any]) -> None:
+        """A publication's end, noted: a line in the run's log, audit events (`duck.publish`, `duck.quarantine` when
+        rows were quarantined, `duck.publish_refused`) with its counts and never its rows, and the run's facts."""
+        said = ("table", "verdict", "rows_in", "merged", "quarantined", "deleted", "repeated")
+        detail = {k: done.get(k) for k in said}  # the run's own version is the program's: the dataset's is apart
+        detail.update(publication=done.get("id"), seq=done.get("seq"), dataset_version=done.get("version"))
+        self.records.log(run.id, {"event": "publish", **detail})
+        if done.get("repeated"):
+            return
+        if done["verdict"] == "refused":
+            self._count(run, "publications_refused")
+            refusal = {"status": "refused", "code": done["refusal"]["code"]}
+            self._audit("duck.publish_refused", **about(run), **detail, refusal=done["refusal"], outcome=refusal)
+            return
+        self._count(run, "publications")
+        self._count(run, "rows_quarantined", done["quarantined"])
+        self._audit("duck.publish", **about(run), **detail, outcome={"status": "done", "code": None})
+        if done["quarantined"]:
+            self._audit("duck.quarantine", **about(run), **detail, outcome={"status": "done", "code": None})
 
     async def program_catalog(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
         """A program's ctx.catalog: the data catalog, read. Answers a Result: `done` with what it holds."""
@@ -921,6 +1129,8 @@ class Runner:
             readonly=mounts.readonly,
             **start,
         )
+        if run.id in self.cancelling:  # cancelled while its worker started: the worker keeps it, and stops at once
+            await worker.send("cancel")
         await self._await_result(run, worker, found)
 
     async def _await_result(self, run: Run, worker: Worker, found: Version) -> None:
@@ -972,9 +1182,14 @@ class Runner:
     async def _finish(self, run: Run, result: dict[str, Any]) -> None:
         self.workers.pop(run.id, None)
         self.current.pop(run.id, None)
+        self.cancelling.discard(run.id)
         hidden = self.hidden.pop(run.id, None)
         await self.proxy.close(run.id)
         await self._close_sessions(run)
+        await self._end_children(run)
+        if self.guard is not None and self.guard.ducks is not None:  # what it has in flight, and stages left
+            self.guard.ducks.release(run.id)
+        self.spent.pop(run.id, None)  # a chain that began here: its budget with it
         if (self.records.folder(run.id) / WORK).is_dir():  # a CLI's run: only it has a working folder
             result = self._cli_ended(run, result, hidden or [])
         result = await self._judged(run, result)
@@ -991,6 +1206,8 @@ class Runner:
         self._audit("run.end", **about(run), outcome=outcome(run), seconds=round(run.seconds, 3), payload=payload)
         if self.telemetry is not None:
             self.telemetry.ended(run.program, run.function, run.status, run.seconds)
+        if self.triggers is not None:
+            self.triggers.ended(run)  # its event's end, and the events of those on its completion
         await self._tell(run)
 
     def _count(self, run: Run, what: str, many: int = 1) -> None:
@@ -1010,7 +1227,7 @@ class Runner:
             found = self.programs.get(run.program, run.version)
             manifest, lines = found.manifest, self.records.lines(run.id, LOG_READ)
             limit, named = self._seconds(run, found), len(manifest.clis)
-            access = (manifest.graph, manifest.ada, manifest.duck)
+            access = (manifest.graph, manifest.ada_access, manifest.duck)
             facts = observed(result["status"], run.seconds, limit, access, named, asked, lines)
             verdict = await asyncio.to_thread(self.rules.judge, run.program, facts)
         except Exception:
@@ -1102,7 +1319,7 @@ class Runner:
                 "asked_at": r.waiting_since,
             }
             for r in self.records.all()
-            if r.status == "needs_approval"
+            if r.status == "needs_approval" and r.origin != CALL  # a called run's approval waits on its caller's run
         ]
 
     async def stop_writing(self, code: str, reason: str) -> list[str]:
@@ -1131,4 +1348,4 @@ class Runner:
         if self.ada is not None:
             self.ada.close()
         if self.guard is not None:
-            self.guard.access.graph.close()
+            self.guard.access.store.close()

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from aiohttp import web
 
 from rrotord import VERSION, applets
+from rrotord import manifest as manifests
 from rrotord.api import ops, panel
 from rrotord.api.gate import viewer_roles
 from rrotord.audit import current
@@ -108,8 +109,8 @@ def _obj(properties: dict[str, Any], required: list[str] | None = None) -> dict[
     return {"type": "object", "properties": properties, "required": required or [], "additionalProperties": False}
 
 
-async def programs_list(s: Services, _: dict[str, Any]) -> dict[str, Any]:
-    return {"programs": ops.programs(s)}
+async def programs_list(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.programs_list(s, args)
 
 
 async def program_call(s: Services, args: dict[str, Any]) -> dict[str, Any]:
@@ -464,6 +465,42 @@ GRAPH_TOOLS: tuple[Tool, ...] = (
         "One dataset of the data catalog, whole, by its name (duck:sales/orders).",
         _obj({"dataset": {"type": "string"}}, ["dataset"]),
         lambda s, a: ops.catalog(s, "show", a),
+        True,
+    ),
+    Tool(
+        "datasets_find",
+        "Find datasets of the data catalog: search by q (names, descriptions, columns, tags), narrow by kind, "
+        "owner, tag or classification (those at most that). Each is answered as catalog_list answers it, with "
+        "produced_by and consumed_by: the programs whose contracts say they make it and read it. Finding a "
+        "dataset grants nothing: reading its data stays with the access plan.",
+        _obj(
+            {
+                "q": {"type": "string"},
+                "kind": {"type": "string", "enum": ["duck", "file", "sqlite", "graph", "ada"]},
+                "owner": {"type": "string"},
+                "tag": {"type": "string"},
+                "classification": {"type": "number", "minimum": 0, "maximum": 1},
+            }
+        ),
+        lambda s, a: ops.datasets_find(s, a),
+        True,
+    ),
+    Tool(
+        "lineage",
+        "A dataset's lineage: up, where it comes from (the datasets it derives from, the programs that produce it "
+        "and what those consume); down, what comes of it (the datasets that derive from it, the programs that "
+        "consume it and what those produce); depth datasets away (3 when not said, at most 10). Each dataset with "
+        "its version (its publications), published_at, quality (its last publication's verdict) and its last "
+        "publications. Metadata only: no rows, and finding grants nothing.",
+        _obj(
+            {
+                "dataset": {"type": "string"},
+                "direction": {"type": "string", "enum": ["up", "down"]},
+                "depth": {"type": "integer", "minimum": 1, "maximum": 10},
+            },
+            ["dataset"],
+        ),
+        lambda s, a: ops.lineage(s, a),
         True,
     ),
     Tool(
@@ -830,9 +867,19 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "programs_list",
         "The programs here: each one's versions, the active one, its functions (ui: the page a function is shown "
-        "in, as the tool <program>__<function>) and its state: active, pending (deployed, waiting for the admin), "
-        "revoked or inactive.",
-        _obj({}),
+        "in, as the tool <program>__<function>), its contract (classifications, purpose, the datasets it consumes "
+        "and produces, side_effects, idempotent; null when it says none) and its state: active, pending (deployed, "
+        "waiting for the admin), revoked or inactive. Narrow by classification, by a dataset it consumes or "
+        "produces (duck:<program>/<table>, graph:<type>...), or search by q (its description, purpose and "
+        "functions, the best first). Finding a program grants nothing.",
+        _obj(
+            {
+                "classification": {"type": "string", "enum": list(manifests.CLASSIFICATIONS)},
+                "consumes": {"type": "string"},
+                "produces": {"type": "string"},
+                "q": {"type": "string"},
+            }
+        ),
         programs_list,
         True,
     ),
@@ -1024,6 +1071,21 @@ TOOLS: tuple[Tool, ...] = (
         schedule_pause,
     ),
     Tool("schedule_resume", "Resume a paused schedule.", SCHEDULE_ARGS, schedule_resume),
+    Tool(
+        "runs_dead",
+        "The dead letter: events (a dataset published, a function done, a graph type written, a hook) whose "
+        "triggered runs failed past their function's retries, or that their chain refused (E_CALL_DEPTH, "
+        "E_CALL_CYCLE): each with its id, event, function, attempts, last run and code; newest first.",
+        _obj({"program": {"type": "string"}}),
+        lambda s, a: ops.runs_dead(s, a),
+        True,
+    ),
+    Tool(
+        "run_replay",
+        "Run a dead event again (its id, as runs_dead lists it), from the queue, as a fresh chain. The admin's alone.",
+        _obj({"id": {"type": "integer"}}, ["id"]),
+        lambda s, a: ops.run_replay(s, a),
+    ),
     Tool(
         "clis_list",
         "The command-line tools here: each one's version, command, install, allowed argument patterns, the "

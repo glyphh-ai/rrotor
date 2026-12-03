@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Customers</title>
+<style>
+  :root { color-scheme: dark; --bg: #0b0b0d; --panel: #15151a; --line: #26262e; --text: #f2f2f4; --label: #a3a3ad; --accent: #8b7bff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
+  .sub { color: var(--label); margin-bottom: 16px; }
+  input { width: 100%; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; }
+  table { width: 100%; border-collapse: collapse; margin-top: 14px; }
+  th { text-align: left; color: var(--label); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+  td { padding: 9px 6px; border-bottom: 1px solid var(--line); }
+  tr.row { cursor: pointer; } tr.row:hover td { background: var(--panel); }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); }
+  .healthy, .low { color: #7ee2a8; } .watch, .medium { color: #f5c96a; } .at_risk, .high { color: #ff8a8a; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-top: 14px; }
+  .label { color: var(--label); font-size: 12px; }
+  a { color: var(--accent); cursor: pointer; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<h1>Customers</h1>
+<div class="sub">Canonical customers, resolved from the CRM and the ERP. Select one to see where it came from.</div>
+<input id="q" placeholder="Search by name or domain">
+<div id="out"></div>
+<script>
+const out = document.getElementById("out");
+const esc = (v) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const money = (v) => v == null ? "" : "$" + Number(v).toLocaleString("en-US", { maximumFractionDigits: 0 });
+const pill = (v) => v ? `<span class="pill ${esc(v)}">${esc(v).replace("_", " ")}</span>` : "";
+const dataOf = (r) => (r && r.data) || r || {};
+
+function list(d) {
+  const rows = (d.customers || []).map((c) => `<tr class="row" data-id="${esc(c.customer_id)}">
+    <td>${esc(c.name)}<div class="label">${esc(c.domain)}</div></td><td>${esc(c.country)}</td>
+    <td>${esc(c.records)}</td><td>${pill(c.band)}</td><td>${pill(c.risk)}</td><td class="num">${money(c.invoiced_usd)}</td></tr>`);
+  out.innerHTML = `<table><tr><th>Customer</th><th>Country</th><th>Records</th><th>Health</th><th>Renewal risk</th><th class="num">Invoiced</th></tr>${rows.join("")}</table>
+    <div class="label" style="margin-top:8px">${esc(d.count)} customers</div>`;
+  out.querySelectorAll("tr.row").forEach((tr) => tr.onclick = () => show({ customer_id: tr.dataset.id }));
+}
+
+function one(d) {
+  const c = d.customer, h = d.health || {}, r = d.revenue || {}, k = d.risk || {};
+  const sources = (d.sources || []).map((s) => `<tr><td>${esc(s.source_id)}</td><td>${esc(s.name)}</td><td>${esc(s.domain)}</td><td>${esc(s.country)}</td><td>${esc(s.postal)}</td></tr>`);
+  out.innerHTML = `<p><a id="back">All customers</a></p>
+    <div class="card"><h1>${esc(c.name)}</h1><div class="label">${esc(c.customer_id)} · ${esc(c.domain)} · ${esc(c.country)}</div></div>
+    <div class="card"><div class="label">Health</div>${pill(h.band)} score ${esc(h.score)} · ${esc(h.open_cases)} open cases · ${h.utilization == null ? "no seat data" : Math.round(h.utilization * 100) + "% of seats used"}</div>
+    <div class="card"><div class="label">Renewal risk</div>${pill(k.risk)} ${esc(k.reasons)}</div>
+    <div class="card"><div class="label">Revenue</div>${money(r.invoiced_usd)} invoiced · ${money(r.pipeline_usd)} open pipeline · ${money(r.won_usd)} won</div>
+    <div class="card"><div class="label">Resolved from</div><table><tr><th>Record</th><th>Name</th><th>Domain</th><th>Country</th><th>Postal</th></tr>${sources.join("")}</table></div>`;
+  document.getElementById("back").onclick = () => show({});
+}
+
+const render = (r) => { const d = dataOf(r); d.customer ? one(d) : list(d); };
+async function show(inputs) { try { render(await rrotor.call("explore", inputs)); } catch (e) { out.textContent = e.message; } }
+let timer;
+document.getElementById("q").oninput = (e) => { clearTimeout(timer); timer = setTimeout(() => show({ q: e.target.value }), 250); };
+window.addEventListener("rrotor:result", (e) => render(e.detail));
+if (window.rrotor && rrotor.result) render(rrotor.result);
+</script>
+</body>
+</html>

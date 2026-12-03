@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Customer health</title>
+<style>
+  :root { color-scheme: dark; --bg: #0b0b0d; --panel: #15151a; --line: #26262e; --text: #f2f2f4; --label: #a3a3ad; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
+  .sub, .label { color: var(--label); }
+  .label { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 16px 0; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .big { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .bar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--line); margin-top: 8px; }
+  .healthy, .low { color: #7ee2a8; } .watch, .medium { color: #f5c96a; } .at_risk, .high { color: #ff8a8a; }
+  .bg-healthy { background: #7ee2a8; } .bg-watch { background: #f5c96a; } .bg-at_risk { background: #ff8a8a; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; color: var(--label); font-weight: 500; font-size: 12px; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+  td { padding: 9px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<h1>Customer health</h1>
+<div class="sub">From the published health and renewal risk of every canonical customer.</div>
+<div id="out"></div>
+<script>
+const out = document.getElementById("out");
+const esc = (v) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const money = (v) => "$" + Number(v || 0).toLocaleString("en-US", { maximumFractionDigits: 0 });
+const dataOf = (r) => (r && r.data) || r || {};
+
+function render(r) {
+  const d = dataOf(r), b = d.bands || {}, k = d.risk || {}, s = d.at_stake_usd || {}, n = d.customers || 0;
+  const bar = ["healthy", "watch", "at_risk"].map((x) => `<div class="bg-${x}" style="width:${n ? (100 * (b[x] || 0)) / n : 0}%"></div>`).join("");
+  const tiles = [["Customers", n, ""], ["Healthy", b.healthy, "healthy"], ["Watch", b.watch, "watch"], ["At risk", b.at_risk, "at_risk"]]
+    .map(([t, v, c]) => `<div class="tile"><div class="label">${t}</div><div class="big ${c}">${esc(v ?? 0)}</div></div>`).join("");
+  const risk = ["high", "medium", "low"].map((x) => `<div class="tile"><div class="label">${x} renewal risk</div>
+    <div class="big ${x}">${esc(k[x] ?? 0)}</div><div class="sub">${money(s[x])} at stake</div></div>`).join("");
+  const rows = (d.watch_list || []).map((w) => `<tr><td>${esc(w.name)}</td><td class="${esc(w.risk)}">${esc(w.risk)}</td>
+    <td class="num">${esc(w.score)}</td><td>${esc(w.reasons)}</td><td class="num">${money(w.at_stake_usd)}</td></tr>`).join("");
+  out.innerHTML = `<div class="tiles">${tiles}</div><div class="bar">${bar}</div><div class="tiles">${risk}</div>
+    <div class="label" style="margin:8px 0">Call first</div>
+    <table><tr><th>Customer</th><th>Risk</th><th class="num">Score</th><th>Why</th><th class="num">At stake</th></tr>${rows}</table>`;
+}
+window.addEventListener("rrotor:result", (e) => render(e.detail));
+if (window.rrotor && rrotor.result) render(rrotor.result);
+else if (window.rrotor) rrotor.call("dashboard", {}).then(render).catch((e) => { out.textContent = e.message; });
+</script>
+</body>
+</html>

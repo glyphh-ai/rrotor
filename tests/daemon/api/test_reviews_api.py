@@ -258,7 +258,12 @@ async def test_the_admin_revokes_restores_and_pulls_a_programs_data(api: Api):
     pulled = await (await api.client.post("/v1/programs/other/purge", headers=api.auth())).json()
     assert (pulled["purged"], pulled["graph"]["nodes"], pulled["data"]) == (True, 2, 0)
     schema = await (await api.client.get("/v1/graph", headers=api.auth())).json()
-    assert sorted(t["type"] for t in schema["types"]) == ["note"]  # the API's own write is no program's
+    written = sorted(t["type"] for t in schema["types"] if t["sources"] != ["rrotor"])
+    assert written == ["note"]  # the API's own write is no program's
+    assert {t["type"]: t["sources"] for t in schema["types"] if t["type"] != "note"} == {
+        "dataset": ["rrotor"],  # the catalog's, and the programs' nodes: rrotor's own
+        "program": ["rrotor"],
+    }
 
 
 async def test_revoke_and_restore_over_rest_and_their_refusals(api: Api):

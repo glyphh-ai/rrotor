@@ -9,6 +9,105 @@ has a git tag yet. rrotor is a research project and is before 1.0: a minor versi
 
 ## [Unreleased]
 
+### Added
+
+- **Pipelines hardened** ([semantic pipelines](docs/specs/semantic-pipelines.md), phase 5;
+  [operations](docs/operations/pipelines.md)). A program's DuckDB database holds at most `RROTOR_DUCK_MAX` (10 GB):
+  an `execute`, `load` or publication that would take it past the cap, and grows it, is rolled back before its
+  commit, 507 `E_DUCK_FULL`. A cancel interrupts the run's DuckDB statement or publication in flight (its next call
+  is `E_CANCELLED`), lets go its stages, and reaches the children it called; a child cancelled while it runs gives
+  its caller `E_CANCELLED`. Tested: a process killed at each of seven publication steps and at each trigger-queue
+  step, then restarted; a soak of publications, cross-program reads and triggered runs at once; every refusal
+  semantic pipelines added with its audit event; a schema change seen through lineage two hops down; a follower
+  forwarding calls, hooks and replays.
+- **The customer intelligence reference** ([semantic pipelines](docs/specs/semantic-pipelines.md), phase 4):
+  `examples/customer_intelligence/`, 18 programs with planted fixtures. Five sources publish by watermark; then
+  normalize, resolve (rules, then Ada, then a person's approved review that Ada learns from), publish (tombstones,
+  a Z3 ruleset), validate (each invoice proved), revenue, health and renewal risk, all woken by `on: published`;
+  four applets (explorer, health dashboard, resolution review, pipeline monitor); and
+  `customer_expansion_opportunity`, added last on `completed`, with its own grants. Its chain is seven runs deep:
+  set `RROTOR_CALL_DEPTH=8`. Tests: each program through `rrotor.testing`, and the whole pipeline on the daemon's
+  parts (`tests/daemon/test_customer_intelligence.py`), restarts and a schema change included.
+- **Calls between programs** ([semantic pipelines](docs/specs/semantic-pipelines.md), phase 3, D9):
+  `ctx.call(program, function, inputs, key=)` runs another program's function as a child run, once per run. The
+  callee must be in the function's `calls` (`E_CALL_UNDECLARED`), and the access plan must grant the new action
+  `call` on it to `program:<caller>` (`E_CALL_DENIED`; default deny, no owner rule). The child runs as the callee
+  with its own grants and the caller's clearance. A chain carries a depth (`RROTOR_CALL_DEPTH`, 4, `E_CALL_DEPTH`),
+  its path (a repeat is `E_CALL_CYCLE`) and a shared budget of runs and seconds (`E_BUDGET`). A child that waits
+  puts its caller in waiting, and the caller's answer goes to it. Activation writes a `calls` edge; a calling
+  program runs on the head; `run.call` carries `by` and `depth`. `access_check` checks a grant of call
+  ([docs](docs/concepts/runs.md#calls)).
+- **Triggers** (phase 3, D10): a function's `on` (`published`, `completed`, `graph`, `hook`) runs it from a durable
+  SQLite queue on the head (`/data/triggers/queue.sqlite3`), each event id at most once. Hooks are
+  `POST /v1/hooks/{program}/{function}` with `Rrotor-Event-Id`. A triggered run carries its cause's chain, so a loop
+  is dead letter (`E_CALL_CYCLE`, `E_CALL_DEPTH`). Concurrency is bounded (`RROTOR_TRIGGER_CONCURRENCY`); a full
+  queue refuses a hook 503 `E_QUEUE_FULL` and drops nothing. `retry: {max, backoff}` doubles its ISO 8601 backoff,
+  then dead letter: `runs_dead` (`GET /v1/dead`) and `run_replay` (`POST /v1/dead/{id}/replay`, the admin's). A
+  restart keeps and runs what was queued. Audit events `trigger.hook`, `trigger.retry`, `trigger.dead`,
+  `trigger.replay` ([docs](docs/concepts/runs.md#triggers)).
+- **Unattended clearance**: `RROTOR_UNATTENDED_CLEARANCE` (default 1) is the clearance scheduled and triggered runs
+  read with; a triggered run never reads with more than its cause.
+- **Approved learning** (phase 3, D11): `"ada": {"access": "write", "learn": "approved"}` refuses a grade, or a
+  record with an outcome, `E_GRADE_UNAPPROVED` unless it names `approval="<step>"`, an `ask_approval` of this run
+  the person approved; audited `ada.unapproved` ([docs](docs/concepts/ada.md#approved-learning)).
+- **Freshness said**: a publication's facts gain `inputs_stale` (inputs older than their own `freshness`), and
+  `datasets_find` and `catalog_show` answer `fresh: true|false|null`.
+- **The SDK's harness**: `Harness(calls=...)` and `h.call_calls`; `FakeAda.approvals`.
+- **Publication** ([semantic pipelines](docs/specs/semantic-pipelines.md), phase 2): `ctx.duck.publish(table,
+  rows, deleted=, watermark=, uses=, replace=, id=)` publishes one of the manifest's `datasets`: the rows staged a
+  batch at a time, then, in one DuckDB transaction of the program's database, checked (`checks` quarantine failing
+  rows to `<table>__quarantine`), proved against the dataset's `rules` (a broken one refuses the whole publication,
+  `E_PUBLISH_REFUSED`), compared with the last published columns (a removed or retyped column without a migration
+  is `E_SCHEMA_INCOMPATIBLE`, naming its consumers), merged by the key, keys soft-deleted (`_deleted_at`),
+  watermarks moved and a row appended to `_rrotor_publications`. The graph and the catalog follow the journal after
+  the commit (each dataset's `version`, `published_at`, `quality`; `publication` nodes; `derives_from` and
+  `produces` edges), replayed at the start for a row not applied. The same `id` twice is one version.
+  `ctx.duck.watermark(source)` reads a watermark. Audit events `duck.publish`, `duck.quarantine`,
+  `duck.publish_refused`; run facts `publications`, `publications_refused`, `rows_quarantined`
+  ([docs](docs/concepts/duck.md#publication)).
+- **Lineage** (`GET /v1/lineage/{dataset}`, MCP `lineage`): where a dataset comes from and what comes of it, by
+  `produces`, `consumes` and `derives_from`, with each dataset's publications. Metadata only
+  ([docs](docs/concepts/data-catalog.md#lineage)).
+- **Contracts and discovery** ([semantic pipelines](docs/specs/semantic-pipelines.md), phase 1): the manifest's
+  optional `contract` (classifications, purpose, the datasets it consumes and produces, side effects, idempotent),
+  `datasets` (a table's key, columns, checks, rules, freshness, evolution; enforced by publication, above) and a function's
+  `outputs` ([docs](docs/reference/manifest.md#contract)), each checked at deploy (`E_MANIFEST`). Each program
+  is a node of the graph, `program/<name>`, with `produces` and `consumes` edges to the datasets its contract names
+  ([docs](docs/concepts/graph.md#rrotors-own-nodes)). `programs_list` narrows by `classification`, `consumes`,
+  `produces` and `q`; `datasets_find` (`GET /v1/datasets`) finds datasets with who produces and consumes them.
+  Discovery grants nothing. Every entry of the catalog says `version`, `published_at` and `quality` (0, null and
+  null until its first publication).
+- **The compounding benchmark** ([`benchmarks/compounding/`](benchmarks/compounding/README.md)): protocol and pass
+  bar committed before any run; the claim fails, as the agent alone with the raw files already answers 95%.
+
+### Changed
+
+- **One graph.** The data catalog's entries are nodes of the rrotor's graph, of type `dataset`, written by rrotor;
+  the access plan keeps its own store. At the first start the entries an earlier release kept beside the plan are
+  copied into the graph and left in the old store for one release. A graph write that names rrotor's own types
+  (`program`, `dataset`, `publication`) or relations (`produces`, `consumes`, ...) is refused 403
+  `E_GRAPH_RESERVED`, so `graph_schema` and `graph_search` now show the `dataset` and `program` nodes too.
+
+### Fixed
+
+- A cancel that came while a run's sandbox was starting was lost and the run ran to its end; it now stops the
+  function as it begins.
+- A run that ended `done` on a follower kept a `completed` event in the follower's own queue, run later if that node
+  led; only the head adds events now.
+- A triggered run stopped by its head's deposal (`E_HEAD_LOST`) spent an attempt and could go to dead letter; its
+  event now waits again with no attempt spent.
+- A program's own `E_GRAPH_RESERVED` and `E_DUCK_DENIED`, and a hook refused `E_QUEUE_FULL`, left no audit event;
+  they are `access.denied` and `trigger.hook` now.
+- A waiting run continued on a node no longer the head could call another program and write DuckDB there; both are
+  refused `E_NOT_HEAD`.
+
+### Migration
+
+- Nothing to do for an existing program. The data catalog moved into the graph (phase 1): its entries are copied
+  at the first start and the old store keeps only the access plan. A program whose DuckDB database is past 10 GB
+  can still read and delete, but its writes that grow it are refused: raise `RROTOR_DUCK_MAX` before upgrading if
+  it needs more. A function whose completion triggers others should say `"writes": true`, so it runs on the head.
+
 ## [0.11.0] - 2026-12-03
 
 Everything merged since 0.10.0. Before this release `pyproject.toml` still said 0.10.0, so the image tag `0.10.0`

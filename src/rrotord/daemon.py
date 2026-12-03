@@ -54,6 +54,7 @@ from rrotord.runner.record import Records
 from rrotord.sandbox.probe import Layers, container_needs, probe
 from rrotord.scheduler import Scheduler
 from rrotord.store import read_json, write_json
+from rrotord.triggers import Triggers
 from rrotord.vault import Vault
 
 log = logging.getLogger("rrotor")
@@ -78,6 +79,7 @@ class Daemon:
     drain: Drain | None = field(init=False)
     cluster: Cluster = field(init=False)
     scheduler: Scheduler = field(init=False)
+    triggers: Triggers = field(init=False)
     catalogue: Catalogue = field(init=False)
     browser: Browser | None = field(init=False)
     session: aiohttp.ClientSession | None = None
@@ -136,6 +138,11 @@ class Daemon:
             self.catalogue,
         )
         graph = Graph(c.data)
+        # the catalog's datasets and the programs are nodes of the one graph; the access plan keeps its own store
+        catalog = Policy(Graph(c.data / "catalog"), graph=graph)
+        catalog.migrate()
+        catalog.follow(programs)
+        guard = Guard(catalog, Duck(c.data, programs.files, programs.data, c.duck_max), self.audit, graph)
         self.runner = Runner(
             programs=programs,
             records=Records(c.data),
@@ -155,16 +162,34 @@ class Daemon:
             address=c.address,
             folders=Folders(c.folders),
             rules=Rules(graph),
-            guard=Guard(
-                Policy(Graph(c.data / "catalog")), Duck(c.data, programs.files, programs.data), self.audit, graph
-            ),
+            guard=guard,
+            call_depth=c.call_depth,
+            call_runs=c.call_runs,
+            call_seconds=float(c.call_seconds),
         )
+        leading = self._leading
+        # the events functions run on, kept on the volume (rrotord/triggers.py); a publication applied is one
+        self.triggers = Triggers(
+            c.data,
+            programs,
+            self.runner,
+            clearance=c.unattended_clearance,
+            concurrency=c.trigger_concurrency,
+            capacity=c.trigger_queue,
+            leading=leading,
+            audit=self.audit,
+        )
+        guard.on_published = self.triggers.published
+        # the publications committed to a program's database that the graph and the catalog do not hold yet: a stop
+        # came between the two (docs/concepts/duck.md, publication)
+        guard.replay()
         self.scheduler = Scheduler(
             programs,
             self.runner,
             c.data,
-            leading=lambda: self.cluster.role == "head" or self.cluster.status == "standalone",
+            leading=leading,
             audit=self.audit,
+            clearance=c.unattended_clearance,
         )
         self.cluster.deposed = self._deposed
         handler.runner = self.runner
@@ -189,6 +214,10 @@ class Daemon:
         )
         if self.drain is not None:
             self._gauges(self.drain)
+
+    def _leading(self) -> bool:
+        """Whether this node fires schedules and runs the trigger queue: the cluster's head, or a standalone node."""
+        return self.cluster.role == "head" or self.cluster.status == "standalone"
 
     def _gauges(self, drain: Drain) -> None:
         """What the drain's metrics watch: the link's state, the cluster's term and each follower's lag."""
@@ -407,6 +436,7 @@ class Daemon:
         for program in await self.install_builtin_programs():
             log.info("built-in program deployed", extra={"program": program})
         await self.runner.recover()
+        self.triggers.recover()  # after the runner's: the events of runs it found running are retried
         for name in await self.retire_builtins():
             log.info("built-in retired: the image no longer carries it", extra={"program": name})
         api = web.AppRunner(make(self.services()), access_log=None)
@@ -419,6 +449,7 @@ class Daemon:
             asyncio.create_task(self._expire()),
             asyncio.create_task(self._usage()),
             asyncio.create_task(self.scheduler.run()),
+            asyncio.create_task(self.triggers.run()),
         ]
         if self.drain is not None:
             tasks.append(asyncio.create_task(self.drain.run()))
@@ -434,6 +465,7 @@ class Daemon:
         await asyncio.gather(*tasks, return_exceptions=True)
         await self.cluster.stop()
         await self.scheduler.stop()
+        await self.triggers.stop()
         await self.runner.shutdown()
         await api.cleanup()
         if self.session is not None:

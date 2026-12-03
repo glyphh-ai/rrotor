@@ -129,6 +129,26 @@ with no more clearance than its run was called with, and a case it records, or a
 made it (a receipt's `author`, a version's `made_by`; from the API, the sign-in's subject, else `api`). What a run
 asked of Ada is among its facts ([the rules](rules.md)): `ada_access`, `ada_reads`, `ada_writes`.
 
+## Approved learning
+
+A model learns from the outcomes its cases are given. A program whose manifest says
+`"ada": {"access": "write", "learn": "approved"}` gives an outcome only with a person's approval: a `grade`, or a
+`record` or `record_many` with a case that has an `outcome` or `outcomes`, must name `approval="<step>"`. The step
+is one of the run's own `ctx.ask_approval` steps, and the person must have answered it approved in this run. One
+that names no approval, or a step this run holds no approved answer for, is refused 403 `E_GRADE_UNAPPROVED`, and
+the refusal is an audit event `ada.unapproved`. A record with no outcome needs no approval. The runner checks the
+run's own state, so a program cannot skip it.
+
+```python
+def start(ctx, inputs):
+    found = ctx.ada.decide("tickets", inputs["case"])
+    if ctx.ask_approval("grade", f"Was {found['outcome']} right for {inputs['ref']}?"):
+        ctx.ada.grade("tickets", inputs["precedent"], found["outcome"], approval="grade")
+    return Result.done(found["outcome"])
+```
+
+`"ada": "write"` (or `{"access": "write"}`, `learn` defaulting to `any`) gives outcomes as before.
+
 **Access.** Each model is a dataset of [the data catalog](data-catalog.md), `ada:<model>`, registered when it is
 made, and a call that names a model passes [the access plan](access-control.md) first, a program's and a caller's
 alike: a read (a decide, a query, a description) or a write. The default for `ada` is `allow`, so nothing changes

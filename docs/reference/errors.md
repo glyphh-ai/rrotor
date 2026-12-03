@@ -36,7 +36,7 @@ without one is a failed run's, or is raised inside a cluster or at start.
 | `E_BUNDLE` | 400 | `bundle` is not a git bundle in base64 |
 | `E_GIT`, `E_SHA` | 422 | git could not fetch; the commit fetched is not the one asked for |
 | `E_COMMIT_MISSING` | 422 | An activation of a commit this rrotor does not hold |
-| `E_MANIFEST` | 422 | `glyphh.json` has an unknown key, a bad value, or names a function `program.py` does not define |
+| `E_MANIFEST` | 422 | `glyphh.json` has an unknown key, a bad value, names a function `program.py` does not define, or has a `contract` or `datasets` that does not fit it ([the manifest](manifest.md#contract)) |
 | `E_VENV`, `E_DEPS` | 422 | The venv could not be made; `requirements.lock` could not be installed |
 | `E_DEPLOY` | 422 | Any other deploy that could not be done |
 | `E_PROGRAM_MISSING`, `E_VERSION_MISSING` | 404 | No such program; no such version |
@@ -67,6 +67,27 @@ without one is a failed run's, or is raised inside a cluster or at start.
 | `E_HOST_UNDECLARED`, `E_HTTP` | failed run | `ctx.http` to a host the manifest does not declare; a request that failed |
 | `E_DATABASE_UNDECLARED` | failed run | `ctx.db` without `"databases": ["sqlite"]` |
 | `E_PART_MISSING` | failed run | A part the manifest needs is not installed |
+
+## Calls and triggers
+
+| Code | Status | When |
+|---|---|---|
+| `E_CALL_UNDECLARED` | in a program | `ctx.call` of a function the calling function's `calls` does not name ([calls](../concepts/runs.md#calls)) |
+| `E_CALL_DENIED` | in a program, 403 | No grant of `call` in the access plan lets this program call it (or no plan is kept), with `decision` |
+| `E_CALL_DEPTH` | in a program, dead letter | The call, or a triggered run, would go past the chain's depth (`RROTOR_CALL_DEPTH`, 4) |
+| `E_CALL_CYCLE` | in a program, dead letter | The function is in the chain's path already: A calls B calls A, or a run triggered by its own event |
+| `E_BUDGET` | in a program | The chain's runs (`RROTOR_CALL_RUNS`) or seconds (`RROTOR_CALL_SECONDS`) are spent |
+| `E_CALL` | in a program | A child that ended other than `done` with no code of its own (cancelled, expired) |
+| `E_HOOK` | 400 | A hook with no event id, one longer than 200 characters or with control characters, a body over 64 KB or not JSON ([triggers](../concepts/runs.md#triggers)) |
+| `E_HOOK_MISSING` | 404 | The function's `on` has no `{hook: true}` |
+| `E_QUEUE_FULL` | 503 | The trigger queue holds `RROTOR_TRIGGER_QUEUE` events: send the hook again later (`Retry-After`) |
+| `E_TRIGGERS` | 503 | No trigger queue is kept here |
+| `E_TRIGGER` | dead letter | An event whose run could not be started for a reason of rrotor's own (logged) |
+| `E_EVENT_MISSING` | 404 | `run_replay` of an id the queue does not hold |
+| `E_EVENT_STATE` | 409 | `run_replay` of an event that is not dead letter |
+
+In a program each refused call is a `CallError` with the code. A dead event keeps the code its last run failed with
+(a failed run's own, or `E_RUN_<STATUS>` for one that ended with none).
 
 ## Secrets, schedules, folders
 
@@ -105,6 +126,7 @@ without one is a failed run's, or is raised inside a cluster or at start.
 |---|---|---|
 | `E_GRAPH` | 400 | A graph call that is misshapen, with why |
 | `E_GRAPH_NODE` | 404 | No such node |
+| `E_GRAPH_RESERVED` | 403 | A write (`upsert` or `delete`, through `ctx.graph` or the API) that names one of rrotor's own types (`program`, `dataset`, `publication`) or relations (`produces`, `consumes`, `derives_from`, `calls`, `validates`, `presents`, `supersedes`) ([the graph](../concepts/graph.md#rrotors-own-nodes)) |
 | `E_GRAPH_UNDECLARED`, `E_GRAPH_READONLY` | in a program | `ctx.graph` without `"graph"`; a write with `"graph": "read"` |
 | `E_REASON` | 400 | A rule or a claim that does not read, naming it |
 | `E_RULES` | 400 | Rules that cannot all hold, or an `on_broken` that is neither `record` nor `fail` |
@@ -118,11 +140,16 @@ without one is a failed run's, or is raised inside a cluster or at start.
 | `E_DUCK_READONLY` | 403 | A statement that writes in a read; a write with `"duck": "read"`; a write of a program's tables by anyone but the program |
 | `E_DUCK_FILE` | 403, 400 | A file that is not a plain file inside the program's own `files/` or data folder (a link, a path that leaves it, one not there), or one named by a caller or an agent; 400 for more than 1,000 files in one call |
 | `E_DUCK_TIMEOUT` | 408 | The statement took more than 60 seconds and was stopped |
+| `E_DUCK_FULL` | 507 | A write (`execute`, `load`, a publication) that would take the program's database past `RROTOR_DUCK_MAX` and grows it: rolled back whole, with `held` and `cap` in bytes; a delete or a drop still goes ([pipelines](../operations/pipelines.md#the-size-cap)) |
+| `E_CANCELLED` | in a program, 409 | A DuckDB call of a run that was cancelled (or ended): its statement interrupted, nothing of it committed, its next refused ([pipelines](../operations/pipelines.md#cancelling)) |
 | `E_DUCK_UNDECLARED` | in a program, 409 | `ctx.duck` without `"duck"`; over the API, a program that does not name `duck` |
+| `E_PUBLISH` | 400 | A publication that is misshapen: a table the manifest's `datasets` does not say, a stage id, a batch, rows, a key deleted, `uses`, a `watermark`, a column a publication does not make, a declared type or a check that is not one SQL expression ([publication](../concepts/duck.md#publication)) |
+| `E_PUBLISH_REFUSED` | 422 | The publication's facts break its dataset's `rules`, or the rules are not in the graph or do not read: nothing merged, no watermark moved, a row of the journal with verdict `refused`, the publication in `publication` |
+| `E_SCHEMA_INCOMPATIBLE` | 422 | A publication that removes or retypes a column of the last published ones, without a migration (`evolution` not `additive`, and the manifest's declared columns changed): its `refusal` names the columns and the consumers the graph knows |
 | `E_ACCESS_DENIED` | 403 | The access plan refused a read or a write of a dataset, with `decision` (`rule`: `default-deny`, `classification`, or the grant whose `when` did not hold) ([access control](../concepts/access-control.md)) |
 | `E_ACCESS` | 422, 400, 503 | A plan, a grant, a `check` or a description that does not read; no such catalog or access operation; no data catalog is kept here |
 | `E_ACCESS_VERSION` | 404 | No such version of the access plan |
-| `E_DATASET_MISSING` | 404 | The catalog has no dataset of that name ([the data catalog](../concepts/data-catalog.md)) |
+| `E_DATASET_MISSING` | 404 | The catalog has no dataset of that name ([the data catalog](../concepts/data-catalog.md)); `lineage` of a dataset not in the graph |
 
 In a program each is a `DuckError` with the code (`ctx.catalog.show` answers `None` for `E_DATASET_MISSING`); a
 refusal by the plan of `ctx.graph` or `ctx.ada` is that call's own error (`GraphError`, `AdaError`) with
@@ -147,6 +174,7 @@ These are the contract's codes, so the `glyphh` SDK raises its typed errors ([Ad
 | `E_ADA` | 400, 503 | A request Ada cannot read; no models are kept here |
 | `E_ADA_KERNEL` | 500 | Anything else the kernel raised |
 | `E_ADA_UNDECLARED`, `E_ADA_READONLY` | in a program | `ctx.ada` without `"ada"`; a write with `"ada": "read"` |
+| `E_GRADE_UNAPPROVED` | in a program | Under `"learn": "approved"`, a grade or a record with an outcome that names no `approval`, or a step this run holds no approved answer for ([approved learning](../concepts/ada.md#approved-learning)) |
 
 ## Apps and the browser
 
@@ -177,7 +205,7 @@ These are the contract's codes, so the `glyphh` SDK raises its typed errors ([Ad
 | `E_NO_HEAD` | 503, `Retry-After: 2` | No head: a write is safe to send again |
 | `E_HEAD_LOST` | 503 | The head was lost with the write in hand: it may have been applied, never retry blindly |
 | `E_NOT_COMMITTED` | 503 | With HA, a write not on a majority within 5 s; it is kept |
-| `E_NOT_HEAD` | 503 | Asked of a follower what only the head does |
+| `E_NOT_HEAD` | 503 | Asked of a follower what only the head does; in a program, a `ctx.call` or a DuckDB write of a run that went on on a node no longer the head (a waiting run continued after a deposal) |
 | `E_RUN_LOST` | 410 | A run on a node no longer in the cluster |
 | `E_CLUSTER_NODE_ID`, `E_CLUSTER_ID`, `E_CLUSTER_LEFT`, `E_CLUSTER_EVICTED` | 503 on the node | A join refused: a connected member has the id; another cluster's node; it left and was not asked back; removed after going unseen |
 | `E_CLUSTER_BUSY` | | A membership change while another is in hand: asked again |

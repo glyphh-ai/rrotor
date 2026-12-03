@@ -1,0 +1,12 @@
+erp_id,legal_name,email,country_code,zip,phone,updated_at
+E100,ACME Corp.,billing@acme.com,USA,94105,415.555.0100,2026-11-01 11:00:00
+E101,Globexx GmbH,ap@globex.de,DEU,10115,+49 30 1234567,2026-11-01 11:01:00
+E102,Initech LLC,ar@initech.com,USA,73301,(512) 555-0199,2026-11-01 11:02:00
+E103,Umbrella Limited,accounts@umbrellagroup.co.uk,GBR,SW1A1AA,,2026-11-01 11:03:00
+E104,Stark Industries Inc,ap@stark.com,USA,10001,,2026-11-01 11:04:00
+E105,Wayne Foods,orders@waynefoods.com,USA,07001,973-555-0199,2026-11-01 11:05:00
+E106,Hooli,finance@hooli.com,USA,94043,650 555 0123,2026-11-01 11:06:00
+E107,SOYLENT S.A.,compta@soylent.fr,FRA,75001,01 23 45 67 89,2026-11-01 11:07:00
+E108,Nova Labs,billing@novalabs.ca,CAN,M5V 2T6,416-555-0100,2026-11-01 11:08:00
+E109,Kramerica Industries,kramer@kramerica.com,USA,10024,212-555-0111,2026-11-01 11:09:00
+E110,Massive Dynamic Inc,ap@massivedynamic-billing.com,USA,10010,,2026-11-01 11:10:00

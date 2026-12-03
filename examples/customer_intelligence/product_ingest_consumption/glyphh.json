@@ -1,0 +1,38 @@
+{
+  "name": "product_ingest_consumption",
+  "version": 1,
+  "description": "The product's monthly seat use (files/consumption/*.csv), read since the last watermark and published as the dataset consumption",
+  "python": "3.13",
+  "duck": "write",
+  "contract": {
+    "classifications": ["SOURCE"],
+    "purpose": "Bring the product's seat use in, each account (an email domain) by month: seats licensed and used",
+    "produces": ["duck:product_ingest_consumption/consumption"],
+    "side_effects": "internal",
+    "idempotent": true
+  },
+  "datasets": {
+    "consumption": {
+      "key": ["account_domain", "month"],
+      "columns": {
+        "account_domain": "varchar",
+        "month": "varchar",
+        "seats_licensed": "bigint",
+        "seats_used": "bigint",
+        "updated_at": "varchar"
+      },
+      "checks": ["seats_licensed > 0", "seats_used >= 0"],
+      "freshness": "P35D"
+    }
+  },
+  "functions": {
+    "run": {
+      "writes": true,
+      "description": "Publish the seat use rows changed since the last run; nothing when none changed",
+      "inputs": { "type": "object" },
+      "outputs": { "type": "object" }
+    }
+  },
+  "limits": { "seconds": 120, "memory_mb": 256 },
+  "schedules": [{ "function": "run", "cron": "17 2 * * *", "name": "each_night" }]
+}

@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import jsonschema
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
 
 from rrotord.cron import Cron, zone
 from rrotord.errors import BadRequest, DeployError
@@ -53,6 +53,70 @@ APPLETS = frozenset(
     {".html", ".htm", ".jsx", ".tsx", ".md", ".mmd", ".mermaid", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif"}
 )
 APPLET_REFUSED = "ui is a file inside src/: a page (.html, .jsx, .tsx), a .md document, a diagram or an image"
+CALLEE = r"^[a-z][a-z0-9_]{0,62}\.[a-z][a-z0-9_]{0,62}$"  # a function of a program: <program>.<function>
+DURATION = re.compile(r"^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?$")
+SPANS = (365 * 86400, 30 * 86400, 7 * 86400, 86400, 0, 3600, 60, 1)  # each group of DURATION in seconds (0: the T)
+EVENTS = ("published", "completed", "graph", "hook")  # what a function's `on` names
+
+
+def seconds_of(duration: str) -> float:
+    """An ISO 8601 duration (PT26H, P1D) in seconds, a year 365 days and a month 30; ValueError when it is none."""
+    found = DURATION.match(duration)
+    if found is None:
+        raise ValueError(f"{duration!r} is not an ISO 8601 duration: PT26H, P1D")
+    groups = (found.group(i) for i in (1, 2, 3, 4, 5, 6, 7, 8))
+    return sum(float(part[:-1]) * span for part, span in zip(groups, SPANS, strict=True) if part and span)
+
+
+class Trigger(BaseModel):
+    """One event a function runs on (`on`, docs/concepts/runs.md, triggers): one of a dataset published, a function
+    of a program done, a graph type written, or a hook posted to the function."""
+
+    model_config = ConfigDict(extra="forbid")
+    published: Annotated[str, Field(max_length=256)] | None = None
+    completed: Annotated[str, Field(pattern=CALLEE)] | None = None
+    graph: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")] | None = None
+    hook: Literal[True] | None = None
+
+    @model_validator(mode="after")
+    def _one(self) -> Trigger:
+        given = [k for k in EVENTS if getattr(self, k) is not None]
+        if len(given) != 1:
+            raise ValueError(
+                "an event is one of {published: dataset}, {completed: program.function}, {graph: type}, {hook: true}"
+            )
+        if self.published is not None:
+            dataset_kind(self.published)
+        return self
+
+    @property
+    def kind(self) -> str:
+        return next(k for k in EVENTS if getattr(self, k) is not None)
+
+    @property
+    def subject(self) -> str:
+        """What the event names: the dataset, the function, the type; a hook's is empty (it names its function)."""
+        return "" if self.hook else str(getattr(self, self.kind))
+
+
+class Retry(BaseModel):
+    """A triggered run that failed, run again (`retry`): at most `max` more times, `backoff` (an ISO 8601 duration,
+    a day at most) before the first, twice as long before each next one; then its event is dead letter."""
+
+    model_config = ConfigDict(extra="forbid")
+    max: int = Field(ge=0, le=20)
+    backoff: str = "PT30S"
+
+    @field_validator("backoff")
+    @classmethod
+    def _backoff(cls, value: str) -> str:
+        if not DURATION.match(value) or seconds_of(value) > 86400:
+            raise ValueError("backoff is an ISO 8601 duration of a day at most: PT30S, PT5M")
+        return value
+
+    def wait(self, attempt: int) -> float:
+        """The seconds before retry `attempt` (1, the first): the backoff, doubled each time."""
+        return seconds_of(self.backoff) * float(2 ** (attempt - 1))
 
 
 class Function(BaseModel):
@@ -75,14 +139,124 @@ class Function(BaseModel):
             raise ValueError(APPLET_REFUSED)
         return value
 
-    @field_validator("inputs")
+    # what its Result's data is, as a JSON Schema (docs/reference/manifest.md, contract): said, not enforced
+    outputs: dict[str, Any] | None = None
+
+    @field_validator("inputs", "outputs")
     @classmethod
-    def _schema(cls, value: dict[str, Any]) -> dict[str, Any]:
+    def _schema(cls, value: dict[str, Any] | None, info: ValidationInfo) -> dict[str, Any] | None:
+        if value is None:
+            return value
         try:
             jsonschema.Draft202012Validator.check_schema(value)
         except jsonschema.SchemaError as err:
-            raise ValueError(f"inputs is not a JSON Schema: {err.message}") from None
+            raise ValueError(f"{info.field_name} is not a JSON Schema: {err.message}") from None
         return value
+
+    # the functions of other programs it calls with ctx.call, `<program>.<function>` (docs/concepts/runs.md, calls):
+    # a call needs one named here and a grant of `call` in the access plan
+    calls: list[Annotated[str, Field(pattern=CALLEE)]] = Field([], max_length=50)
+    # the events it runs on (docs/concepts/runs.md, triggers): a dataset published, a function done, a graph type
+    # written, a hook posted to it
+    on: list[Trigger] = Field([], max_length=50)
+    retry: Retry | None = None  # a triggered run that failed, run again: at most `max` times, `backoff` doubling
+
+    @field_validator("calls")
+    @classmethod
+    def _calls(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(value))
+
+
+# A program's contract (docs/reference/manifest.md, contract; docs/specs/semantic-pipelines.md, D1): what it is,
+# what it reads and what it makes, said for discovery. Descriptive: rrotor checks its shape, not the program's code.
+CLASSIFICATIONS = (
+    "SOURCE",
+    "TRANSFORM",
+    "RESOLVE",
+    "VALIDATE",
+    "REASON",
+    "DECIDE",
+    "PUBLISH",
+    "ACT",
+    "PRESENT",
+    "COMPOSE",
+)
+Classification = Literal[
+    "SOURCE", "TRANSFORM", "RESOLVE", "VALIDATE", "REASON", "DECIDE", "PUBLISH", "ACT", "PRESENT", "COMPOSE"
+]
+COLUMN = r"^[A-Za-z_][A-Za-z0-9_]{0,62}$"  # a DuckDB table's or column's name (rrotord/duck.py, TABLE)
+# A dataset by its name in the data catalog (rrotord/policy.py): each kind's own shape
+DATASET = re.compile(
+    r"^(?:duck:(?P<duck>[a-z][a-z0-9_]{0,62})/[A-Za-z_][A-Za-z0-9_]{0,62}"
+    r"|file:(?P<file>[a-z][a-z0-9_]{0,62})/(?:files|data)/[A-Za-z0-9._-]{1,128}(?:/[A-Za-z0-9._-]{1,128}){0,15}"
+    r"|sqlite:(?P<sqlite>[a-z][a-z0-9_]{0,62})"
+    r"|graph:(?P<graph>[a-z][a-z0-9_]{0,62})"
+    r"|ada:(?P<ada>[a-z0-9][a-z0-9_.-]{0,62}))$"
+)
+RESERVED_TYPES = frozenset({"program", "dataset", "publication"})  # graph types rrotor alone writes (graph.py)
+DatasetId = Annotated[str, Field(max_length=256)]
+
+
+def dataset_kind(name: str) -> tuple[str, str]:
+    """A dataset's kind and, for a program's own store (duck, file, sqlite), the program it is; ValueError when the
+    name is not one the catalog uses."""
+    found = DATASET.match(name)
+    if found is None or {".", ".."} & set(name.split("/")):
+        raise ValueError(
+            f"{name!r} is not a dataset's name: duck:<program>/<table>, file:<program>/files/<path>, "
+            "file:<program>/data/<path>, sqlite:<program>, graph:<type> or ada:<model>"
+        )
+    kind = next(k for k, v in found.groupdict().items() if v is not None)
+    return kind, found[kind] if kind in ("duck", "file", "sqlite") else ""
+
+
+class Contract(BaseModel):
+    """What a program is and what it reads and makes (`contract`, docs/reference/manifest.md)."""
+
+    model_config = ConfigDict(extra="forbid")
+    classifications: list[Classification] = Field([], max_length=len(CLASSIFICATIONS))
+    purpose: Annotated[str, Field(max_length=2000)] = ""
+    consumes: list[DatasetId] = Field([], max_length=50)
+    produces: list[DatasetId] = Field([], max_length=50)
+    side_effects: Literal["none", "internal", "external"] | None = None
+    idempotent: bool | None = None
+
+    @field_validator("classifications", "consumes", "produces")
+    @classmethod
+    def _once(cls, value: list[str], info: ValidationInfo) -> list[str]:
+        if info.field_name != "classifications":
+            for name in value:
+                dataset_kind(name)
+        return list(dict.fromkeys(value))
+
+
+class Dataset(BaseModel):
+    """One of its DuckDB tables, said (`datasets`, docs/reference/manifest.md): its key, its columns and, for
+    publication (not built yet), its checks, rules, freshness and how its schema may change. Kept, not enforced."""
+
+    model_config = ConfigDict(extra="forbid")
+    key: list[Annotated[str, Field(pattern=COLUMN)]] = Field(min_length=1, max_length=16)
+    columns: dict[Annotated[str, Field(pattern=COLUMN)], Annotated[str, Field(pattern=r"^[A-Za-z][^\x00-\x1f]{0,63}$")]]
+    checks: list[Annotated[str, Field(min_length=1, max_length=2000)]] = Field([], max_length=100)
+    rules: Annotated[str, Field(pattern=r"^ruleset/[a-z][a-z0-9_]{0,62}$")] | None = None  # a ruleset node
+    freshness: str | None = None  # an ISO 8601 duration: PT26H
+    evolution: Annotated[str, Field(pattern=r"^(additive|[a-z][a-z0-9_]{0,62})$")] = "additive"
+
+    @field_validator("freshness")
+    @classmethod
+    def _freshness(cls, value: str | None) -> str | None:
+        if value is not None and not DURATION.match(value):
+            raise ValueError("freshness is an ISO 8601 duration: PT26H, P1D")
+        return value
+
+    @model_validator(mode="after")
+    def _key(self) -> Dataset:
+        if not self.columns:
+            raise ValueError("columns names at least one column: {name: type}")
+        unknown = sorted(set(self.key) - set(self.columns))
+        if unknown:
+            raise ValueError(f"key names {', '.join(unknown)}, not among its columns")
+        return self
 
 
 class Schedule(BaseModel):
@@ -361,6 +535,22 @@ class App(BaseModel):
         return not self.roles or bool(set(self.roles) & {r.lower() for r in roles})
 
 
+class AdaAccess(BaseModel):
+    """`"ada": {"access": "write", "learn": "approved"}` (docs/concepts/ada.md, approved learning): what `"ada":
+    "<access>"` says, and whether an outcome it gives a case (a grade, a record with its outcome) needs an approval
+    the run holds."""
+
+    model_config = ConfigDict(extra="forbid")
+    access: Literal["read", "write"]
+    learn: Literal["any", "approved"] = "any"
+
+    @model_validator(mode="after")
+    def _learns(self) -> AdaAccess:
+        if self.learn == "approved" and self.access != "write":
+            raise ValueError('learn: "approved" is about the outcomes it records: set access to "write"')
+        return self
+
+
 class Manifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Annotated[str, Field(pattern=NAME)]
@@ -385,12 +575,17 @@ class Manifest(BaseModel):
     clis: list[Annotated[str, Field(pattern=NAME)]] = []  # the CLIs on this rrotor its functions run (ctx.cli)
     # the rrotor's graph (rrotord/graph.py), as ctx.graph: read it, or write it too (a pipeline); unset: neither
     graph: Literal["read", "write"] | None = None
-    # the rrotor's Ada models (rrotord/ada.py), as ctx.ada: decide and describe, or record, make and delete too
-    ada: Literal["read", "write"] | None = None
+    # the rrotor's Ada models (rrotord/ada.py), as ctx.ada: decide and describe, or record, make and delete too; or
+    # {access, learn}: with learn "approved", an outcome is given only with a person's approval (docs/concepts/ada.md)
+    ada: Literal["read", "write"] | AdaAccess | None = None
     # its own DuckDB database (rrotord/duck.py), as ctx.duck: query (its files, what it is granted), or keep tables too
     duck: Literal["read", "write"] | None = None
     # its calls may carry folders of this machine (rrotord/folders.py), mounted for the run and told as ctx.folders
     folders: bool = False
+    # what it is and what it reads and makes (docs/reference/manifest.md, contract): for discovery, never a grant
+    contract: Contract | None = None
+    # its DuckDB tables, said: key, columns, and what publication will check (docs/reference/manifest.md, datasets)
+    datasets: dict[Annotated[str, Field(pattern=COLUMN)], Dataset] = Field({}, max_length=100)
 
     @field_validator("hosts")
     @classmethod
@@ -466,6 +661,8 @@ class Manifest(BaseModel):
                 ("ada", self.ada),
                 ("duck", self.duck),
                 ("folders", self.folders),
+                ("contract", self.contract),
+                ("datasets", self.datasets),
             )
             if value
         ]
@@ -492,6 +689,54 @@ class Manifest(BaseModel):
             seen.add(schedule.id)
         return self
 
+    @model_validator(mode="after")
+    def _contract(self) -> Manifest:
+        """What the contract and the datasets name fits what the manifest asks for: a program makes its own stores'
+        datasets alone, never one of rrotor's graph types, and reads and makes each through the access it names."""
+        if self.datasets and self.duck != "write":
+            raise ValueError('datasets are its DuckDB tables: set "duck": "write"')
+        if self.contract is None:
+            return self
+        sqlite = "sqlite" in self.databases
+        for side, names in (("produces", self.contract.produces), ("consumes", self.contract.consumes)):
+            for name in names:
+                kind, owner = dataset_kind(name)
+                own = owner == self.name
+                if side == "produces" and owner and not own:
+                    raise ValueError(f"contract.produces: {name} is {owner}'s; a program makes its own stores alone")
+                if side == "produces" and kind == "graph" and name[6:] in RESERVED_TYPES:
+                    raise ValueError(f"contract.produces: {name} is rrotor's own type; no program writes it")
+                reached, fix = {
+                    ("produces", "duck"): (self.duck == "write", 'set "duck": "write"'),
+                    ("produces", "file"): (True, ""),
+                    ("produces", "sqlite"): (sqlite, 'add "sqlite" to databases'),
+                    ("produces", "graph"): (self.graph == "write", 'set "graph": "write"'),
+                    ("produces", "ada"): (self.ada_access == "write", 'set "ada": "write"'),
+                    ("consumes", "duck"): (self.duck is not None, 'set "duck"'),
+                    ("consumes", "file"): (own or self.duck is not None, 'set "duck"'),
+                    ("consumes", "sqlite"): (own and sqlite, "only its owner reads it, with sqlite in databases"),
+                    ("consumes", "graph"): (self.graph is not None, 'set "graph"'),
+                    ("consumes", "ada"): (self.ada is not None, 'set "ada"'),
+                }[(side, kind)]
+                if not reached:
+                    raise ValueError(f"contract.{side}: {name} is reached through {kind}: {fix}")
+        return self
+
+    @property
+    def ada_access(self) -> Literal["read", "write"] | None:
+        """What `ada` lets ctx.ada do: read, write, or nothing (None), whichever form says it."""
+        return self.ada.access if isinstance(self.ada, AdaAccess) else self.ada
+
+    @property
+    def ada_learn(self) -> str:
+        """Whether an outcome it gives a case needs an approval the run holds (`approved`) or not (`any`)."""
+        return self.ada.learn if isinstance(self.ada, AdaAccess) else "any"
+
+    @property
+    def calling(self) -> bool:
+        """Whether a function of it calls another program's (ctx.call)."""
+        return any(f.calls for f in self.functions.values())
+
     @property
     def keeps_data(self) -> bool:
         """Whether its persistent data folder is mounted: it asks for one (`data`), or for a SQLite database, a file
@@ -503,8 +748,9 @@ class Manifest(BaseModel):
         """A program that keeps state in its data folder (its SQLite database too), which never replicates, or reads
         secrets, which only the head's vault holds, or a CLI (its install, the head's build, and its home never
         replicate), or a program that runs CLIs (which run on the head), or one that names the graph, Ada or
-        DuckDB (the head's alone, as the vault is): every call to it runs on the head."""
-        local = self.graph is not None or self.ada is not None or self.duck is not None
+        DuckDB (the head's alone, as the vault is), or one that calls another program (a call runs on the head):
+        every call to it runs on the head."""
+        local = self.graph is not None or self.ada is not None or self.duck is not None or self.calling
         return self.keeps_data or bool(self.secrets) or self.kind == "cli" or bool(self.clis) or local
 
     def writes(self, function: str) -> bool:

@@ -1,0 +1,40 @@
+{
+  "name": "customer_expansion_opportunity",
+  "version": 1,
+  "description": "Which customers to offer more seats: those that use 90% of theirs and are at low renewal risk, from what the pipeline already publishes and keeps in the graph",
+  "python": "3.13",
+  "duck": "write",
+  "graph": "write",
+  "contract": {
+    "classifications": ["REASON", "COMPOSE"],
+    "purpose": "Find the customers ready to grow, reusing the published health and revenue and the renewal context",
+    "consumes": ["duck:customer_health/customer_health", "duck:customer_revenue/customer_revenue", "graph:renewal"],
+    "produces": ["duck:customer_expansion_opportunity/expansion_opportunities", "graph:expansion"],
+    "side_effects": "internal",
+    "idempotent": true
+  },
+  "datasets": {
+    "expansion_opportunities": {
+      "key": ["customer_id"],
+      "columns": {
+        "customer_id": "varchar",
+        "utilization": "double",
+        "licensed": "bigint",
+        "suggested_seats": "bigint",
+        "value_usd": "double"
+      },
+      "checks": ["suggested_seats > 0", "utilization >= 0.9"]
+    }
+  },
+  "functions": {
+    "run": {
+      "writes": true,
+      "description": "Publish the expansion opportunities from the published health, revenue and renewal context",
+      "inputs": { "type": "object" },
+      "outputs": { "type": "object" },
+      "on": [{ "completed": "customer_renewal_risk.run" }],
+      "retry": { "max": 2, "backoff": "PT10S" }
+    }
+  },
+  "limits": { "seconds": 120, "memory_mb": 256 }
+}

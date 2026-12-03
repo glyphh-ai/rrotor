@@ -43,6 +43,11 @@ class Version:
         found = read_json(self.src / BUILTIN)
         return found if isinstance(found, dict) else None
 
+    def contract(self) -> dict[str, Any] | None:
+        """Its manifest's contract as JSON (docs/reference/manifest.md, contract); None when it says none."""
+        said = self.manifest.contract
+        return said.model_dump(mode="json") if said is not None else None
+
     def to_json(self) -> dict[str, Any]:
         return {
             "program": self.program,
@@ -59,6 +64,14 @@ class Programs:
         if earlier.is_dir() and not self.root.exists():
             earlier.rename(self.root)
         self.on_change: Callable[[str, Version], None] | None = None  # a version activated or removed (the head's)
+        # told the same, on every node: the data catalog keeps each program's node in the graph (rrotord/policy.py)
+        self.watchers: list[Callable[[str, Version], None]] = []
+
+    def _told(self, kind: str, found: Version) -> None:
+        if self.on_change is not None:
+            self.on_change(kind, found)
+        for watcher in self.watchers:
+            watcher(kind, found)
 
     def folder(self, name: str) -> Path:
         return self.root / name
@@ -142,8 +155,7 @@ class Programs:
 
     def activate(self, found: Version) -> None:
         write_json(self.root / found.program / "active.json", {"commit_sha": found.commit_sha})
-        if self.on_change is not None:
-            self.on_change("activate", found)
+        self._told("activate", found)
 
     def deactivate(self, name: str) -> Version | None:
         """A program left with no active version (revoked, docs/concepts/reviews.md): nothing of it is called until
@@ -157,8 +169,7 @@ class Programs:
         if active is not None and active.commit_sha == found.commit_sha:
             (self.root / found.program / "active.json").unlink()
         shutil.rmtree(found.root)
-        if self.on_change is not None:
-            self.on_change("remove", found)
+        self._told("remove", found)
 
     def drop(self, name: str) -> list[Version]:
         """A program gone whole (a CLI or an app too): every version removed, each told as `remove` is (so a
@@ -228,6 +239,7 @@ class Programs:
                     "description": shown.manifest.description if shown else "",
                     "active": active.version if active else None,
                     "functions": {k: f.model_dump() for k, f in shown.manifest.functions.items()} if shown else {},
+                    "contract": shown.contract() if shown else None,
                     "versions": [v.to_json() for v in versions],
                 }
             )
