@@ -12,9 +12,12 @@ from rrotord.audit import Audit
 from rrotord.connections import Connections
 from rrotord.rules import Rules
 from rrotord.runner.worker import _no_connection
+from rrotord.triggers import Triggers
 from tests.daemon.api.test_mcp import tool
 from tests.daemon.api.test_routes import send
+from tests.daemon.api.test_triggers_api import hook
 from tests.daemon.test_connections import MCP, Glyphh, Server, reply
+from tests.daemon.test_triggers import drain
 from tests.fakes import GitRepo, install, licence, manifest, outcome
 
 CALLS = """
@@ -22,7 +25,7 @@ from rrotor import ConnectionsError, Result
 
 def start(ctx, inputs):
     crm = ctx.connection("crm")
-    found = crm.call("search", {"q": inputs["q"]})
+    found = crm.call("search", {"q": inputs.get("q", "hooked")})  # a hooked run's inputs are its event
     codes = []
     for name, tool in (("crm", "missing"), ("mail", "send")):
         try:
@@ -161,3 +164,26 @@ async def test_a_connection_its_contract_consumes_is_a_dataset_node_of_the_graph
     assert gone.status == 200
     status, body = await send(api, "POST", "/v1/graph/node", json={"type": "dataset", "key": "connection:crm"})
     assert (status, body["error"]["code"]) == (404, "E_GRAPH_NODE")  # named by no program now: gone with it
+
+
+async def test_a_hooked_run_calls_its_connection_as_itself(api, tmp_path):
+    """A run a hook starts (rrotord/triggers.py) is a run like any: its connection calls carry its run id and its
+    program, in the audit and in its log."""
+    s = api.services
+    s.audit = s.runner.audit = Audit(tmp_path / "audit", "n1")
+    deploy(api)
+    hooked = manifest("sales", connections=CONNECTIONS, functions={"start": {"on": [{"hook": True}]}})
+    install(s.programs, hooked, CALLS, sha="c" * 40)
+    queue = Triggers(s.config.data, s.programs, s.runner, audit=s.audit)
+    status, _ = await hook(api, "/v1/hooks/sales/start", "evt-1", json={"q": "acme"})
+    assert status == 202
+    await drain(queue)
+    calls = s.audit.query({"kind": "connection.call"})["events"]
+    [run_id] = {e["run_id"] for e in calls}
+    assert {e["program"] for e in calls} == {"sales"} and len(calls) == 3
+    assert [x["tool"] for x in s.runner.records.lines(run_id) if x.get("event") == "connection"] == [
+        "search",
+        "missing",
+        "send",
+    ]
+    await queue.stop()
