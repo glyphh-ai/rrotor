@@ -56,6 +56,8 @@ async def test_a_program_is_removed_with_all_that_is_its_alone(api, tmp_path):
             "secrets": 1,
             "schedules": 0,  # its active version, the second, had none
             "ruleset": True,
+            "duck": 0,  # it kept no DuckDB database
+            "datasets": 0,
             "kept": "Its runs' records and audit events, and what it wrote to the graph and to Ada models.",
         },
     )

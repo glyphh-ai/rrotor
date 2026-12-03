@@ -10,13 +10,17 @@ rrotor observed of it (never what the program says of itself) is checked against
 | `status`, `seconds`, `limit_seconds` | How the run ended (`done` or `failed`), the seconds it ran, the seconds its manifest allows |
 | `graph_access`, `graph_reads`, `graph_writes` | Its manifest's `graph` (`none`, `read`, `write`), and what it asked of the graph, refused asks too |
 | `ada_access`, `ada_reads`, `ada_writes` | Its manifest's `ada` (`none`, `read`, `write`), and what it asked of the Ada models, refused asks too |
+| `duck_access`, `duck_reads`, `duck_writes` | Its manifest's `duck` (`none`, `read`, `write`), the queries it asked of DuckDB and the writes (an `execute`, a `load`), refused ones too |
+| `access_denied` | The accesses to data the access plan refused it ([access control](access-control.md)) |
+| `agent_datasets`, `agent_classified` | The datasets it read as an agent it calls (what fed that agent), and of those, the ones with a classification above 0 |
 | `hosts_allowed`, `hosts_refused` | The connections its sandbox made to declared hosts, and those it tried to any other |
 | `clis_declared`, `cli_calls` | The CLIs its manifest names, and the commands it asked for, refused ones too |
 
 The default rules are built in: a run ends within its time; it reads the graph only if its manifest names it and
 writes it only with `"graph": "write"`; it asks the Ada models only if its manifest names them and writes to them
-only with `"ada": "write"`; it reaches for no host it does not declare; it runs a CLI only if it names
-one. The owner replaces them with a `ruleset` node named `default`, and gives a program rules of its own with one
+only with `"ada": "write"`; it asks DuckDB only if its manifest names it and writes its tables only with
+`"duck": "write"`; the access plan refused it nothing; it reaches for no host it does not declare; it runs a CLI
+only if it names one. The owner replaces them with a `ruleset` node named `default`, and gives a program rules of its own with one
 named after the program, added to the default for its runs. A run whose facts break a rule is always recorded: an
 audit event `rules.broken` with the rules and the facts, and a line in the run's log. What becomes of it is a
 setting kept beside the rules, `on_broken`: `record` (built in: its Result stands) or `fail` (it ends `failed`,
@@ -39,14 +43,22 @@ stays as it was) and `rules_remove`; the same over REST: `GET /v1/rules`, `PUT /
 of it against rules kept outside it, by the same proof. The facts are `status` (`done`, `failed`), `seconds`,
 `limit_seconds`, `graph_access` (`none`, `read`, `write`), `graph_reads` and `graph_writes` (what it asked of the
 graph, refused asks too), `ada_access` (`none`, `read`, `write`), `ada_reads` and `ada_writes` (what it asked of
-the Ada models, refused asks too: a write is what needs `"ada": "write"`, [Ada models](ada.md)), `hosts_allowed` and
+the Ada models, refused asks too: a write is what needs `"ada": "write"`, [Ada models](ada.md)), `duck_access`
+(`none`, `read`, `write`), `duck_reads` and `duck_writes` (what it asked of DuckDB, refused asks too,
+[DuckDB](duck.md)), `access_denied` (each `E_ACCESS_DENIED` the access plan answered its `ctx.graph`, `ctx.ada` or
+`ctx.duck`), `agent_datasets` and `agent_classified` (the datasets its queries run `as_agent` read, and those of
+them classified above 0, [access control](access-control.md#agents)), `hosts_allowed` and
 `hosts_refused` (the egress proxy's lines in its log), `clis_declared` and `cli_calls`. The rules are the node
 `ruleset`/`default` (until its owner writes one, the built-in rules: `seconds <= limit_seconds + 20`,
 `implies(graph_reads > 0, graph_access != 'none')`, `implies(graph_writes > 0, graph_access == 'write')`,
 `implies(ada_reads > 0, ada_access != 'none')`, `implies(ada_writes > 0, ada_access == 'write')`,
+`implies(duck_reads > 0, duck_access != 'none')`, `implies(duck_writes > 0, duck_access == 'write')`,
+`access_denied == 0`,
 `hosts_refused == 0`, `implies(cli_calls > 0, clis_declared > 0)`) and the node `ruleset`/`<program>`, added for
-that program's runs. An owner's own default written before the Ada facts were observed names no variable for
-them, so it binds none of them until its owner adds them. A fact the rules name no
+that program's runs. No built-in rule binds `agent_datasets` or `agent_classified`: an owner who wants no
+classified data read for an agent adds `agent_classified == 0` (with `on_broken` `fail`, such a run ends
+`failed`). An owner's own default written before the Ada, DuckDB and access facts were observed names no variable
+for them, so it binds none of them until its owner adds them. A fact the rules name no
 variable for is left out. Facts that break the rules are an audit event `rules.broken` `{run_id, program,
 version, function, rules, facts, action}`, a line `rules broken` in the run's log and a warning, always. **What
 becomes of the run is a setting**, `on_broken`, in the ruleset's props beside its rules: `record` (built in:

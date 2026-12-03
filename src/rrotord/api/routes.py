@@ -204,6 +204,38 @@ def setup(app: web.Application, s: Services) -> None:
         the body (docs/concepts/graph.md)."""
         return web.json_response(await ops.graph(s, request.match_info["op"], await body(request)))
 
+    async def duck_tables(request: web.Request) -> web.Response:
+        """A program's DuckDB tables, as the caller is granted them (docs/concepts/duck.md)."""
+        return web.json_response(await ops.duck(s, request.match_info["program"], "tables", {}))
+
+    async def duck_query(request: web.Request) -> web.Response:
+        """One SELECT over a program's DuckDB tables, as the caller is granted them: `{sql, params?, limit?}`."""
+        return web.json_response(await ops.duck(s, request.match_info["program"], "query", await body(request)))
+
+    async def catalog_list(request: web.Request) -> web.Response:
+        """The data catalog's datasets (docs/concepts/data-catalog.md): `?kind=`, `?owner=`, `?tag=`, `?query=`."""
+        return web.json_response(await ops.catalog(s, "list", dict(request.query)))
+
+    async def catalog_show(request: web.Request) -> web.Response:
+        return web.json_response(await ops.catalog(s, "show", {"dataset": request.match_info["dataset"]}))
+
+    async def catalog_describe(request: web.Request) -> web.Response:
+        """What an operator says of a dataset: `{description?, tags?, classification?, owner?}`."""
+        said = {**await body(request), "dataset": request.match_info["dataset"]}
+        return web.json_response(await ops.catalog(s, "describe", said))
+
+    async def access_show(request: web.Request) -> web.Response:
+        """The access plan in force, or `?version=` of it (docs/concepts/access-control.md)."""
+        return web.json_response(await ops.access_plan(s, "show", dict(request.query)))
+
+    async def access_set(request: web.Request) -> web.Response:
+        return web.json_response(await ops.access_plan(s, "set", await body(request)))
+
+    async def access_check(request: web.Request) -> web.Response:
+        """Whether a principal may read or write a dataset at a moment, and the rule that decides: nothing is
+        touched."""
+        return web.json_response(await ops.access_plan(s, "check", await body(request)))
+
     async def rules_show(_: web.Request) -> web.Response:
         return web.json_response(await ops.rules_show(s))
 
@@ -454,6 +486,14 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_delete("/v1/programs/{name}/secrets/{secret}", secret_delete)
     app.router.add_get("/v1/graph", graph_schema)
     app.router.add_post("/v1/graph/{op}", graph_op)
+    app.router.add_get("/v1/duck/{program}", duck_tables)
+    app.router.add_post("/v1/duck/{program}/query", duck_query)
+    app.router.add_get("/v1/catalog", catalog_list)
+    app.router.add_get("/v1/catalog/{dataset:.+}", catalog_show)
+    app.router.add_patch("/v1/catalog/{dataset:.+}", catalog_describe)
+    app.router.add_get("/v1/access", access_show)
+    app.router.add_put("/v1/access", access_set)
+    app.router.add_post("/v1/access/check", access_check)
     app.router.add_get("/v1/ada", ada_op("versions"))
     app.router.add_get("/v1/models", ada_op("models"))
     app.router.add_post("/v1/models", ada_op("create", 201))

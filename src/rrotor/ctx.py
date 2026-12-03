@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, overload
 
 from rrotor.ada import Ada
+from rrotor.duck import Catalog, Duck
 from rrotor.errors import (
     CliError,
     DatabaseUndeclared,
@@ -201,7 +202,7 @@ class Secrets:
 
 class Ctx:
     """The run's context. Programs read `inputs`, `answer`, `files`, `data`, `home`, `clearance`, `caller`, `db`,
-    `graph`, `ada` and `folders`, and call the methods below."""
+    `graph`, `ada`, `duck`, `catalog` and `folders`, and call the methods below."""
 
     def __init__(
         self,
@@ -226,8 +227,14 @@ class Ctx:
         graph: Graph | None = None,
         folders: Iterable[Mapping[str, str]] = (),
         ada: Ada | None = None,
+        duck: Duck | None = None,
+        catalog: Catalog | None = None,
     ) -> None:
         self.data, self.home, self.clearance, self.caller = data, home, clearance, caller
+        # the program's DuckDB database (rrotor/duck.py): a manifest that does not name it gets one that refuses every
+        # call; and the rrotor's data catalog, read
+        self.duck: Duck = duck or Duck()
+        self.catalog: Catalog = catalog or Catalog()
         # the rrotor's Ada models (rrotor/ada.py): a manifest that does not name them gets one that refuses every call
         self.ada: Ada = ada or Ada()
         # the machine's folders this run was given, at their own paths: ({"path", "access": "read" | "write"}, ...)

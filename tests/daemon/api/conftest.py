@@ -20,10 +20,13 @@ from rrotord.api.app import make
 from rrotord.api.routes import Services
 from rrotord.config import Config
 from rrotord.deploy import Deployer, Tools
+from rrotord.duck import Duck
 from rrotord.graph import Graph
+from rrotord.guard import Guard
 from rrotord.link.credentials import Credentials
 from rrotord.link.handler import LinkHandler
 from rrotord.parts import Parts
+from rrotord.policy import Policy
 from rrotord.programs import Programs
 from rrotord.proxy import EgressProxy
 from rrotord.runner.engine import Runner
@@ -68,6 +71,7 @@ def services(root: Path, sock: Path, local_token: str, fetch: Any = None, port: 
     programs = Programs(config.data)
     layers = ready()
     parts = Parts(config.data, keys().public, "arm64")
+    graph = Graph(config.data)
     runner = Runner(
         programs=programs,
         records=Records(config.data),
@@ -77,8 +81,11 @@ def services(root: Path, sock: Path, local_token: str, fetch: Any = None, port: 
         layers=layers,
         parts=parts,
         vault=Vault(config.data),
-        graph=Graph(config.data),
+        graph=graph,
         ada=Ada(config.data),
+        guard=Guard(
+            Policy(Graph(config.data / "catalog")), Duck(config.data, programs.files, programs.data), None, graph
+        ),
     )
     deployer = Deployer(
         programs,

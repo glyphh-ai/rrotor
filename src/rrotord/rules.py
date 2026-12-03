@@ -36,6 +36,12 @@ FACTS: dict[str, str] = {
     "ada_access": "its manifest's ada: none, read or write",
     "ada_reads": "what it asked of the Ada models (a decide, a query, a model's description), refused asks too",
     "ada_writes": "the writes it asked of the Ada models (a record, a learn, a model made), refused ones too",
+    "duck_access": "its manifest's duck: none, read or write",
+    "duck_reads": "the queries it asked of DuckDB, refused ones too",
+    "duck_writes": "the writes it asked of DuckDB (an execute, a load), refused ones too",
+    "access_denied": "the accesses to data the access plan refused it",
+    "agent_datasets": "the datasets it read as an agent it calls: what fed that agent",
+    "agent_classified": "of those, the ones with a classification above 0",
     "hosts_allowed": "the connections its sandbox made to hosts its manifest declares",
     "hosts_refused": "the connections it tried to hosts its manifest does not declare, each refused",
     "clis_declared": "the CLIs its manifest names",
@@ -52,6 +58,12 @@ BUILTIN: dict[str, Any] = {
         "ada_access": ["none", "read", "write"],
         "ada_reads": "int",
         "ada_writes": "int",
+        "duck_access": ["none", "read", "write"],
+        "duck_reads": "int",
+        "duck_writes": "int",
+        "access_denied": "int",
+        "agent_datasets": "int",
+        "agent_classified": "int",
         "hosts_allowed": "int",
         "hosts_refused": "int",
         "clis_declared": "int",
@@ -63,6 +75,9 @@ BUILTIN: dict[str, Any] = {
         "implies(graph_writes > 0, graph_access == 'write')",
         "implies(ada_reads > 0, ada_access != 'none')",
         "implies(ada_writes > 0, ada_access == 'write')",
+        "implies(duck_reads > 0, duck_access != 'none')",
+        "implies(duck_writes > 0, duck_access == 'write')",
+        "access_denied == 0",
         "hosts_refused == 0",
         "implies(cli_calls > 0, clis_declared > 0)",
     ],
@@ -81,16 +96,16 @@ def observed(
     status: str,
     seconds: float,
     limit: int,
-    access: tuple[str | None, str | None],
+    access: tuple[str | None, ...],
     clis: int,
     asked: dict[str, int],
     log: list[Any],
 ) -> dict[str, Any]:
-    """A run's facts, from what rrotor holds of it: its record, its manifest (`access`: its `graph` and its `ada`),
-    what it asked for (`asked`: the counts the runner kept) and its log's lines (the egress proxy writes each
-    connection there)."""
+    """A run's facts, from what rrotor holds of it: its record, its manifest (`access`: its `graph`, its `ada` and
+    its `duck`), what it asked for (`asked`: the counts the runner kept) and its log's lines (the egress proxy
+    writes each connection there)."""
     proxied = [line.get("proxy") for line in log if isinstance(line, dict)]
-    graph, ada = access
+    graph, ada, duck = (*access, None)[:3]
     return {
         "status": "done" if status == "done" else "failed",
         "seconds": float(seconds),
@@ -101,6 +116,12 @@ def observed(
         "ada_access": ada or "none",
         "ada_reads": asked.get("ada_reads", 0),
         "ada_writes": asked.get("ada_writes", 0),
+        "duck_access": duck or "none",
+        "duck_reads": asked.get("duck_reads", 0),
+        "duck_writes": asked.get("duck_writes", 0),
+        "access_denied": asked.get("access_denied", 0),
+        "agent_datasets": asked.get("agent_datasets", 0),
+        "agent_classified": asked.get("agent_classified", 0),
         "hosts_allowed": proxied.count("allowed"),
         "hosts_refused": proxied.count("refused"),
         "clis_declared": clis,

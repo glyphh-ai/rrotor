@@ -16,12 +16,14 @@ from typing import TYPE_CHECKING, Any
 from rrotord import ada as adas
 from rrotord import apps, clis
 from rrotord import graph as graphs
+from rrotord import policy as policies
 from rrotord import reason as reasons
 from rrotord import rules as rulesets
 from rrotord.api import forward
 from rrotord.audit import current
 from rrotord.cluster.transport import ClusterError
 from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, RrotorError, Unavailable
+from rrotord.guard import Guard
 from rrotord.programs import Version
 from rrotord.runner.record import Run
 from rrotord.scheduler import Scheduler
@@ -160,6 +162,10 @@ async def removal(s: Services, name: str) -> dict[str, Any]:
         ruleset = (await s.runner.graph.call("delete", {"nodes": [{"type": graphs.RULESET, "key": name}]}))["nodes"]
     if s.catalogue is not None:
         s.catalogue.forget(name)
+    guard, duck, datasets = s.runner.guard, 0, 0
+    if guard is not None:  # its DuckDB database, and its own datasets' entries in the data catalog
+        duck = guard.ducks.drop(name) if guard.ducks is not None else 0
+        datasets = guard.access.forget_owned(name)
     gone = s.programs.drop(name)
     return {
         "program": name,
@@ -170,6 +176,8 @@ async def removal(s: Services, name: str) -> dict[str, Any]:
         "secrets": secrets,
         "schedules": schedules,
         "ruleset": ruleset == 1,
+        "duck": duck,
+        "datasets": datasets,
         "kept": "Its runs' records and audit events, and what it wrote to the graph and to Ada models.",
     }
 
@@ -500,10 +508,83 @@ async def graph(s: Services, op: str, data: dict[str, Any]) -> dict[str, Any]:
         return await forward.relayed(s, "graph", {"graph": op, "data": data})
     if s.runner.graph is None:
         raise Unavailable("This rrotor keeps no graph.", code="E_GRAPH")
+    who, guard = policies.caller(current().actor), s.runner.guard
+    if guard is not None:
+        guard.graph_before(who, op, data)
     done = await s.runner.graph.call(op, data)
     if op in graphs.WRITES and s.audit is not None:
         s.audit.emit(f"graph.{op}", nodes=done["nodes"], edges=done["edges"], outcome={"status": "done", "code": None})
+    return guard.graph_after(who, op, data, done) if guard is not None else done
+
+
+def guarded(s: Services) -> Guard:
+    if s.runner.guard is None:
+        raise Unavailable("This rrotor keeps no data catalog.", code="E_ACCESS")
+    return s.runner.guard
+
+
+def keeper(s: Services) -> policies.Principal:
+    """Who may set the access plan and say what a dataset is: the rrotor's owner (the local token) or a signed-in
+    person, never a runtime key or the link (a key that could grant itself would be no key at all)."""
+    who = policies.caller(current().actor)
+    if who.kind not in ("operator", "person"):
+        raise Forbidden(
+            "The access plan and the catalog's labels are the owner's to set: the local token, or a sign-in.",
+            code="E_FORBIDDEN",
+        )
+    return who
+
+
+async def duck(s: Services, program: str, op: str, data: dict[str, Any]) -> dict[str, Any]:
+    """A program's DuckDB tables read by a caller of the API (rrotord/duck.py): `tables`, and `query`, one SELECT
+    over the tables the access plan grants this caller, each with the columns granted and no others. Never a
+    write: a program's tables are its own to write. The databases are the head's: a follower sends the call."""
+    if forward.follower(s):
+        return await forward.relayed(s, "duck", {"program": program, "duck": op, "data": data})
+    if op not in ("query", "tables"):
+        raise BadRequest(f"A caller reads a program's tables: query or tables, not {op!r}.", code="E_DUCK")
+    if s.programs.get(program).manifest.duck is None:
+        raise Conflict(f"{program} does not name duck in its glyphh.json.", code="E_DUCK_UNDECLARED", program=program)
+    return await guarded(s).duck(policies.caller(current().actor), program, op, data)
+
+
+async def catalog(s: Services, op: str, data: dict[str, Any]) -> dict[str, Any]:
+    """The data catalog (rrotord/policy.py): `list` its datasets (by kind, owner, tag or query), `show` one, or
+    `describe` one (its description, tags, classification and owner: an audit event `catalog.describe`). It is
+    kept in the head's graph: a follower sends the call."""
+    if forward.follower(s):
+        return await forward.relayed(s, "catalog", {"catalog": op, "data": data})
+    if op != "describe":
+        return guarded(s).catalog(op, data)
+    keeper(s)
+    done = guarded(s).access.describe(data.get("dataset"), data)
+    if s.audit is not None:
+        said = {k: done[k] for k in ("description", "tags", "classification", "owner") if data.get(k) is not None}
+        s.audit.emit("catalog.describe", dataset=done["name"], **said, outcome={"status": "done", "code": None})
     return done
+
+
+async def access_plan(s: Services, op: str, data: dict[str, Any]) -> dict[str, Any]:
+    """The access plan (rrotord/policy.py): `show` it (or an earlier `version`), `set` a new version (its grants,
+    whole, and its defaults: an audit event `access.plan` with the version, who set it and the grants' ids) or
+    `check`: whether a principal may read or write a dataset at a moment, and the rule that decides, with nothing
+    touched. Kept in the head's graph: a follower sends the call."""
+    if forward.follower(s):
+        return await forward.relayed(s, "access_plan", {"access": op, "data": data})
+    access = guarded(s).access
+    if op == "show":
+        return access.plan(data.get("version"))
+    if op == "set":
+        done = access.set_plan(data, keeper(s).id)
+        if s.audit is not None:
+            grants = [g["id"] for g in done["grants"]]
+            outcome = {"status": "done", "code": None}
+            s.audit.emit("access.plan", version=done["version"], grants=grants, outcome=outcome)
+        return done
+    if op != "check":
+        raise BadRequest(f"There is no access operation {op!r}: show, set, check.", code="E_ACCESS")
+    who, moment = policies.asked(data), policies.at(data.get("at"))
+    return access.decide(who, data["action"], data["dataset"], moment)
 
 
 def linked(s: Services, done: dict[str, Any]) -> dict[str, Any]:
@@ -527,11 +608,14 @@ async def ada(s: Services, op: str, data: dict[str, Any]) -> dict[str, Any]:
         return await forward.relayed(s, "ada", {"ada": op, "data": data})
     if s.runner.ada is None:
         raise Unavailable("This rrotor keeps no Ada models.", code="E_ADA")
+    who, guard = policies.caller(current().actor), s.runner.guard
+    if guard is not None:
+        guard.ada_before(who, op, data)
     done = await s.runner.ada.call(op, data, clis.subject_of(current().actor) or "")
     if op in adas.WRITES and s.audit is not None:
         kind, detail = adas.noted(op, data, done)
         s.audit.emit(kind, **detail, outcome={"status": "done", "code": None})
-    return linked(s, done)
+    return linked(s, guard.ada_after(who, op, data, done) if guard is not None else done)
 
 
 async def ada_job(

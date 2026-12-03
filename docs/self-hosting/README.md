@@ -331,8 +331,8 @@ nothing is running. Go forwards only: to go back, restore the backup you took be
 ## Backups
 
 Everything rrotor keeps is on `/data`: the runtime's id and token when it has them (`runtime.json`), the runtime
-keys' hashes (`access.json`), each program's deployed versions, its own files and data folder, each run's record and
-log, the parts installed, and the audit log (`/data/audit`).
+keys' hashes (`access.json`), each program's deployed versions, its own files and data folder, each program's DuckDB database (`duck/`), the data catalog and the access plan
+(`catalog/`), each run's record and log, the parts installed, and the audit log (`/data/audit`).
 Back that up and you can rebuild rrotor anywhere.
 
 - **The simplest consistent copy:** stop rrotor, copy the volume, start it.

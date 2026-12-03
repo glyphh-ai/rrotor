@@ -33,3 +33,17 @@ Other parts of rrotor add their own kinds: `secret.set` and `secret.delete` ([se
 `schedule.pause`, `schedule.resume` and `schedule.skipped` ([schedules](schedules.md)), `graph.upsert` and
 `graph.delete` ([the graph](graph.md)), `rules.set`, `rules.remove` and `rules.broken` ([rules](rules.md)), the
 `ada.*` events ([Ada models](ada.md)) and `work.write` ([the work routes](../reference/work-api.md)).
+
+Access to data adds these ([access control](access-control.md)):
+
+| Kind | When, and what it carries |
+|---|---|
+| `access.plan` | The access plan set: `version`, `grants` (their ids) |
+| `access.allow` | An access to a dataset a grant let through: `principal`, `action`, `dataset`, `at`, `allowed`, `rule` (the grant's id), `verdict`, `columns`, `on_behalf_of` (the program, for an agent). An owner's own access and a kind's default are not events |
+| `access.deny` | An access the plan refused: the same, `rule` being `default-deny`, `classification` or the grant whose `when` was refuted; `outcome` `{status: refused, code: E_ACCESS_DENIED}` |
+| `catalog.describe` | A dataset described: `dataset`, and what was said (`description`, `tags`, `classification`, `owner`) ([the data catalog](data-catalog.md)) |
+| `duck.write` | A program's write of its DuckDB tables: `op` (`load`, `execute`), `table` or `statements`, `rows`; its counts, never its rows ([DuckDB](duck.md)) |
+| `agent.data` | A query a program ran as an agent it calls: `agent`, `datasets` (what fed that agent) |
+
+`access.deny` is the plan's refusal of a dataset; `access.denied` (above) is the gate's event for any 401 or 403,
+and a refusal by the plan over the API is both.

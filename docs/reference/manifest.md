@@ -36,6 +36,7 @@
 | `clis` | The CLIs on this rrotor its functions run with `ctx.cli` (built in or deployed, [CLIs](../concepts/clis.md)): a deploy naming one this rrotor does not hold is refused (`E_MANIFEST`); every call runs on a cluster's head, where CLIs run |
 | `graph` | `read` or `write`: the rrotor's graph as `ctx.graph` ([the graph](../concepts/graph.md)), to search and walk it, or to write it too (a pipeline). Unset, `ctx.graph` refuses (`E_GRAPH_UNDECLARED`). Every call runs on a cluster's head, which keeps the graph. Not for a CLI |
 | `ada` | `read` or `write`: the rrotor's Ada models as `ctx.ada` ([Ada models](../concepts/ada.md)), to ask and describe them, or to record, make and delete too. Unset, `ctx.ada` refuses (`E_ADA_UNDECLARED`). Every call runs on a cluster's head, which keeps the models. Not for a CLI |
+| `duck` | `read` or `write`: the program's own DuckDB database as `ctx.duck` ([DuckDB](../concepts/duck.md)), to query (its own files, and what [the access plan](../concepts/access-control.md) grants it), or to keep tables too (`load`, `execute`). Unset, `ctx.duck` refuses (`E_DUCK_UNDECLARED`). Every call runs on a cluster's head, which keeps the databases. Not for a CLI |
 | `folders` | `true`: a call of it may carry folders of the machine, mounted for the run and told as `ctx.folders` ([the machine's folders](../concepts/folders.md)). Unset, a call that carries any is refused (`E_FOLDERS_UNDECLARED`). Not for a CLI |
 | `connectors` | Accepted and kept; nothing uses them yet ([Not built yet](../not-built-yet.md)) |
 

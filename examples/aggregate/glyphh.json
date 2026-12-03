@@ -1,0 +1,25 @@
+{
+  "name": "aggregate",
+  "version": 1,
+  "description": "A pipeline: the order exports in the program's folder added up by region with DuckDB and kept as a table, each hour",
+  "python": "3.13",
+  "functions": {
+    "refresh": {
+      "writes": true,
+      "description": "Read every order export (orders/*.csv in the program's folder) and make the table revenue_by_region from them anew",
+      "inputs": { "type": "object", "additionalProperties": false }
+    },
+    "revenue": {
+      "writes": false,
+      "description": "The revenue and the orders of each region, or of one, as the last refresh left them",
+      "inputs": {
+        "type": "object",
+        "properties": { "region": { "type": "string" } },
+        "additionalProperties": false
+      }
+    }
+  },
+  "duck": "write",
+  "limits": { "seconds": 300, "memory_mb": 512 },
+  "schedules": [{ "function": "refresh", "cron": "20 * * * *", "name": "each_hour" }]
+}

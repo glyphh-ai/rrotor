@@ -19,6 +19,7 @@
 
 <p align="center">
   <a href="#run-it-in-five-minutes">Run it</a> ·
+  <a href="#architecture">Architecture</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="docs/building/with-mcp.md">Build with MCP</a> ·
   <a href="docs/building/ada-sdk.md">The Ada SDK</a> ·
@@ -35,25 +36,96 @@ run against rules, by proof. Programs are the foundation. A program can call:
 - **agents** (`ctx.agent`): a vendor's coding agent, spoken to over the Agent Client Protocol, inside the sandbox
 - **the context graph** (`ctx.graph`): one knowledge graph that runs write and later runs read, with search and
   reasoning by proof (Z3)
+- **DuckDB** (`ctx.duck`): the program's own database for aggregating data, with every way out of it shut. A
+  pipeline stays a program
 - **CLIs, secrets, approvals and schedules**
+
+Every dataset a rrotor holds (a program's DuckDB tables, its files and its SQLite database, the graph's node types,
+the Ada models) is in one **data catalog**, and every access to data passes one **access plan** first: who may read
+or write what, which columns, and when, decided by proof, enforced by rrotor and audited.
 
 There are no licence keys and no server it must call. With nothing else configured, a rrotor calls nobody.
 
+It is a research project: it is before 1.0, and a minor version may change or remove behaviour.
+
+## Architecture
+
 ```mermaid
-flowchart LR
-    Clients["MCP clients (Claude Code, …)<br/>apps with the glyphh SDKs<br/>curl"] -- "REST and MCP" --> Gate
-    subgraph R["rrotor: one container, one volume"]
-        Gate["the gate<br/>local token or runtime key"] --> Runner["program runner"]
-        Runner --> Sandbox["a sandbox per run<br/>your program, with ctx"]
-        Sandbox --> Ada["Ada models<br/>ctx.ada"]
-        Sandbox --> Agents["agents over ACP, CLIs<br/>ctx.agent, ctx.cli"]
-        Sandbox --> Graph["the context graph<br/>ctx.graph"]
-        Runner --> Rules["rules on every run<br/>checked by proof (Z3)"]
-        Runner --> Audit["audit log"]
+flowchart TB
+    Clients["MCP clients (Claude Code, …)<br/>apps with the glyphh SDKs<br/>curl"]
+    Follower["in a cluster: a follower<br/>runs reads, forwards the rest"]
+    subgraph R["rrotor: one container, one volume (in a cluster, the head)"]
+        Gate["the gate: who the caller is<br/>local token, runtime key or sign-in"]
+        API["REST and MCP<br/>one set of operations"]
+        Sched["the scheduler<br/>cron in a manifest"]
+        Runner["program runner<br/>versions, runs, approvals"]
+        subgraph S["a sandbox per run"]
+            Program["your program, with ctx<br/>ctx.db, ctx.files: its own SQLite and folder"]
+        end
+        Agents["agents over ACP, CLIs<br/>ctx.agent, ctx.cli<br/>each its own sandboxed run"]
+        Asks["ctx.graph, ctx.ada,<br/>ctx.duck, ctx.catalog<br/>asked of rrotor, done outside the sandbox"]
+        Guard{{"the guard<br/>data catalog and access plan<br/>every access to data is decided here first"}}
+        Z3["reasoning by proof (Z3)"]
+        Rules["rules on every run<br/>what rrotor observed, checked when it ends"]
+        Audit["audit log<br/>every call, write, grant and refusal"]
+        subgraph Data["the volume: /data"]
+            GraphDb[("the context graph<br/>graph/graph.sqlite3")]
+            AdaDb[("Ada models and precedents<br/>ada/")]
+            DuckDb[("DuckDB, one per program<br/>duck/")]
+            Cat[("catalog and access plan<br/>catalog/graph/graph.sqlite3")]
+            Own[("programs: versions,<br/>files/ and data/")]
+            Vault[("the vault<br/>vault/")]
+        end
     end
+    Clients -- "REST and MCP, Bearer" --> Gate
+    Follower -. "to the head" .-> API
+    Gate --> API
+    API -- "program_call, POST /v1/runs" --> Runner
+    Sched -- "calls a function" --> Runner
+    Runner --> S
+    Program --> Agents
+    Program --> Asks
+    Program --> Own
+    Asks --> Guard
+    API -- "graph_*, ada_*, duck_*,<br/>catalog_*, access_*" --> Guard
+    Guard -- "a grant's when" --> Z3
+    Guard --> GraphDb
+    Guard --> AdaDb
+    Guard --> DuckDb
+    Guard --> Cat
+    Vault -- "ctx.secrets, at the run's start" --> Runner
+    Runner -- "the run's facts" --> Rules
+    Rules --> Z3
+    Runner --> Audit
+    Guard --> Audit
 ```
 
-It is a research project: it is before 1.0, and a minor version may change or remove behaviour.
+A caller is named at the gate. A program runs in a sandbox and asks rrotor for everything that is not its own
+folder. Every access to data, a program's or a caller's, passes the guard before it is done: the data catalog says
+what the dataset is, the access plan who may touch it. When a run ends, what rrotor observed of it is checked
+against rules by proof. Every act is an audit event. More: [the architecture map](docs/architecture.md).
+
+**One dataset, two principals.** A coworker is granted every column of a Parquet file, an agent one column, both
+within office hours. Neither reads the file itself: rrotor's DuckDB answers each from a copy of the columns it is
+granted ([the worked example](docs/concepts/access-control.md#the-worked-example)).
+
+```mermaid
+flowchart LR
+    Coworker["person:coworker@example.com<br/>granted every column"]
+    Agent["agent:stats_agent<br/>granted subscription_length"]
+    Direct["read_parquet('/data/…/subscriptions.parquet')<br/>a path in a statement"]
+    Guard{{"the guard<br/>the access plan, office hours (UTC)"}}
+    Engine["rrotor's DuckDB<br/>a copy of the granted columns,<br/>the source detached, locked"]
+    File[("file:billing/files/subscriptions.parquet<br/>email, plan, subscription_length")]
+    Coworker --> Guard
+    Agent --> Guard
+    Guard -- "coworker-all: proved" --> Engine
+    Guard -- "stats-length: proved" --> Engine
+    Engine --> File
+    Engine -- "email, plan, subscription_length" --> Coworker
+    Engine -- "subscription_length" --> Agent
+    Direct -. "refused: E_DUCK_DENIED" .-> File
+```
 
 ## Why programs, not an agent loop
 
@@ -254,8 +326,8 @@ def start(ctx, inputs):                               # glyphh.json: "clis": ["g
 ctx.graph.reason("approved", facts={"amount": 1200}, ruleset="refunds")       # {"verdict": "proved"}
 ```
 
-**Rules on every run.** When a run ends, rrotor checks what it observed (the run's time, hosts, graph, Ada and CLI
-use) against rules it keeps outside the program. A break is always recorded; `on_broken` decides whether the run
+**Rules on every run.** When a run ends, rrotor checks what it observed (the run's time, hosts, graph, Ada, DuckDB
+and CLI use, the accesses the access plan refused it) against rules it keeps outside the program. A break is always recorded; `on_broken` decides whether the run
 also fails ([rules](docs/concepts/rules.md)).
 
 ```sh
@@ -267,7 +339,7 @@ curl -X PUT http://127.0.0.1:7777/v1/rules/default -H "Authorization: Bearer $TO
 | | |
 |---|---|
 | [Getting started](docs/README.md#getting-started) | [Run it](docs/getting-started/install.md), [a first program](docs/getting-started/first-program.md), [connect an MCP client](docs/getting-started/connect-mcp.md) |
-| [Concepts](docs/README.md#concepts) | [Why programs](docs/concepts/why-programs.md), [programs](docs/concepts/programs.md), [runs and approvals](docs/concepts/runs.md), [the sandbox](docs/concepts/sandbox.md), [secrets](docs/concepts/secrets.md), [schedules](docs/concepts/schedules.md), [CLIs](docs/concepts/clis.md), [agents](docs/concepts/acp-agents.md), [Ada models](docs/concepts/ada.md), [the context graph](docs/concepts/graph.md), [reasoning](docs/concepts/reasoning.md), [rules](docs/concepts/rules.md), [audit](docs/concepts/audit.md), [apps](docs/concepts/apps.md) |
+| [Concepts](docs/README.md#concepts) | [Why programs](docs/concepts/why-programs.md), [programs](docs/concepts/programs.md), [runs and approvals](docs/concepts/runs.md), [the sandbox](docs/concepts/sandbox.md), [secrets](docs/concepts/secrets.md), [schedules](docs/concepts/schedules.md), [CLIs](docs/concepts/clis.md), [agents](docs/concepts/acp-agents.md), [Ada models](docs/concepts/ada.md), [the context graph](docs/concepts/graph.md), [DuckDB](docs/concepts/duck.md), [the data catalog](docs/concepts/data-catalog.md), [access control](docs/concepts/access-control.md), [reasoning](docs/concepts/reasoning.md), [rules](docs/concepts/rules.md), [audit](docs/concepts/audit.md), [apps](docs/concepts/apps.md) |
 | [Building with it](docs/README.md#building-with-it) | [Build with MCP](docs/building/with-mcp.md), [the Ada SDK](docs/building/ada-sdk.md) |
 | [Reference](docs/README.md#reference) | [REST API](docs/reference/rest-api.md), [MCP tools](docs/reference/mcp-tools.md), [the `rrotor` SDK](docs/reference/sdk.md), [the manifest](docs/reference/manifest.md), [configuration](docs/reference/configuration.md), [error codes](docs/reference/errors.md) |
 | [Operations](docs/operations/README.md) | [Self-hosting](docs/self-hosting/README.md) (Compose, Helm, Terraform), [the cluster](docs/operations/cluster.md), [logs, audit and drains](docs/operations/observability.md), [upgrades](docs/self-hosting/README.md#upgrades), [backups](docs/self-hosting/README.md#backups) |

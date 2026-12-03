@@ -7,10 +7,12 @@ its sandbox (docs/concepts/programs.md)."""
 
 from rrotor.ada import Ada
 from rrotor.ctx import Agent, AgentTurn, CliResult, Ctx, Secrets
+from rrotor.duck import Catalog, Duck
 from rrotor.errors import (
     AdaError,
     CliError,
     DatabaseUndeclared,
+    DuckError,
     GraphError,
     PartMissing,
     ProgramError,
@@ -28,10 +30,13 @@ __all__ = [
     "AdaError",
     "Agent",
     "AgentTurn",
+    "Catalog",
     "CliError",
     "CliResult",
     "Ctx",
     "DatabaseUndeclared",
+    "Duck",
+    "DuckError",
     "Graph",
     "GraphError",
     "Http",

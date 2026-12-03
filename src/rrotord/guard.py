@@ -1,0 +1,257 @@
+"""The one door to data: every read and write of a dataset, by a program's ctx or a caller of the API, is decided
+here by the access plan (rrotord/policy.py) before it is done, and the catalog is kept as the data changes.
+
+A refusal is `E_ACCESS_DENIED` (403) with the decision, and an audit event `access.deny`; an access a grant let
+through is `access.allow`, with the grant that decided it (an owner's own access and a kind's default are not
+events: they are every call). What a principal may not read is never in an answer: a table it is not granted is not
+in its DuckDB at all, a column not granted is not in the copy it reads, a graph node of a type it may not read is
+left out of what a search or a walk answers."""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+from rrotord import ada as adas
+from rrotord import duck as ducks
+from rrotord import graph as graphs
+from rrotord.audit import Audit
+from rrotord.duck import Duck, Shared
+from rrotord.errors import BadRequest, Forbidden, RrotorError, Unavailable
+from rrotord.policy import Policy, Principal, dataset
+
+
+class Guard:
+    def __init__(
+        self,
+        access: Policy,
+        duck: Duck | None = None,
+        audit: Audit | None = None,
+        graph: graphs.Graph | None = None,
+    ) -> None:
+        self.access, self.ducks, self.audit = access, duck, audit
+        self.graph = graph  # the rrotor's graph: asked whether a type still has nodes, when some were deleted
+
+    def need(self, who: Principal, action: str, name: str) -> dict[str, Any]:
+        """The decision that lets `who` through to a dataset, or its refusal: an audit event either way when a
+        grant, or the lack of one, decided."""
+        try:
+            decided = self.access.require(who, action, name)
+        except RrotorError as err:
+            if self.audit is not None:
+                refusal: dict[str, Any] = {"status": "refused", "code": err.code}
+                self.audit.emit("access.deny", **err.detail["decision"], on_behalf_of=who.via or None, outcome=refusal)
+            raise
+        if self.audit is not None and decided["rule"] != "owner" and not decided["rule"].startswith("default:"):
+            outcome: dict[str, Any] = {"status": "done", "code": None}
+            self.audit.emit("access.allow", **decided, on_behalf_of=who.via or None, outcome=outcome)
+        return decided
+
+    def may(self, who: Principal, action: str, name: str) -> bool:
+        """Whether `who` may, asked without an event: what an answer leaves out is not a refusal."""
+        return bool(self.access.decide(who, action, name)["allowed"])
+
+    # the catalog, read
+
+    def catalog(self, op: str, a: dict[str, Any]) -> dict[str, Any]:
+        """The catalog as a program's ctx.catalog and the API read it: `list` (by kind, owner, tag or query) and
+        `show`."""
+        if op == "list":
+            return {"datasets": self.access.entries(a.get("kind"), a.get("owner"), a.get("tag"), a.get("query"))}
+        if op == "show":
+            return self.access.entry(a.get("dataset"))
+        raise BadRequest(f"There is no catalog operation {op!r}: list, show.", code="E_ACCESS")
+
+    def sqlite(self, program: str, path: Path) -> None:
+        """A program's SQLite database in the catalog, with its tables' columns as they are now."""
+        columns: list[dict[str, str]] = []
+        if path.is_file():
+            try:
+                db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+                try:
+                    tables = "select name from sqlite_master where type = 'table' order by 1"
+                    for (name,) in db.execute(tables).fetchall():
+                        found = db.execute("select name, type from pragma_table_info(?)", (name,)).fetchall()
+                        columns += [{"name": f"{name}.{column}", "type": kind} for column, kind in found]
+                finally:
+                    db.close()
+            except sqlite3.Error:
+                columns = []
+        self.access.register(dataset("sqlite", program), program, columns)
+
+    # DuckDB
+
+    def _shared(self, who: Principal, program: str, use: Any, alone: bool) -> Shared:
+        """What `use` names, each decided: the table or file, and the columns granted."""
+        if use is None:
+            use = {}
+        if not isinstance(use, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in use.items()):
+            raise BadRequest("use names each dataset by an alias: {alias: dataset}.", code="E_DUCK")
+        shared: Shared = {}
+        if alone and who.kind != "agent":  # a caller reads the program's tables: those it is granted, by their names
+            mine = [e for e in self.access.entries("duck", program) if e["name"] not in use.values()]
+            granted = {e["name"].split("/", 1)[1]: e["name"] for e in mine if self.may(who, "read", e["name"])}
+            if mine and not granted and not use:
+                self.need(who, "read", mine[0]["name"])
+            use = {**granted, **use}
+        for alias, name in use.items():
+            ducks.table(alias)
+            entry = self.access.entry(name)
+            if entry["kind"] not in ("duck", "file"):
+                raise BadRequest(f"{name} is read through its own engine, not DuckDB.", code="E_DUCK")
+            columns = self.need(who, "read", name)["columns"]
+            owner, rest = name.split(":", 1)[1].split("/", 1)
+            if entry["kind"] == "duck":
+                shared[alias] = {"owner": owner, "table": rest, "columns": columns}
+            else:
+                folder, path = rest.split("/", 1)
+                shared[alias] = {"owner": owner, "mark": "$data" if folder == "data" else "$file", "file": path}
+                shared[alias]["columns"] = columns
+        return shared
+
+    def _classified(self, who: Principal, program: str, write: bool, shared: Shared) -> bool:
+        """A program's run called with less than full clearance: its own tables above that clearance are out of
+        its reach (a read sees the rest alone, a write is refused). True when the read is to see the rest alone."""
+        mine = self.access.entries("duck", program)
+        above = [e["name"] for e in mine if e["classification"] > who.clearance]
+        if not above:
+            return False
+        if write:
+            self.need(who, "write", above[0])
+        for name in (e["name"].split("/", 1)[1] for e in mine if e["name"] not in above):
+            shared.setdefault(name, {"owner": program, "table": name, "columns": None})
+        return True
+
+    async def _kept(self, program: str, op: str, a: dict[str, Any]) -> None:
+        """The catalog after a write: the program's tables as they are now, each with its columns."""
+        assert self.ducks is not None  # noqa: S101  (a write was just done)
+        if op == "load":
+            columns = await asyncio.to_thread(self.ducks.columns, program, str(a.get("table")))
+            self.access.register(dataset("duck", program, str(a.get("table"))), program, columns)
+            return
+        tables = (await self.ducks.call(program, "tables", {}))["tables"]
+        for one in tables:
+            self.access.register(dataset("duck", program, one["name"]), program, one["columns"])
+        names = {dataset("duck", program, one["name"]) for one in tables}
+        for entry in self.access.entries("duck", program):
+            if entry["name"] not in names:
+                self.access.forget(entry["name"])
+
+    async def _files(self, program: str, params: Any) -> None:
+        """The files of its own a program's statement named, in the catalog: each with its columns, read once."""
+        assert self.ducks is not None  # noqa: S101  (a statement was just run)
+        values = params.values() if isinstance(params, dict) else params if isinstance(params, list) else []
+        for value in values:
+            mark, path = next(iter(value.items())) if isinstance(value, dict) and len(value) == 1 else ("", None)
+            if mark not in ducks.MARKS or not isinstance(path, str) or ducks.GLOB.search(path):
+                continue
+            reader = ducks.READERS.get(Path(path).suffix.lower())
+            name = dataset("file", program, f"{ducks.MARKS[mark]}/{path}")
+            if reader is None or self.access.known(name):
+                continue
+            asked = {"sql": f"describe select * from {reader}(?)", "params": [value]}  # noqa: S608  (a reader's name)
+            try:
+                said = await self.ducks.call(program, "query", asked, True)
+            except RrotorError:
+                continue
+            self.access.register(name, program, [{"name": r[0], "type": r[1]} for r in said["rows"]])
+
+    async def duck(self, who: Principal, program: str, op: str, a: dict[str, Any]) -> dict[str, Any]:
+        """One operation of a program's DuckDB for `who`: the program itself (its own tables and files, and what
+        `use` names beside), an agent it asks for (what `use` names, as the agent is granted, and nothing else), or
+        a caller of the API (the program's tables it is granted)."""
+        if self.ducks is None:
+            raise Unavailable("This rrotor keeps no DuckDB.", code="E_DUCK")
+        own = who.kind == "program" and who.name == program
+        write = op in ducks.WRITES
+        if write and not own:
+            raise Forbidden("A program's tables are written by the program alone.", code="E_DUCK_READONLY")
+        shared = self._shared(who, program, a.get("use"), not own)
+        alone = not own or (who.clearance < 1 and self._classified(who, program, write, shared))
+        done = await self.ducks.call(program, op, a, own and not alone, shared=shared, alone=alone)
+        if write:
+            await self._kept(program, op, a)
+        if own and not alone:
+            await self._files(program, a.get("params"))
+        return done
+
+    # the graph
+
+    @staticmethod
+    def _types(a: dict[str, Any]) -> set[str]:
+        """The node types a write names: its nodes', and those at its edges' ends."""
+        nodes: list[Any] = a["nodes"] if isinstance(a.get("nodes"), list) else []
+        edges: list[Any] = a["edges"] if isinstance(a.get("edges"), list) else []
+        named = [*nodes, *(e.get(end) for e in edges if isinstance(e, dict) for end in ("from", "to"))]
+        return {n["type"] for n in named if isinstance(n, dict) and isinstance(n.get("type"), str)}
+
+    def graph_before(self, who: Principal, op: str, a: dict[str, Any]) -> None:
+        """A call of the graph, decided before it is done: a write of each type it names, a read of the type it
+        names."""
+        if op in graphs.WRITES:
+            for kind in sorted(self._types(a)):
+                self.need(who, "write", dataset("graph", name=kind))
+        elif op in ("node", "nodes", "neighbours") and isinstance(a.get("type"), str):
+            self.need(who, "read", dataset("graph", name=a["type"]))
+
+    def graph_after(self, who: Principal, op: str, a: dict[str, Any], answer: dict[str, Any]) -> dict[str, Any]:
+        """A call of the graph, done: the types it wrote are in the catalog (their first writer their owner), a type
+        whose last node it deleted is out of it, and what it read is answered without the nodes of a type `who` may
+        not read."""
+        if op == "upsert":
+            for kind in sorted(self._types(a)):
+                self.access.register(dataset("graph", name=kind), who.name if who.kind == "program" else "")
+            return answer
+        if op == "delete" and self.graph is not None:
+            for kind in sorted(self._types({"nodes": a.get("nodes")})):
+                if not self.graph.nodes(kind, None, 1, 0)["total"]:
+                    self.access.forget(dataset("graph", name=kind))
+        if op in graphs.WRITES or op == "reason":
+            return answer
+        seen: dict[str, bool] = {}
+
+        def kept(kind: Any) -> bool:
+            if not isinstance(kind, str):
+                return True
+            if kind not in seen:
+                seen[kind] = self.may(who, "read", dataset("graph", name=kind))
+            return seen[kind]
+
+        def gone(item: Any) -> bool:
+            """A node of a type not read, or an edge with such a node at an end."""
+            if not isinstance(item, dict):
+                return False
+            ends = [end for end in (item.get("from"), item.get("to")) if isinstance(end, dict)]
+            return not all(kept(kind) for kind in (item.get("type"), *(end.get("type") for end in ends)))
+
+        def clean(value: Any) -> Any:
+            if isinstance(value, dict):
+                return {k: clean(v) for k, v in value.items()}
+            if isinstance(value, list):
+                return [clean(item) for item in value if not gone(item)]
+            return value
+
+        cleaned: dict[str, Any] = clean(answer)
+        return cleaned
+
+    # Ada
+
+    def ada_before(self, who: Principal, op: str, a: dict[str, Any]) -> None:
+        """A call of Ada that names a model, decided before it is done."""
+        model = a.get("name") if op == "create" else a.get("model")
+        if isinstance(model, str) and model:
+            self.need(who, "write" if op in adas.WRITES else "read", dataset("ada", name=model))
+
+    def ada_after(self, who: Principal, op: str, a: dict[str, Any], answer: dict[str, Any]) -> dict[str, Any]:
+        """A call of Ada, done: a model made is in the catalog (its maker its owner), one deleted is out of it, and
+        the list of models is answered without those `who` may not read."""
+        if op == "create":
+            self.access.register(dataset("ada", name=str(a.get("name"))), who.name if who.kind == "program" else "")
+        elif op == "delete":
+            self.access.forget(dataset("ada", name=str(a.get("model"))))
+        elif op == "models":
+            models = [m for m in answer["models"] if self.may(who, "read", dataset("ada", name=str(m.get("name"))))]
+            return {**answer, "models": models}
+        return answer

@@ -13,6 +13,9 @@ h = Harness(program, tmp_path, approvals={"start": {"write"}}, http=FakeHttp({"h
 #   hold what the program wrote; ctx.graph.reason answers what h.graph.reasoned says (no solver runs in tests)
 # Ada (ctx.ada): ada=FakeAda("write", models={"tickets": spec}) (or "read"); ctx.ada.decide answers what
 #   h.ada.decided says (no kernel runs in tests); h.ada.cases["tickets"] holds what the program recorded
+# DuckDB (ctx.duck): duck=FakeDuck("write") (or "read"), a real DuckDB in memory where duckdb is installed (else
+#   h.duck.answers says what a call answers); h.duck.shared["duck:billing/subs"] = rows is what `use` reads
+# the data catalog (ctx.catalog): catalog=FakeCatalog([{"name": "duck:billing/subs", "kind": "duck", ...}])
 # the machine's folders the run is given (ctx.folders): folders=[{"path": str(tmp_path / "docs"), "access": "read"}]
 r = h.call("start", {"day": "2026-10-14"})   # Result needs_approval
 r = h.resume({"approved": True})               # Result done
@@ -20,7 +23,11 @@ r = h.resume({"approved": True})               # Result done
 
 from __future__ import annotations
 
+import base64
+import datetime as dt
+import decimal
 import json
+import tempfile
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from types import ModuleType
@@ -28,6 +35,7 @@ from typing import Any
 
 from rrotor.ada import Ada
 from rrotor.ctx import CliResult, Ctx, RunState, Secrets
+from rrotor.duck import Catalog, Duck
 from rrotor.graph import Graph
 from rrotor.http import Http, Response
 from rrotor.invoke import Outcome, invoke, lifecycle
@@ -253,7 +261,7 @@ class FakeGraph:
 
 
 class _Refused(Exception):
-    """A call FakeAda refuses, as rrotor would: its code and why."""
+    """A call a fake refuses, as rrotor would: its code and why."""
 
     def __init__(self, code: str, reason: str) -> None:
         super().__init__(reason)
@@ -374,6 +382,211 @@ class FakeAda:
         return {**self.decided(args), "model": args["model"], "version": 1, "ada": "fake"}
 
 
+READS = frozenset({"SELECT"})  # a statement's type, as DuckDB's parser names it
+CHANGES = READS | {"INSERT", "UPDATE", "DELETE", "MERGE_INTO", "CREATE", "DROP", "ALTER"}
+
+
+def _duckdb() -> Any:
+    """DuckDB, where a program's tests have it installed (the SDK itself is standard library only): None where not."""
+    try:
+        import duckdb
+    except ImportError:
+        return None
+    return duckdb
+
+
+def _quoted(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _shown(value: Any) -> Any:
+    """A value of DuckDB's as rrotor answers it: a decimal as a number, bytes as base64, a date or a time as its
+    text."""
+    if isinstance(value, decimal.Decimal):
+        return float(value)
+    if isinstance(value, bytes | bytearray):
+        return base64.b64encode(value).decode()
+    if isinstance(value, dict):
+        return {str(k): _shown(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_shown(v) for v in value]
+    if isinstance(value, dt.datetime | dt.date | dt.time):
+        return value.isoformat()
+    return value if value is None or isinstance(value, str | int | float | bool) else str(value)
+
+
+class FakeDuck:
+    """A program's DuckDB database as its ctx.duck meets it in tests: a real DuckDB, in memory, kept as long as the
+    fake is (so a table one call made is there for the next), where `duckdb` is installed beside the tests. `files`
+    and `data` are the folders `ctx.duck.file` and `ctx.duck.data` name (the Harness's own, unless given). `shared`
+    ({dataset: rows}) is what `use` reads: each dataset under its alias for that one query, and one that is not
+    there refused as ungranted (E_ACCESS_DENIED). `asked_as` lists each query made `as_agent`: (the agent, its SQL).
+    The kinds of statement rrotor runs are held to here; its limits, and the access plan (an agent here still reads
+    the program's own tables), are not. Where `duckdb` is not installed, each call answers what `answers` says of
+    it (`{"duck": <operation>, ...}`), and fails E_DUCK when the test set none. `access` is the manifest's `duck`:
+    "write", "read" or None."""
+
+    def __init__(self, access: str | None = "write", files: Path | None = None, data: Path | None = None) -> None:
+        self.access, self.files, self.data = access, files, data
+        self.shared: dict[str, list[dict[str, Any]]] = {}
+        self.asked_as: list[tuple[str, str]] = []
+        self.answers: Callable[[dict[str, Any]], Any] | None = None
+        self._db: Any = None  # opened on first use
+
+    def ask(self, ask: dict[str, Any]) -> dict[str, Any]:
+        """One call of DuckDB, answered as rrotor answers the worker."""
+        duckdb = _duckdb()
+        try:
+            if duckdb is None:
+                if self.answers is None:
+                    raise _Refused("E_DUCK", "duckdb is not installed here: set FakeDuck.answers")
+                return {"status": "done", "data": self.answers(ask)}
+            if self._db is None:
+                self._db = duckdb.connect(":memory:")
+            try:
+                return {"status": "done", "data": getattr(self, f"_{ask['duck']}")(ask)}
+            except duckdb.Error as err:
+                raise _Refused("E_DUCK", " ".join(str(err).split())) from None
+        except _Refused as err:
+            return {"status": "failed", "data": {"code": err.code, "reason": err.reason}}
+
+    def _statements(self, sql: str, allowed: frozenset[str]) -> list[Any]:
+        found: list[Any] = self._db.extract_statements(sql)
+        for one in found:
+            kind = one.type.name
+            if kind not in allowed:
+                why = "writes: this is a read" if kind in CHANGES else "is not run here"
+                raise _Refused("E_DUCK_READONLY" if kind in CHANGES else "E_DUCK_DENIED", f"A {kind} statement {why}.")
+        return found
+
+    def _param(self, value: Any) -> Any:
+        mark = next(iter(value)) if isinstance(value, dict) and len(value) == 1 else None
+        if mark not in ("$file", "$data"):
+            return value
+        root, rel = (self.files if mark == "$file" else self.data), str(value[mark])
+        if root is not None and "*" in Path(rel).name:
+            return sorted(str(p) for p in (root / rel).parent.glob(Path(rel).name))
+        if root is None or not (root / rel).is_file():
+            raise _Refused("E_DUCK_FILE", f"{rel} is not a file of this program's.")
+        return str(root / rel)
+
+    def _params(self, ask: dict[str, Any]) -> Any:
+        given = ask.get("params")
+        if isinstance(given, dict):
+            return {k: self._param(v) for k, v in given.items()}
+        return [self._param(v) for v in given or []] or None
+
+    def _rows(self, how: str, rows: list[dict[str, Any]]) -> None:
+        """Rows into a table as rrotor loads them: read by DuckDB as JSON, a line each."""
+        with tempfile.TemporaryDirectory() as folder:
+            arrived = Path(folder) / "rows.json"
+            arrived.write_text("\n".join(json.dumps(r) for r in rows))
+            source = "select * from read_json(?, format='newline_delimited')"
+            self._db.execute(f"{how} {source}", [str(arrived)])
+
+    def _query(self, ask: dict[str, Any]) -> dict[str, Any]:
+        found = self._statements(ask["sql"], READS)
+        if len(found) != 1:
+            raise _Refused("E_DUCK", "A query is one statement.")
+        if ask.get("as_agent"):
+            self.asked_as.append((ask["as_agent"], ask["sql"]))
+        limit, use = int(ask.get("limit") or 1000), ask.get("use") or {}
+        try:
+            for alias, dataset in use.items():
+                if dataset not in self.shared:
+                    raise _Refused("E_ACCESS_DENIED", f"Nothing grants this program {dataset}.")
+                self._rows(f"create or replace temp table {_quoted(alias)} as", self.shared[dataset])
+            done = self._db.execute(found[0], self._params(ask))
+            columns = [{"name": c[0], "type": str(c[1])} for c in done.description or []]
+            fetched = done.fetchmany(limit + 1)
+        finally:
+            for alias in use:
+                self._db.execute(f"drop table if exists temp.main.{_quoted(alias)}")
+        rows = [[_shown(v) for v in row] for row in fetched[:limit]]
+        return {"columns": columns, "rows": rows, "truncated": len(fetched) > limit}
+
+    def _execute(self, ask: dict[str, Any]) -> dict[str, Any]:
+        found, changed = self._statements(ask["sql"], CHANGES), 0
+        self._db.execute("begin")
+        try:
+            for one in found:
+                row = self._db.execute(one, self._params(ask)).fetchone()
+                if one.type.name in ("INSERT", "UPDATE", "DELETE"):
+                    changed += int(row[0]) if row and isinstance(row[0], int) else 0
+        except BaseException:
+            self._db.execute("rollback")
+            raise
+        self._db.execute("commit")
+        return {"statements": len(found), "rows": changed}
+
+    def _load(self, ask: dict[str, Any]) -> dict[str, Any]:
+        name, rows = str(ask["table"]), list(ask.get("rows") or [])
+        if rows:
+            held = "select 1 from information_schema.tables where table_schema = 'main' and table_name = ?"
+            there = self._db.execute(held, [name]).fetchone()
+            how = f"insert into {_quoted(name)} by name" if there and not ask.get("replace") else None
+            self._rows(how or f"create or replace table {_quoted(name)} as", rows)
+        return {"table": name, "rows": len(rows)}
+
+    def _tables(self, _: dict[str, Any]) -> dict[str, Any]:
+        found = self._db.execute(
+            "select table_name, table_type from information_schema.tables where table_schema = 'main' order by 1"
+        ).fetchall()
+        out = []
+        for name, kind in found:
+            columns = self._db.execute(
+                "select column_name, data_type from information_schema.columns where table_schema = 'main' "
+                "and table_name = ? order by ordinal_position",
+                [name],
+            ).fetchall()
+            count = self._db.execute(f"select count(*) from {_quoted(name)}").fetchone()  # noqa: S608
+            out.append(
+                {
+                    "name": name,
+                    "kind": "view" if kind == "VIEW" else "table",
+                    "rows": count[0],
+                    "columns": [{"name": c, "type": t} for c, t in columns],
+                }
+            )
+        return {"tables": out}
+
+
+class FakeCatalog:
+    """The rrotor's data catalog as a program's ctx.catalog meets it in tests: `entries`, each a dataset as the
+    catalog shows one (`{name, kind, owner, description, tags, columns: [{name, type}], …}`), listed by name.
+    A search here is plain: the entries whose name, description, columns or tags hold the query."""
+
+    def __init__(self, entries: Iterable[Mapping[str, Any]] = ()) -> None:
+        self.entries: list[dict[str, Any]] = [dict(e) for e in entries]
+
+    @staticmethod
+    def _words(entry: dict[str, Any]) -> str:
+        columns = [str(c["name"]) for c in entry.get("columns") or []]
+        said = [str(entry["name"]), str(entry.get("description") or ""), *columns, *(entry.get("tags") or [])]
+        return " ".join(said).lower()
+
+    def ask(self, ask: dict[str, Any]) -> dict[str, Any]:
+        """One read of the catalog, answered as rrotor answers the worker."""
+        if ask["catalog"] == "show":
+            found = next((e for e in self.entries if e["name"] == ask["dataset"]), None)
+            if found is None:
+                reason = f"The catalog has no dataset {ask['dataset']!r}."
+                return {"status": "failed", "data": {"code": "E_DATASET_MISSING", "reason": reason}}
+            return {"status": "done", "data": found}
+        kind, owner, tag, query = (ask.get(k) for k in ("kind", "owner", "tag", "query"))
+        if query:
+            listed = [e for e in self.entries if str(query).lower() in self._words(e)]
+        else:
+            listed = [
+                e
+                for e in self.entries
+                if kind in (None, e.get("kind"))
+                and owner in (None, e.get("owner"))
+                and (tag is None or tag in (e.get("tags") or []))
+            ]
+        return {"status": "done", "data": {"datasets": sorted(listed, key=lambda e: str(e["name"]))}}
+
+
 class Harness:
     """One run of a program module: `call`, then `resume` with each answer, as rrotor would."""
 
@@ -396,8 +609,13 @@ class Harness:
         graph: FakeGraph | None = None,
         folders: Iterable[Mapping[str, str]] = (),
         ada: FakeAda | None = None,
+        duck: FakeDuck | None = None,
+        catalog: FakeCatalog | None = None,
     ) -> None:
         self.program, self.files, self.database = program, files, database
+        self.duck = duck or FakeDuck(None)  # ctx.duck: a manifest that names none refuses, as on rrotor
+        self.duck.files, self.duck.data = self.duck.files or files, self.duck.data or data  # its files: the run's own
+        self.catalog = catalog or FakeCatalog()  # ctx.catalog: the datasets a test says there are
         self.ada = ada or FakeAda(None)  # ctx.ada: a manifest that names none refuses, as on rrotor
         self.folders = tuple(folders)  # ctx.folders: the machine's folders the run is given
         self.graph = graph or FakeGraph(None)  # ctx.graph: a manifest that names none refuses, as on rrotor
@@ -444,6 +662,8 @@ class Harness:
             request=self._cli,
             graph=Graph(self.graph.access, self.graph.ask),
             ada=Ada(self.ada.access, self.ada.ask),
+            duck=Duck(self.duck.access, self.duck.ask),
+            catalog=Catalog(self.catalog.ask),
             folders=self.folders,
         )
 

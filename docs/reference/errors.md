@@ -14,7 +14,7 @@ without one is a failed run's, or is raised inside a cluster or at start.
 | Code | Status | When |
 |---|---|---|
 | `E_AUTH` | 401 | No bearer, or one the gate does not take |
-| `E_FORBIDDEN` | 403 | The caller may not do this (a runtime key publishing an app on a public rrotor) |
+| `E_FORBIDDEN` | 403 | The caller may not do this (a runtime key publishing an app on a public rrotor; a runtime key or the link setting the access plan or describing a dataset) |
 | `E_LOCAL_ONLY` | 403 | A route that changes the runtime itself, on a hosted or self-hosted rrotor |
 | `E_HOST` | 421 | A `Host` that is not this rrotor's address |
 | `E_ORIGIN` | 403 | An `Origin` that is not this rrotor's own |
@@ -108,6 +108,25 @@ without one is a failed run's, or is raised inside a cluster or at start.
 | `E_GRAPH_UNDECLARED`, `E_GRAPH_READONLY` | in a program | `ctx.graph` without `"graph"`; a write with `"graph": "read"` |
 | `E_REASON` | 400 | A rule or a claim that does not read, naming it |
 | `E_RULES` | 400 | Rules that cannot all hold, or an `on_broken` that is neither `record` nor `fail` |
+
+## DuckDB, the data catalog and access control
+
+| Code | Status | When |
+|---|---|---|
+| `E_DUCK` | 400, 503 | SQL DuckDB could not read or run (a column not granted reads as DuckDB's own "column not found"), a call that is misshapen (`limit`, `params`, `use`, a table's name, `rows`), a dataset that is not DuckDB's to read; no DuckDB is kept here ([DuckDB](../concepts/duck.md)) |
+| `E_DUCK_DENIED` | 403 | A statement that is not run here (`COPY`, `EXPORT`, `ATTACH`, `INSTALL`, `LOAD`, `SET`, `PRAGMA`, `CALL`, `EXPLAIN`), or one DuckDB itself refused: a path, a URL, a setting |
+| `E_DUCK_READONLY` | 403 | A statement that writes in a read; a write with `"duck": "read"`; a write of a program's tables by anyone but the program |
+| `E_DUCK_FILE` | 403, 400 | A file that is not a plain file inside the program's own `files/` or data folder (a link, a path that leaves it, one not there), or one named by a caller or an agent; 400 for more than 1,000 files in one call |
+| `E_DUCK_TIMEOUT` | 408 | The statement took more than 60 seconds and was stopped |
+| `E_DUCK_UNDECLARED` | in a program, 409 | `ctx.duck` without `"duck"`; over the API, a program that does not name `duck` |
+| `E_ACCESS_DENIED` | 403 | The access plan refused a read or a write of a dataset, with `decision` (`rule`: `default-deny`, `classification`, or the grant whose `when` did not hold) ([access control](../concepts/access-control.md)) |
+| `E_ACCESS` | 422, 400, 503 | A plan, a grant, a `check` or a description that does not read; no such catalog or access operation; no data catalog is kept here |
+| `E_ACCESS_VERSION` | 404 | No such version of the access plan |
+| `E_DATASET_MISSING` | 404 | The catalog has no dataset of that name ([the data catalog](../concepts/data-catalog.md)) |
+
+In a program each is a `DuckError` with the code (`ctx.catalog.show` answers `None` for `E_DATASET_MISSING`); a
+refusal by the plan of `ctx.graph` or `ctx.ada` is that call's own error (`GraphError`, `AdaError`) with
+`E_ACCESS_DENIED`.
 
 ## Ada models
 

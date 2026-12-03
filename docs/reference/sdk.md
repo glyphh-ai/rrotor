@@ -31,6 +31,8 @@ ctx.cli(name, args, stdin=None) -> CliResult   # a command of a CLI the manifest
 ctx.agent(name, approve=False) -> Agent        # a session with a CLI that is an agent (ACP): .prompt(text), .end() (agents)
 ctx.graph                     # the rrotor's graph ("graph": "read" or "write"): rows, upsert, search, node, … (the graph)
 ctx.ada                       # the rrotor's Ada models ("ada": "read" or "write"): decide, record, models, … (Ada models)
+ctx.duck                      # its own DuckDB database ("duck": "read" or "write"): query, execute, load, tables, file, data (DuckDB)
+ctx.catalog                   # the rrotor's data catalog, read: list, search, show (the data catalog)
 ctx.folders                   # the machine's folders this run was given: ({"path", "access": "read" | "write"}, …) (folders)
 rrotor.files.Files(ctx.folders, before=None)   # their files, every path checked: list, read, search, write, move (folders)
 ctx.log(message, **detail)
@@ -61,6 +63,22 @@ Ada with `ctx.ada`, not with the SDK: the sandbox has no route to a local rrotor
   answered is a checkpoint of the same key: a resumed run reads it back, never running it twice. A command that
   could not run raises `CliError` with its code (`E_SECRET_MISSING`, `E_LIMIT_SECONDS`, …); a nonzero exit is
   still an answer (`CliResult.ok` is false). A program stopped mid-command leaves the command to end as its own run.
+- **`ctx.duck`** ([DuckDB](../concepts/duck.md)) is the program's own DuckDB database, kept and run by rrotor:
+  the worker asks the runner over its channel (`duck`, answered `duck_result`), and DuckDB is not in the sandbox.
+  `query(sql, params=None, limit=None, use=None, as_agent=None)` answers one `SELECT`'s rows, each a dict by
+  column, with `.columns` and `.truncated` (1,000 rows unless `limit` says, 10,000 at most); `execute(sql,
+  params=None)` runs statements that make and change tables, whole or not at all (`{statements, rows}`);
+  `load(table, rows, replace=False)` puts rows (dicts) into a table, 5,000 or 4 MB a batch, and answers how many;
+  `tables()` lists what it holds; `file(path)` and `data(path)` name a file of its own `files/` or data folder as a
+  statement's parameter, the only way a file is named. `use={"alias": "<dataset>"}` reads a dataset of the catalog
+  that is not the program's own, as [the access plan](../concepts/access-control.md) grants it; `as_agent="<cli>"`
+  runs the query as an agent the program calls (a CLI its `clis` names), with that agent's grants and none of the
+  program's own tables or files. A refusal raises `DuckError` with its `code`: `E_DUCK_UNDECLARED` (no `"duck"`),
+  `E_DUCK_READONLY` (a write with `"duck": "read"`), `E_DUCK`, `E_DUCK_DENIED`, `E_DUCK_FILE`, `E_DUCK_TIMEOUT`,
+  `E_ACCESS_DENIED` ([error codes](errors.md)).
+- **`ctx.catalog`** ([the data catalog](../concepts/data-catalog.md)) reads the rrotor's data catalog, whatever the
+  manifest names: `list(kind=None, owner=None, tag=None)`, `search(query)` and `show(name)` (`None` when there is
+  no such dataset). Reading an entry is not reading its data. A failure raises `DuckError`.
 - **`rrotor.testing`** gives a program's own tests a `Ctx` with no sandbox (`Harness`): inputs, answers, a folder,
   an `http` that answers what the test says, `secrets={...}` (with `declared=[...]`, the names the manifest
   declares), `database=<a file>` for `ctx.db`, and `clis={"claude": FakeCli("answer", allow=…, approvals=…)}` for
@@ -68,6 +86,14 @@ Ada with `ctx.ada`, not with the SDK: the sandbox has no route to a local rrotor
   `graph=FakeGraph("write")` for `ctx.graph`: a graph kept in memory (`h.graph.nodes`, `h.graph.edges` hold what the
   program wrote; its search is by plain words, not BM25), and `ada=FakeAda("write", models={"tickets": spec})` for
   `ctx.ada`: no kernel runs in a program's tests, so `ctx.ada.decide` answers what the test sets (`h.ada.decided`),
-  and `h.ada.cases` holds what the program recorded.
+  and `h.ada.cases` holds what the program recorded; and `duck=FakeDuck("write")` (or `"read"`) for `ctx.duck`: a
+  real DuckDB kept in memory for as long as the fake is, where `duckdb` is installed beside the tests (the SDK
+  itself imports none), with `ctx.duck.file` and `ctx.duck.data` naming the Harness's own folders;
+  `h.duck.shared["duck:billing/subscriptions"] = rows` is what `use` reads (a dataset not there is refused,
+  `E_ACCESS_DENIED`), and `h.duck.asked_as` lists each query made `as_agent` (the agent, its SQL). It holds a call
+  to the kinds of statement rrotor runs, not to rrotor's limits or the access plan (an agent there still reads the
+  program's own tables); where `duckdb` is not installed, each call answers what `h.duck.answers` says, and fails
+  `E_DUCK` when the test set none. `catalog=FakeCatalog([{"name": "duck:billing/subscriptions", "kind": "duck",
+  …}])` is the catalog `ctx.catalog` reads: its search is by plain words.
 - **`load` and `end` are rrotor's:** it calls a program's `load(ctx)` before every run and `end(ctx)` after, so a
   helper of another shape must not take those names (a pipeline's last step is `store`, not `load`).

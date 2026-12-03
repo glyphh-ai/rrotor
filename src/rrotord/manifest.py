@@ -368,6 +368,8 @@ class Manifest(BaseModel):
     graph: Literal["read", "write"] | None = None
     # the rrotor's Ada models (rrotord/ada.py), as ctx.ada: decide and describe, or record, make and delete too
     ada: Literal["read", "write"] | None = None
+    # its own DuckDB database (rrotord/duck.py), as ctx.duck: query (its files, what it is granted), or keep tables too
+    duck: Literal["read", "write"] | None = None
     # its calls may carry folders of this machine (rrotord/folders.py), mounted for the run and told as ctx.folders
     folders: bool = False
 
@@ -443,6 +445,7 @@ class Manifest(BaseModel):
                 ("clis", self.clis),
                 ("graph", self.graph),
                 ("ada", self.ada),
+                ("duck", self.duck),
                 ("folders", self.folders),
             )
             if value
@@ -480,9 +483,9 @@ class Manifest(BaseModel):
     def head_only(self) -> bool:
         """A program that keeps state in its data folder (its SQLite database too), which never replicates, or reads
         secrets, which only the head's vault holds, or a CLI (its install, the head's build, and its home never
-        replicate), or a program that runs CLIs (which run on the head), or one that names the graph or Ada (the
-        head's alone, as the vault is): every call to it runs on the head."""
-        local = self.graph is not None or self.ada is not None
+        replicate), or a program that runs CLIs (which run on the head), or one that names the graph, Ada or
+        DuckDB (the head's alone, as the vault is): every call to it runs on the head."""
+        local = self.graph is not None or self.ada is not None or self.duck is not None
         return self.keeps_data or bool(self.secrets) or self.kind == "cli" or bool(self.clis) or local
 
     def writes(self, function: str) -> bool:

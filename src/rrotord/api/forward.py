@@ -160,4 +160,11 @@ async def _serve(s: Services, op: Any, args: dict[str, Any]) -> dict[str, Any]:
             return await ops.graph(s, str(args.get("graph") or ""), dict(args.get("data") or {}))
         case "ada":
             return await ops.ada(s, str(args.get("ada") or ""), dict(args.get("data") or {}))
+        case "duck":
+            asked = str(args.get("duck") or "")
+            return await ops.duck(s, str(args.get("program") or ""), asked, dict(args.get("data") or {}))
+        case "catalog":
+            return await ops.catalog(s, str(args.get("catalog") or ""), dict(args.get("data") or {}))
+        case "access_plan":
+            return await ops.access_plan(s, str(args.get("access") or ""), dict(args.get("data") or {}))
     raise BadRequest(f"There is no forwarded operation {op!r}.", code="E_CLUSTER_MESSAGE")

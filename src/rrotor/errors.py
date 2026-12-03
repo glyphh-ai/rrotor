@@ -127,6 +127,28 @@ class AdaError(ProgramError):
         )
 
 
+class DuckError(ProgramError):
+    """`ctx.duck` or `ctx.catalog` refused or failed: a program whose manifest does not name `duck`, one that only
+    reads writing, a statement DuckDB could not run or that is not run here (E_DUCK, E_DUCK_DENIED), a file that is
+    not the program's own (E_DUCK_FILE), one that took too long (E_DUCK_TIMEOUT), or data the access plan does not
+    grant (E_ACCESS_DENIED)."""
+
+    def __init__(self, message: str, code: str = "E_DUCK") -> None:
+        super().__init__(message)
+        self.code = code
+
+    @classmethod
+    def undeclared(cls) -> DuckError:
+        return cls(
+            'ctx.duck is the program\'s DuckDB database: add "duck": "read" (or "write") to glyphh.json.',
+            "E_DUCK_UNDECLARED",
+        )
+
+    @classmethod
+    def readonly(cls) -> DuckError:
+        return cls('This program reads with DuckDB: writing needs "duck": "write" in glyphh.json.', "E_DUCK_READONLY")
+
+
 class NotJson(ProgramError):
     """A checkpoint's value or a Result's data that JSON cannot carry."""
 

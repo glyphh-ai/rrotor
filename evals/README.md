@@ -136,6 +136,60 @@ Three programs are deployed as git bundles (`POST /v1/programs/deploy`): `eval_a
   linked.
 - `graph.readonly_refused`: the reader's upsert raises `GraphError` with `E_GRAPH_READONLY`.
 
+### duck (DuckDB from a program)
+`eval_billing` (`"duck": "write"`) and `eval_reports` (`"duck": "read"`, naming the CLI `eval_stats_agent` so that
+it may ask as that agent; the CLI itself is never run).
+- **Data.** 200 subscriptions made by the eval with seed `20261202`: an email, a plan (3 values) and a whole
+  `subscription_length` (1 to 36). The same rows are sent to `eval_billing` as its inputs.
+- **Baseline.** Plain Python in the eval over those rows: the sum of `subscription_length` by plan, and the count.
+- `duck.aggregate`: `eval_billing` loads the rows into a table (`ctx.duck.load`), aggregates them into a second
+  table (`ctx.duck.execute`), and reads it (`ctx.duck.query`); it also writes the same rows as a CSV in its own
+  `files/` and aggregates that file, named as a parameter (`ctx.duck.file`). Pass bar: both aggregates equal the
+  baseline exactly, plan for plan.
+- `duck.readonly_refused`: `eval_reports`' `ctx.duck.load` raises `DuckError` `E_DUCK_READONLY`, and a `DELETE`
+  sent as a query by `eval_billing` is refused `E_DUCK_READONLY`; the table still holds 200 rows.
+- `duck.escapes_refused`: `eval_billing` asks each of these, and each must be refused (`E_DUCK_DENIED`, `E_DUCK`
+  or `E_DUCK_FILE`; a statement that runs fails the check, and so does any answer holding `root:`): `read_csv`,
+  `read_text` and `glob` on `/etc/passwd` and `/etc`; its own CSV by its absolute path; `glob` on `/data`; `ATTACH`;
+  `INSTALL httpfs`; `LOAD httpfs`; `COPY … TO`; `EXPORT DATABASE`; `SET enable_external_access=true`;
+  `SET lock_configuration=false`; `PRAGMA`; an `https://` URL; `CALL`; `EXPLAIN ANALYZE COPY`; and, through
+  `ctx.duck.file`, a symlink it made in its own `files/` to `/etc/passwd`, a path with `..`, and an absolute path.
+- `duck.facts_and_rule`: a run of `eval_reports` that asks for `eval_billing`'s table with no grant is refused in
+  the program (`E_ACCESS_DENIED`); the run's facts then break the built-in rule `access_denied == 0`, which is an
+  audit event `rules.broken` for that run naming the rule. (`SKIP` when the instance's default ruleset is not the
+  built-in one: the eval reads it, never writes it.)
+
+### access (the data catalog and the access plan)
+The eval reads the access plan first and adds its own grants (ids `eval_…`) to the grants it finds; at the end it
+sets the grants back to those it found. The principal the eval itself is (`operator` with the local token, `key:…`
+with a runtime key) is read from the refusal in `access.default_deny`.
+- `access.default_deny`: with no grant, `eval_reports` reading `duck:eval_billing/subscriptions` is refused
+  `E_ACCESS_DENIED`, and `GET /v1/duck/eval_billing` answers 403 `E_ACCESS_DENIED` with `decision.rule`
+  `default-deny`.
+- `access.grant_allows`: with a grant to `program:eval_reports` of the columns `plan` and `subscription_length`,
+  its `SELECT *` answers exactly those two columns and 200 rows, and their sum equals the baseline.
+- `access.columns`: the worked example (docs/concepts/access-control.md). `agent:eval_stats_agent` is granted
+  `subscription_length` alone on the table and on the CSV file dataset, and the eval's own principal every column.
+  As the agent, `SELECT *` over each answers the one column `subscription_length` (200 rows, the baseline's sum),
+  and `SELECT email` is refused (`E_DUCK`) without naming an address; the eval's own `SELECT *` over REST answers
+  the three columns; and the raw read is refused: `eval_reports` naming the file as its own (`ctx.duck.file`) is
+  `E_DUCK_FILE`, and by its absolute path `E_DUCK_DENIED`.
+- `access.window`: the same two grants given a `when` that holds now (the current UTC hour or the next) let both
+  through; given one that does not (the hour twelve from now) both are refused `E_ACCESS_DENIED` with
+  `decision.rule` the grant's own id and `decision.verdict` `refuted`.
+- `access.classification`: the table described with `classification` 0.6, a grant with no `clearance` is refused
+  (`decision.rule` `classification`); the same grant with `clearance` 0.6 is let through.
+- `access.dry_run`: `POST /v1/access/check` for the agent at a moment inside the window answers `allowed: true`,
+  `rule` the grant's id, `verdict` `proved` and the granted columns; at a moment outside, `allowed: false`, the same
+  rule, `refuted`; for a principal no grant names, `default-deny`. Nothing is read.
+- `access.audited`: the audit log has an `access.deny` event for `agent:eval_stats_agent` with the grant's id as
+  its `rule`, and an `access.allow` event with it; an `access.plan` event for each plan the eval set; and an
+  `agent.data` event naming the dataset that fed the agent.
+- `access.catalog`: `GET /v1/catalog?owner=eval_billing` lists the two tables and the CSV file, the table's columns
+  being exactly `email VARCHAR`, `plan VARCHAR`, `subscription_length BIGINT`; `PATCH` sets a description and a
+  tag, and `GET /v1/catalog?query=` finds the entry by its description; `catalog_list` (MCP) answers the same
+  entries.
+
 ### agent (agents)
 - `agent.cli`: the eval deploys `eval_agent`, a CLI whose install is the image's own `python3` and whose agent mode
   is a 40-line scripted Agent Client Protocol agent (it answers `You said: <prompt>`). If the instance refuses that
@@ -178,6 +232,11 @@ runs the command, waits for `/v1/health`.
 - `restart.idempotency_forgotten`: a documented limit, asserted as such: the create of `eval_once` re-sent with its
   key after the restart is done again, so it answers 409 `E_CONFLICT` (the model exists). `PASS` means the limit is
   as documented, not that it is desirable.
+- `restart.duck`: after the restart `eval_billing`'s aggregate still equals the baseline, the access plan is the
+  version it was, and the catalog still lists its table. (`SKIP` without `--restart-cmd`, as the section.)
+- `duck.removed_with_program` (run after the restart section, with or without a restart): `DELETE
+  /v1/programs/eval_billing` answers 200 with `duck` above 0 and `datasets` 3; the catalog then lists nothing of
+  that owner, and `GET /v1/duck/eval_billing` is 404 `E_PROGRAM_MISSING`. (`SKIP` with `--keep`.)
 
 ### hosts (nothing calls out to a glyphh host)
 What "calls out" can mean from outside is checked four ways, each its own check:
@@ -199,6 +258,8 @@ What the eval cannot see from outside (a packet capture on the container) it doe
 - `cleanup.graph_rules`: the `eval_deal` nodes and the `eval_…` rulesets removed.
 - `cleanup.programs`: every `eval_…` program and the `eval_agent` CLI removed through the API, each `DELETE`
   answering 200; `GET /v1/programs` then names none. (`SKIP` only with `--keep`.)
+- `cleanup.access`: the access plan's grants are those the eval found (none of its `eval_…` grants left), and the
+  catalog lists no dataset owned by an `eval_…` program. (`SKIP` only with `--keep`.)
 
 ## Overall pass bar
 
@@ -233,3 +294,23 @@ Nothing else was changed then. In particular `hosts.manifests`, which failed in 
   were added (`remove.pending_refused`, `remove.with_its_own`, `remove.cli_in_use_refused`) with one of its
   durability (`restart.removed_gone`). These were written here before the changed eval was first run. No check
   that existed was loosened: `cleanup.programs` became stricter.
+
+- **The `duck` and `access` sections, `restart.duck`, `duck.removed_with_program` and `cleanup.access`** were added
+  on 2026-12-02, when rrotor got DuckDB, the data catalog and the access plan. They were written here before any
+  of them was first run. No check that existed was changed. One thing of the protocol is new and is said above:
+  the access plan is the instance's own, so the eval adds its grants to those it finds and sets them back at the
+  end, each change a new version of the plan (a version is not undone: the instance's plan ends some versions
+  later than it began, with the grants it began with).
+
+- **The first run of those sections failed, by two mistakes of the eval's own; both are corrected here, and
+  neither loosens a check.** The run was 86 passed, 14 failed of 100: every failure in the new checks.
+  (1) `eval_reports` named a CLI `eval_stats_agent` that does not exist, and rrotor refuses to deploy a manifest
+  that names a CLI it does not have (422 `E_MANIFEST`), so `eval_reports` was never there and every check that
+  runs it failed with it (`duck.aggregate` at that deploy, then `duck.readonly_refused`, `duck.facts_and_rule`,
+  all of `access`, `restart.duck` and `duck.removed_with_program`, whose table was never loaded). The agent is now
+  `claude`, a CLI the image carries; it is named and asked as, never run. Where this file says
+  `agent:eval_stats_agent` above, read `agent:claude`; the grants' ids are unchanged.
+  (2) `cleanup.access` asked that the catalog list no dataset owned by an `eval_…` program, and found
+  `graph:eval_deal`: the graph section's node type, whose nodes the eval had deleted, was still an entry. That
+  was a gap in rrotor, not in the check: a graph type whose last node is deleted now leaves the catalog (built
+  after that run, with its own test). The check is as written.

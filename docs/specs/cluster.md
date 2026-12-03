@@ -59,7 +59,9 @@ token from its own environment, when it has them), the link's outbox (the head's
 node's own, gathered at the head, [7](#7-logging-audit-and-drains)), every program's data folder, and the vault
 (`vault/`: the rrotor's key and the programs' secrets, node-local; a follower refuses to set or delete one), the
 graph (`graph/`: the head's alone; a program that names it runs on the head, and a follower sends the API's graph
-calls there), and
+calls there), the programs' DuckDB databases (`duck/`), the data catalog and the access plan (`catalog/`): the
+head's alone in the same way (a program that names `duck` runs on the head, and a follower sends the API's DuckDB,
+catalog and access calls there), and
 `schedules.json` (the schedules' pauses and last runs: only the head fires schedules, and a follower refuses a pause).
 
 **No program's state replicates.** A program with `"data": true` keeps its state in its data folder on the head, and

@@ -1,8 +1,8 @@
 # rrotor documentation
 
 rrotor is an open-source, self-hosted runtime for programs: versioned, sandboxed and held to rules. A program can
-call Ada decision models, agents, the context graph, CLIs, secrets, approvals and schedules, and the whole of it answers
-over REST and MCP. It is a research project from Glyphh Labs. These pages describe what is built.
+call Ada decision models, agents, the context graph, DuckDB, CLIs, secrets, approvals and schedules, and the whole of it answers
+over REST and MCP. Every access to data passes one access plan. It is a research project from Glyphh Labs. These pages describe what is built.
 
 ## Getting started
 
@@ -27,6 +27,9 @@ over REST and MCP. It is a research project from Glyphh Labs. These pages descri
 | [Agents](concepts/acp-agents.md) | A program runs an agent over the Agent Client Protocol |
 | [Ada models](concepts/ada.md) | Decision models from precedents, kept on the volume; versions and jobs |
 | [The context graph](concepts/graph.md) | One knowledge graph that runs write and later runs read: nodes, edges, search |
+| [DuckDB: data aggregation](concepts/duck.md) | A program's own DuckDB database, declared and called; its limits, and every way out of it shut |
+| [The data catalog](concepts/data-catalog.md) | One registry of every dataset a rrotor holds: kind, owner, columns, classification |
+| [Access control](concepts/access-control.md) | The access plan every data access passes first: principals, grants by column and by time, the worked example |
 | [Reasoning by proof](concepts/reasoning.md) | A claim checked against rules and facts with Z3 |
 | [Rules on every run](concepts/rules.md) | What rrotor observed of a run, checked against rules it keeps itself |
 | [Audit](concepts/audit.md) | Every act an event, kept on disk |
@@ -76,4 +79,5 @@ over REST and MCP. It is a research project from Glyphh Labs. These pages descri
 | [Release notes](releases/README.md) | Each version; the full list is [`CHANGELOG.md`](../CHANGELOG.md) |
 | [Not built yet](not-built-yet.md) | What is decided but not built, and its specs: [`specs/`](specs/) |
 
-[`architecture.md`](architecture.md) was one long page; it is now a map from its old sections to these pages.
+[`architecture.md`](architecture.md) was one long page; it is now the diagram of the whole rrotor and a map from its
+old sections to these pages.

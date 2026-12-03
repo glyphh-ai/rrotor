@@ -1,0 +1,97 @@
+# The data catalog
+
+[Docs](../README.md) › Concepts
+
+The data catalog is **one registry of every dataset a rrotor holds**: what it is, whose it is, its columns, how
+sensitive it is, and who last touched it (`rrotord/policy.py`). rrotor registers an entry when the data is made; an
+operator describes and labels it. [The access plan](access-control.md) decides by it.
+
+It is not the apps' catalogue (`rrotord/catalogue.py`, the review of what is published as an app,
+[apps](apps.md)): that one is about pages, this one about data.
+
+| Dataset | Name | Registered |
+|---|---|---|
+| A program's DuckDB table | `duck:<program>/<table>` | When the program loads, creates, alters or drops it, with its columns as they are now; a table dropped is out of the catalog |
+| A program's file | `file:<program>/files/<path>`, `file:<program>/data/<path>` | The first time its owner names it in a DuckDB statement (`ctx.duck.file`, `ctx.duck.data`), its columns read once with `DESCRIBE`. Only a file DuckDB reads here (`.parquet`, `.csv`, `.json`, `.jsonl`), named whole: a pattern registers nothing |
+| A program's SQLite database | `sqlite:<program>` | When a run of the program starts, its columns as `table.column` |
+| A node type of the graph | `graph:<type>` | On the first write of a node of that type; its first writer, when a program, is its owner. Out of the catalog when a delete removes the type's last node |
+| An Ada model | `ada:<model>` | When it is made (its maker, when a program, its owner); out of the catalog when it is deleted |
+
+## An entry
+
+```json
+{
+  "name": "file:billing/files/subscriptions.parquet",
+  "kind": "file",
+  "owner": "billing",
+  "description": "",
+  "classification": 0.0,
+  "tags": [],
+  "created_at": "2026-12-02T10:30:00+00:00",
+  "updated_at": "2026-12-02T10:30:00+00:00",
+  "columns": [
+    {"name": "email", "type": "VARCHAR"},
+    {"name": "plan", "type": "VARCHAR"},
+    {"name": "subscription_length", "type": "INTEGER"}
+  ],
+  "last_access": {"at": "2026-12-02T10:30:00+00:00", "by": "person:coworker@example.com", "action": "read"},
+  "trusted_engines": ["rrotor's DuckDB (ctx.duck, duck_query)"],
+  "raw_access": "its owner alone (ctx.files, its sandbox)"
+}
+```
+
+| Field | What |
+|---|---|
+| `name`, `kind` | The dataset's name, and `duck`, `file`, `sqlite`, `graph` or `ada` |
+| `owner` | The program whose it is; empty for a graph type or a model a caller made |
+| `columns` | `[{name, type}]` where rrotor can read them (500 at most); a graph type and an Ada model have none |
+| `description`, `tags` | What an operator says of it: text (2,000 characters at most) and at most 32 tags |
+| `classification` | 0 to 1: the clearance reading it takes ([access control](access-control.md#classification-and-clearance)). 0 until an operator says |
+| `created_at`, `updated_at` | When it was registered and last changed, UTC |
+| `last_access` | `{at, by, action}`: the last access the plan let through, noted at most once a minute for the same principal |
+| `trusted_engines` | The engines trusted to keep a grant on it: rrotor's DuckDB for `duck` and `file`, the graph for `graph`, Ada for `ada`, none for `sqlite` |
+| `raw_access` | Who may read it raw: its owner alone for `duck`, `file` and `sqlite`; nobody for `graph` and `ada`, which are rrotor's |
+
+What rrotor found itself (the columns, when it was made) stays when an operator describes it, and what an operator
+said stays when the data changes.
+
+## Reading it
+
+Reading an entry is not reading its data: that takes a grant. So every program may read the catalog, whatever its
+manifest names, and every caller the gate lets in:
+
+| Call | Does |
+|---|---|
+| `ctx.catalog.list(kind=None, owner=None, tag=None)` | The datasets, by name: those of a kind, an owner or a tag |
+| `ctx.catalog.search(query)` | The datasets whose name, description, columns or tags answer `query` (the graph's own search, by words; 50 at most) |
+| `ctx.catalog.show(name)` | One dataset, whole; `None` when the catalog has none of that name |
+| `GET /v1/catalog`, `catalog_list` `{kind?, owner?, tag?, query?}` | `{datasets: [...]}`: `?kind=`, `?owner=`, `?tag=`, `?query=` |
+| `GET /v1/catalog/{dataset}`, `catalog_show` `{dataset}` | One entry; 404 `E_DATASET_MISSING` |
+
+In a program's tests, `rrotor.testing.FakeCatalog([...])` is the catalog a test says there is.
+
+## Describing a dataset
+
+`PATCH /v1/catalog/{dataset}` and `catalog_describe` `{dataset, description?, tags?, classification?, owner?}` say
+what a dataset is. What a call does not name stays as it was. Each is an audit event, `catalog.describe`, with the
+dataset and what was said. It is the owner's alone, as setting the access plan is: the local token or a signed-in
+person; a runtime key or the link is refused 403 `E_FORBIDDEN`.
+
+```sh
+curl -X PATCH $RROTOR/v1/catalog/duck:billing/subscriptions \
+  -d '{"description": "Who subscribes, and for how long", "tags": ["pii"], "classification": 0.7}'
+```
+
+A tag is something a grant can name (`on: {tag: "pii"}`), and a classification is something a grant and a run must
+reach: describing a dataset changes who may read it from the next access.
+
+## Kept
+
+The catalog and the access plan are kept together in a store of their own, `/data/catalog/graph/graph.sqlite3`. It
+is the graph's own engine (nodes of type `dataset`, and full-text search over them), but **not the rrotor's graph**:
+nothing a program or a caller writes to the graph reaches it, and it is in no search of the graph. It is on
+`/data`, so a backup of the volume holds it ([the data volume](../reference/data-volume.md)).
+
+Removing a program removes its own entries (`duck`, `file`, `sqlite`); a graph type and an Ada model it made stay,
+as the data does ([programs](programs.md#build-deploy-and-call)). In a cluster the catalog is the head's: a follower
+sends the API's catalog calls to it ([the cluster](../operations/cluster.md)).

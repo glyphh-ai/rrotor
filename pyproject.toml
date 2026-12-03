@@ -16,6 +16,7 @@ dependencies = [
     "opentelemetry-exporter-otlp-proto-common==1.45.1",
     "z3-solver>=4.13",
     "glyphh-kernel",
+    "duckdb==2.0.1",
 ]
 
 [project.scripts]

@@ -31,6 +31,7 @@ from rrotor._worker.forward import Forwarder
 from rrotor._worker.landlock import Landlock, Rules
 from rrotor.ada import Ada
 from rrotor.ctx import Ctx, RunState, Secrets
+from rrotor.duck import Catalog, Duck
 from rrotor.graph import Graph
 from rrotor.http import Http
 from rrotor.invoke import Outcome, crash, failure, invoke, lifecycle
@@ -74,7 +75,7 @@ class Worker:
         self.inbox: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self.replies: queue.Queue[dict[str, Any] | None] = (
             queue.Queue()
-        )  # rrotor's answers to ctx.cli, ctx.graph, ctx.ada
+        )  # rrotor's answers to ctx.cli, ctx.graph, ctx.ada, ctx.duck, ctx.catalog
         self.asked = 0
         self.running = threading.Event()
         self._main = threading.get_ident()  # a cancel is a signal to this thread: it interrupts a blocking call too
@@ -85,7 +86,7 @@ class Worker:
                 if self.running.is_set():
                     signal.pthread_kill(self._main, signal.SIGUSR1)
                 continue
-            if message.get("op") in ("cli_result", "graph_result", "ada_result"):
+            if message.get("op") in ("cli_result", "graph_result", "ada_result", "duck_result", "catalog_result"):
                 self.replies.put(message)
                 continue
             self.inbox.put(message)
@@ -114,6 +115,14 @@ class Worker:
     def _ada(self, ask: dict[str, Any]) -> dict[str, Any]:
         """A call of the rrotor's Ada models a program made (ctx.ada), done by rrotor: its Result."""
         return self._asked("ada", ask, "E_ADA")
+
+    def _duck(self, ask: dict[str, Any]) -> dict[str, Any]:
+        """A call of the program's DuckDB database a program made (ctx.duck), done by rrotor: its Result."""
+        return self._asked("duck", ask, "E_DUCK")
+
+    def _catalog(self, ask: dict[str, Any]) -> dict[str, Any]:
+        """A read of the rrotor's data catalog a program made (ctx.catalog), done by rrotor: its Result."""
+        return self._asked("catalog", ask, "E_ACCESS")
 
     def _sink(self, op: str, data: dict[str, Any]) -> None:
         self.channel.send(op, **data)
@@ -193,6 +202,8 @@ class Worker:
             request=self._cli,
             graph=Graph(start.get("graph"), self._graph),
             ada=Ada(start.get("ada"), self._ada),
+            duck=Duck(start.get("duck"), self._duck),
+            catalog=Catalog(self._catalog),
             folders=start.get("folders") or (),
         )
         for sdk in SDKS:  # the SDKs the image carries (glyphh), after the program's own venv

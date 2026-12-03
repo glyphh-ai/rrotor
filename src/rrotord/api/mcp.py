@@ -368,6 +368,121 @@ GRAPH_TOOLS: tuple[Tool, ...] = (
         graph_tool("delete"),
     ),
     Tool(
+        "duck_tables",
+        "The DuckDB tables a program keeps (a program whose glyphh.json says duck aggregates data into its own DuckDB "
+        "database with ctx.duck), as the access plan grants them to you: each table's name, rows and columns "
+        "({name, type}); a table or a column you are not granted is not shown.",
+        _obj({"program": {"type": "string"}}, ["program"]),
+        lambda s, a: ops.duck(s, ops.text_of(a, "program"), "tables", {}),
+        True,
+    ),
+    Tool(
+        "duck_query",
+        "Read a program's DuckDB tables: one SELECT (DESCRIBE, SHOW and SUMMARIZE are ones), over the tables the "
+        "access plan grants you, each with the columns granted and no others. params fill its ? (a list) or $name "
+        "(an object); limit is the rows answered (1,000 unless said, 10,000 at most). Answers {columns: [{name, "
+        "type}], rows: [[...]], truncated}. use reads other datasets of the catalog beside, each under an alias "
+        "({alias: dataset}: a table, or a file dataset), as the plan grants them. Never a write, a path, a URL or "
+        "an extension. A dataset "
+        "you are not granted is refused, E_ACCESS_DENIED, with the rule that decided.",
+        _obj(
+            {
+                "program": {"type": "string"},
+                "sql": {"type": "string"},
+                "params": {"type": ["array", "object"]},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 10000},
+                "use": {"type": "object", "additionalProperties": {"type": "string"}},
+            },
+            ["program", "sql"],
+        ),
+        lambda s, a: ops.duck(s, ops.text_of(a, "program"), "query", {k: v for k, v in a.items() if k != "program"}),
+        True,
+    ),
+    Tool(
+        "catalog_list",
+        "The data catalog: every dataset this runtime holds (a program's DuckDB tables duck:<program>/<table>, its "
+        "files file:<program>/files/<path> and SQLite database sqlite:<program>, the graph's node types "
+        "graph:<type>, the Ada models ada:<model>), each with its kind, owner, columns, description, tags, "
+        "classification (0 to 1: the clearance reading it takes), when it was made and changed, who last touched "
+        "it, the engines trusted to read it and who may read it raw. Narrow by kind, owner or tag, or search by "
+        "query (names, descriptions, columns, tags). Reading an entry is not reading its data.",
+        _obj(
+            {
+                "kind": {"type": "string", "enum": ["duck", "file", "sqlite", "graph", "ada"]},
+                "owner": {"type": "string"},
+                "tag": {"type": "string"},
+                "query": {"type": "string"},
+            }
+        ),
+        lambda s, a: ops.catalog(s, "list", a),
+        True,
+    ),
+    Tool(
+        "catalog_show",
+        "One dataset of the data catalog, whole, by its name (duck:sales/orders).",
+        _obj({"dataset": {"type": "string"}}, ["dataset"]),
+        lambda s, a: ops.catalog(s, "show", a),
+        True,
+    ),
+    Tool(
+        "catalog_describe",
+        "Say what a dataset is: its description, its tags, its classification (0 to 1: reading it takes that "
+        "clearance, from the grant and from the run) and its owner. What the runtime found itself (its columns, "
+        "when it was made) stays.",
+        _obj(
+            {
+                "dataset": {"type": "string"},
+                "description": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "classification": {"type": "number", "minimum": 0, "maximum": 1},
+                "owner": {"type": "string"},
+            },
+            ["dataset"],
+        ),
+        lambda s, a: ops.catalog(s, "describe", a),
+    ),
+    Tool(
+        "access_show",
+        "The access plan: who may read or write which dataset, when. Every access to data passes it before it is "
+        "done. defaults says allow or deny for each kind when no grant names a dataset (a program always reads and "
+        "writes its own); grants is the list, the first that fits deciding: {id, to (program:<name>, agent:<name>, "
+        "person:<subject>, role:<role>, key:<id>, operator or *), action (read or write), on ({dataset}, or any of "
+        "{kind, owner, tag}), columns (those granted; none: all), when (a condition over hour, minute, time (hhmm), "
+        "weekday (0 Monday), day, month, year, date (yyyymmdd), all UTC, clearance, classification), clearance (the "
+        "highest classification it reaches)}. version shows an earlier one.",
+        _obj({"version": {"type": "integer", "minimum": 1}}),
+        lambda s, a: ops.access_plan(s, "show", a),
+        True,
+    ),
+    Tool(
+        "access_set",
+        "Set the access plan: grants replaces the whole list (read access_show first and send every grant that "
+        "stays), defaults changes a kind's default. Each change is a new version and an audit event. A grant with "
+        "columns lets its principal read those columns alone, through the runtime's DuckDB.",
+        _obj({"grants": {"type": "array", "items": {"type": "object"}}, "defaults": {"type": "object"}}),
+        lambda s, a: ops.access_plan(s, "set", a),
+    ),
+    Tool(
+        "access_check",
+        "Ask the access plan without touching data: may principal (program:<name>, agent:<name>, person:<subject>, "
+        "key:<id>, operator) read or write dataset at a moment (at, ISO 8601; none: now), acting with clearance "
+        "(1 unless said) and, a person, these roles. Answers {allowed, rule (owner, a grant's id, default:<kind>, "
+        "default-deny or classification), verdict (proved or refuted, where a grant's when decided), columns}.",
+        _obj(
+            {
+                "principal": {"type": "string"},
+                "action": {"type": "string", "enum": ["read", "write"]},
+                "dataset": {"type": "string"},
+                "at": {"type": "string"},
+                "clearance": {"type": "number", "minimum": 0, "maximum": 1},
+                "roles": {"type": "array", "items": {"type": "string"}},
+            },
+            ["principal", "action", "dataset"],
+        ),
+        lambda s, a: ops.access_plan(s, "check", a),
+        True,
+    ),
+    Tool(
         "reason_check",
         "Check a claim against rules and facts by proof (a solver, no model). vars names each variable bool, int, "
         "real or the list of words it may be; a rule or the claim is a condition as Python writes one (and, or, not, "

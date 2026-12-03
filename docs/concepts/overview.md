@@ -5,6 +5,9 @@
 rrotor is a local runtime for a person's programs: one headless Linux image that deploys a program by commit, runs
 each call in a sandbox with no network but the hosts it declares, and answers over REST and MCP at its own address.
 It also keeps Ada models, on its own volume, and answers the routes Ada Cloud did ([Ada models](ada.md)).
+It keeps a DuckDB database for each program that declares one ([DuckDB](duck.md)), one catalog of every dataset it
+holds ([the data catalog](data-catalog.md)) and one access plan every access to data passes
+([access control](access-control.md)).
 rrotor is fully open: it has no licence key, no plans and no node limits, and no server it must call. With no
 `RROTOR_SERVER` set there is no link and rrotor calls nobody.
 This document is how its parts work and call each other. A server it can link to (accounts, the data model,
@@ -83,6 +86,7 @@ flowchart TB
 | **link client** | With a server set: connects out, reconnects with backoff (1 s to 30 s, with jitter), replays what is not acknowledged ([the link](../reference/link-protocol.md)). With none, or `RROTOR_LINK=off`: its state is `off` and it does nothing |
 | **program runner** | Launches each run in its sandbox, keeps a waiting run's worker up to 15 minutes, runs `end` always, counts each run's seconds |
 | **egress proxy** | A run's only network: an HTTP `CONNECT` proxy on a unix socket per run; lets through port 443 of the hosts the manifest declares when the TLS SNI matches, refuses addresses that resolve to loopback, private or link-local ranges, and records what it refuses |
+| **the guard** | The one door to data (`guard.py`): every read and write of a dataset, by a program's `ctx` or a caller of the API, is decided by the access plan before it is done, and the data catalog is kept as the data changes ([access control](access-control.md)). It is not in the diagram above; the whole of rrotor with it is in [the architecture map](../architecture.md) |
 | **part store** | Checks a part's hash and signature, unpacks it, switches it in one rename ([parts](parts.md)) |
 | **logs, audit, drain** | JSON log lines naming the node and the run; audit events, always kept on disk; OTLP to the owner's collector and, opt-in, to their server ([logs, audit and drains](../operations/observability.md)) |
 
