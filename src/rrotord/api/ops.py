@@ -1064,12 +1064,22 @@ def triggered(s: Services) -> Triggers:
 async def hook(s: Services, program: str, function: str, event: Any, body: Any) -> dict[str, Any]:
     """A hook posted to a function whose `on` has `{hook: true}` (docs/concepts/runs.md, triggers): kept once by its
     event id, then run from the queue; `{event, program, function, queued}`. The queue is the head's: a follower
-    sends the hook to it. An audit event `trigger.hook`."""
+    sends the hook to it. An audit event `trigger.hook`, its refusal too (a full queue, E_QUEUE_FULL)."""
     if forward.follower(s):
         args = {"program": program, "function": function, "event": event, "data": body}
         return await forward.relayed(s, "hook", args)
-    done = triggered(s).hook(program, function, event, body)
-    noted(s, "trigger.hook", program=program, function=function, event=event, queued=done["queued"])
+    said: dict[str, Any] = {
+        "program": program,
+        "function": function,
+        "event": event if isinstance(event, str) else None,
+    }
+    try:
+        done = triggered(s).hook(program, function, event, body)
+    except RrotorError as err:
+        if s.audit is not None:
+            s.audit.emit("trigger.hook", **said, outcome={"status": "refused", "code": err.code})
+        raise
+    noted(s, "trigger.hook", **said, queued=done["queued"])
     return done
 
 

@@ -50,10 +50,12 @@ runs the callee as a child run of the caller and answers the child's Result's da
 - **A child that waits puts its caller in waiting.** The caller's run waits with the child's step and prompt, and
   only the caller's run is listed in `approvals`. The answer given to the caller goes to the child. The caller's
   function then runs again and reads how the child stands now. A caller that is cancelled, or that ends, cancels
-  any child that still waits.
+  any child that still waits or still runs.
 - **A failure is the caller's to handle:** a refusal, or a child that ends other than `done`, raises `CallError`
-  with its code (the child's own, or `E_CALL` for a child cancelled or expired).
-- **On the head:** a program that calls runs on the cluster's head, and so do its calls.
+  with its code (the child's own: `E_CANCELLED` for a child cancelled while it ran; `E_CALL` for one cancelled
+  while it waited, or expired).
+- **On the head:** a program that calls runs on the cluster's head, and so do its calls. A run that goes on on a
+  node no longer the head (a waiting run continued after a deposal) has its call refused, `E_NOT_HEAD`.
 - **Seen:** a call is an audit event `run.call` with `by` (the caller's run) and `depth`. A refused call is one too,
   with its code. Activation writes an edge `calls` from the caller's program node to each callee's, with the
   functions it calls.
@@ -91,10 +93,14 @@ its body.
   runs an event again, as a fresh chain with its attempts from zero.
 - **Clearance:** a triggered run reads with the operator's `RROTOR_UNATTENDED_CLEARANCE` (1 by default), and never
   with more than the run that caused its event.
-- **The head's:** only the cluster's head runs the queue. A run that ends on a follower is not an event, so mark a
-  function whose completion triggers others `"writes": true` and it runs on the head.
-- **Seen:** audit events `trigger.hook`, `trigger.retry`, `trigger.dead` and `trigger.replay`. A triggered run's
-  `run.call` carries `by`, the run that caused it.
+- **The head's:** only the cluster's head runs the queue, and only the head adds to it. A run that ends on a
+  follower is not an event, then or when that node leads later, so mark a function whose completion triggers
+  others `"writes": true` and it runs on the head. The queue is the node's own file, never replicated: what a
+  deposed head holds waits there until it leads again, and a triggered run its deposal stopped (`E_HEAD_LOST`)
+  waits again with no attempt spent. What is and is not promised is in
+  [pipelines](../operations/pipelines.md#in-a-cluster).
+- **Seen:** audit events `trigger.hook` (a refused hook too, with its code), `trigger.retry`, `trigger.dead` and
+  `trigger.replay`. A triggered run's `run.call` carries `by`, the run that caused it.
 
 How a program asks (`ctx.ask_approval`, `ctx.needs_input`, `ctx.checkpoint`) is in
 [the SDK reference](../reference/sdk.md); the routes and tools (`POST /v1/runs`, `program_continue`, `GET /v1/approvals`)

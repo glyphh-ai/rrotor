@@ -140,6 +140,8 @@ In a program each refused call is a `CallError` with the code. A dead event keep
 | `E_DUCK_READONLY` | 403 | A statement that writes in a read; a write with `"duck": "read"`; a write of a program's tables by anyone but the program |
 | `E_DUCK_FILE` | 403, 400 | A file that is not a plain file inside the program's own `files/` or data folder (a link, a path that leaves it, one not there), or one named by a caller or an agent; 400 for more than 1,000 files in one call |
 | `E_DUCK_TIMEOUT` | 408 | The statement took more than 60 seconds and was stopped |
+| `E_DUCK_FULL` | 507 | A write (`execute`, `load`, a publication) that would take the program's database past `RROTOR_DUCK_MAX` and grows it: rolled back whole, with `held` and `cap` in bytes; a delete or a drop still goes ([pipelines](../operations/pipelines.md#the-size-cap)) |
+| `E_CANCELLED` | in a program, 409 | A DuckDB call of a run that was cancelled (or ended): its statement interrupted, nothing of it committed, its next refused ([pipelines](../operations/pipelines.md#cancelling)) |
 | `E_DUCK_UNDECLARED` | in a program, 409 | `ctx.duck` without `"duck"`; over the API, a program that does not name `duck` |
 | `E_PUBLISH` | 400 | A publication that is misshapen: a table the manifest's `datasets` does not say, a stage id, a batch, rows, a key deleted, `uses`, a `watermark`, a column a publication does not make, a declared type or a check that is not one SQL expression ([publication](../concepts/duck.md#publication)) |
 | `E_PUBLISH_REFUSED` | 422 | The publication's facts break its dataset's `rules`, or the rules are not in the graph or do not read: nothing merged, no watermark moved, a row of the journal with verdict `refused`, the publication in `publication` |
@@ -203,7 +205,7 @@ These are the contract's codes, so the `glyphh` SDK raises its typed errors ([Ad
 | `E_NO_HEAD` | 503, `Retry-After: 2` | No head: a write is safe to send again |
 | `E_HEAD_LOST` | 503 | The head was lost with the write in hand: it may have been applied, never retry blindly |
 | `E_NOT_COMMITTED` | 503 | With HA, a write not on a majority within 5 s; it is kept |
-| `E_NOT_HEAD` | 503 | Asked of a follower what only the head does |
+| `E_NOT_HEAD` | 503 | Asked of a follower what only the head does; in a program, a `ctx.call` or a DuckDB write of a run that went on on a node no longer the head (a waiting run continued after a deposal) |
 | `E_RUN_LOST` | 410 | A run on a node no longer in the cluster |
 | `E_CLUSTER_NODE_ID`, `E_CLUSTER_ID`, `E_CLUSTER_LEFT`, `E_CLUSTER_EVICTED` | 503 on the node | A join refused: a connected member has the id; another cluster's node; it left and was not asked back; removed after going unseen |
 | `E_CLUSTER_BUSY` | | A membership change while another is in hand: asked again |

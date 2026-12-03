@@ -13,7 +13,8 @@ flowchart TB
         Gate["the gate: who the caller is<br/>local token, runtime key or sign-in"]
         API["REST and MCP<br/>one set of operations"]
         Sched["the scheduler<br/>cron in a manifest"]
-        Runner["program runner<br/>versions, runs, approvals"]
+        Trig["triggers<br/>published, completed, graph, hook<br/>retry, dead letter"]
+        Runner["program runner<br/>versions, runs, approvals<br/>ctx.call: a child run"]
         subgraph S["a sandbox per run"]
             Program["your program, with ctx<br/>ctx.db, ctx.files: its own SQLite and folder"]
         end
@@ -24,10 +25,11 @@ flowchart TB
         Rules["rules on every run<br/>what rrotor observed, checked when it ends"]
         Audit["audit log<br/>every call, write, grant and refusal"]
         subgraph Data["the volume: /data"]
-            GraphDb[("the context graph<br/>graph/graph.sqlite3")]
+            GraphDb[("the one graph: the context graph, the data catalog,<br/>programs, datasets, publications, lineage<br/>graph/graph.sqlite3")]
             AdaDb[("Ada models and precedents<br/>ada/")]
-            DuckDb[("DuckDB, one per program<br/>duck/")]
-            Cat[("catalog and access plan<br/>catalog/graph/graph.sqlite3")]
+            DuckDb[("DuckDB, one per program<br/>its tables, publication journal, watermarks<br/>duck/")]
+            Queue[("the trigger queue<br/>triggers/queue.sqlite3")]
+            Cat[("the access plan<br/>catalog/graph/graph.sqlite3")]
             Own[("programs: versions,<br/>files/ and data/")]
             Vault[("the vault<br/>vault/")]
         end
@@ -37,6 +39,11 @@ flowchart TB
     Gate --> API
     API -- "program_call, POST /v1/runs" --> Runner
     Sched -- "calls a function" --> Runner
+    Trig -- "an event's function" --> Runner
+    Trig --> Queue
+    Runner -- "ctx.call, a run ended done" --> Runner
+    DuckDb -- "a publication applied" --> Trig
+    API -- "POST /v1/hooks" --> Trig
     Runner --> S
     Program --> Agents
     Program --> Asks
@@ -61,10 +68,15 @@ flowchart TB
 | **program runner**, **a sandbox per run** | A deployed version run in bubblewrap, Landlock and seccomp, its only network the hosts it declares | [programs](concepts/programs.md), [the sandbox](concepts/sandbox.md) |
 | **ctx.graph, ctx.ada, ctx.duck, ctx.catalog** | What a program asks rrotor for over its run's channel: none of these stores is in the sandbox | [the SDK](reference/sdk.md) |
 | **the guard** | The one door to data: the data catalog says what a dataset is, the access plan who may read or write it, which columns, and when. Decided before the access, for a program and for a caller alike | [the data catalog](concepts/data-catalog.md), [access control](concepts/access-control.md) |
+| **ctx.call: a child run** | A program calling another's function: a child run as the callee, in a chain with a depth, a path and a budget | [calls](concepts/runs.md#calls) |
+| **triggers**, **the trigger queue** | A function run on an event (a publication applied, a run done, a graph write, a hook) from a durable queue on the head, each event once, with retry and dead letter | [triggers](concepts/runs.md#triggers), [pipelines](operations/pipelines.md) |
+| **DuckDB, one per program** | A program's analytical tables; a publication is staged, then one transaction with its checks, its watermark and its journal row (`_rrotor_publications`), then applied to the graph; capped at `RROTOR_DUCK_MAX` | [DuckDB](concepts/duck.md), [pipelines](operations/pipelines.md) |
+| **the one graph** | The context graph and the data catalog in one: `program`, `dataset` and `publication` nodes and their lineage edges beside a program's own | [the graph](concepts/graph.md), [the data catalog](concepts/data-catalog.md) |
+| **the access plan** | Who may read, write or call what; the only thing its store still holds | [access control](concepts/access-control.md) |
 | **the volume** | Everything kept, on `/data` | [the data volume](reference/data-volume.md) |
 | **rules on every run**, **reasoning by proof** | What rrotor observed of a run, checked against rules when it ends; a grant's `when` is proved the same way | [rules](concepts/rules.md), [reasoning](concepts/reasoning.md) |
 | **audit log** | Every call, write, grant that decided and refusal | [audit](concepts/audit.md) |
-| **a follower** | In a cluster the head keeps the graph, Ada, DuckDB, the catalog and the plan; a follower forwards | [the cluster](operations/cluster.md) |
+| **a follower** | In a cluster the head keeps the graph, Ada, DuckDB, the catalog, the plan and the trigger queue; a follower forwards | [the cluster](operations/cluster.md), [pipelines in a cluster](operations/pipelines.md#in-a-cluster) |
 
 One access to data, step by step (the principal, the decision, the trusted engine, the answer, the facts, the
 rules, the audit), is a sequence diagram in [access control](concepts/access-control.md).

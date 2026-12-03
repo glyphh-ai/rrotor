@@ -50,7 +50,8 @@ async def test_a_hook_runs_its_function_once_and_dead_letter_is_replayed(api, tm
     assert (status, body["error"]["code"]) == (400, "E_HOOK")
     assert (await hook(api, "/v1/hooks/inbox/start", None, json={}))[1]["error"]["code"] == "E_HOOK"
     events = [e for e in s.audit.query({"limit": "50"})["events"] if e["kind"] == "trigger.hook"]
-    assert [e["queued"] for e in reversed(events)] == [True, False, True]
+    assert [e.get("queued", e["outcome"]["code"]) for e in reversed(events)] == [True, False, True, "E_HOOK"]
+    assert events[0]["event"] is None  # a refusal is an audit event too
     await hook(api, "/v1/hooks/flaky/start", "evt-4", json={})
     assert len(await drain(t)) == 3
     status, dead = await send(api, "GET", "/v1/dead")

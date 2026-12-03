@@ -22,9 +22,12 @@ before anything runs:
   them, `replay` runs one again (a fresh chain, its attempts from nought).
 - **Clearance:** a triggered run reads with the operator's `RROTOR_UNATTENDED_CLEARANCE` (1 by default), and never
   more than the run that caused its event.
-- **The head's:** in a cluster only the head runs the queue; a run that ends on a follower is no event (mark a
-  function whose completion triggers others `"writes": true`, and it runs on the head). A restart keeps every
-  event: a run in flight when it stopped is retried, one never started is started."""
+- **The head's:** in a cluster only the head runs the queue, and only the head adds to it: a run that ends on a
+  follower is no event, now or when that node leads later (mark a function whose completion triggers others
+  `"writes": true`, and it runs on the head). The queue is the node's own file, never replicated: a head deposed
+  keeps its events, holds them while it follows, and runs them once it leads again; a run its loss of the head
+  stopped (`E_HEAD_LOST`) waits again with no attempt spent. A restart keeps every event: a run in flight when it
+  stopped is retried, one never started is started (docs/operations/pipelines.md)."""
 
 from __future__ import annotations
 
@@ -55,6 +58,7 @@ CONCURRENCY, CAPACITY, POLL = 4, 10_000, 1.0
 KEEP_DONE = 30 * 86400.0  # seconds a done event is kept (and deduped)
 EVENT_ID_MAX, PAYLOAD_MAX = 200, 64 * 1024
 FINAL_CODES = frozenset({"E_CALL_DEPTH", "E_CALL_CYCLE"})  # never retried: the chain would refuse it again
+HEAD_LOST = "E_HEAD_LOST"  # a run stopped because its node stopped being the head (rrotord/daemon.py, `_deposed`)
 LISTED_MAX = 500
 SCHEMA = """
 create table if not exists events (
@@ -265,13 +269,16 @@ class Triggers:
         `done`, the events of those on its completion."""
         row = self.db.execute("select * from events where run_id = ? and state = 'running'", (run.id,)).fetchone()
         if row is not None:
+            data = (run.result or {}).get("data")
+            said = data if isinstance(data, dict) else {}
+            code = str(said.get("code") or f"E_RUN_{run.status.upper()}")
             if run.status == "done":
                 self._set(row["id"], state="done")
+            elif code == HEAD_LOST:  # cut short by losing the head, not by itself: waits, no attempt spent
+                self._set(row["id"], state="pending", run_id=None, due_at=self.clock(), code=code)
             else:
-                data = (run.result or {}).get("data")
-                said = data if isinstance(data, dict) else {}
-                self._failed(row, str(said.get("code") or f"E_RUN_{run.status.upper()}"), str(said.get("reason") or ""))
-        if run.status == "done" and run.function != "cli":
+                self._failed(row, code, str(said.get("reason") or ""))
+        if run.status == "done" and run.function != "cli" and self.leading():  # a follower's run is no event
             self.completed(run)
 
     def _failed(self, row: sqlite3.Row, code: str, reason: str) -> None:

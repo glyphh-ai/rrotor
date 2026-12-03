@@ -121,6 +121,9 @@ class Config:
     # is refused (rrotord/triggers.py)
     trigger_concurrency: int = 4
     trigger_queue: int = 10000
+    # RROTOR_DUCK_MAX: the bytes a program's DuckDB database holds at most; a write past it is rolled back
+    # (rrotord/duck.py, E_DUCK_FULL)
+    duck_max: int = 10 << 30
 
     @property
     def public(self) -> bool:
@@ -450,6 +453,7 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         call_seconds=count(env, "RROTOR_CALL_SECONDS", 900),
         trigger_concurrency=count(env, "RROTOR_TRIGGER_CONCURRENCY", 4),
         trigger_queue=count(env, "RROTOR_TRIGGER_QUEUE", 10000),
+        duck_max=int(amount(env, "RROTOR_DUCK_MAX", SIZES, 10 << 30, "10g or 512m")),
         otel=otel(env),
         **cluster(env, mode, node_id, port),  # type: ignore[arg-type]
     )

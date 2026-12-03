@@ -184,12 +184,15 @@ def _count(db: duckdb.DuckDBPyConnection, sql: str) -> int:
     return int(found[0])
 
 
-def publish(db: duckdb.DuckDBPyConnection, asked: Asked, judge: Judge) -> dict[str, Any]:
-    """The publication, in one transaction: what it answers, a row of the journal (`journaled`) and `repeated`."""
+def publish(db: duckdb.DuckDBPyConnection, asked: Asked, judge: Judge, ready: Callable[[], None]) -> dict[str, Any]:
+    """The publication, in one transaction: what it answers, a row of the journal (`journaled`) and `repeated`.
+    `ready` is asked last, before the commit (its run not cancelled, the database within its cap): what it raises
+    rolls the whole publication back, its journal row too."""
     tables(db)
     db.execute("begin")
     try:
         out = _publish(db, asked, judge)
+        ready()
     except BaseException:
         db.execute("rollback")
         raise

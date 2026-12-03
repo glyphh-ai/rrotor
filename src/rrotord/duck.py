@@ -30,6 +30,15 @@ will not open a file read-only and for writing at once): its statement is interr
 is at most `ROWS_MAX` rows and `ANSWER_MAX` bytes (`truncated` says it was cut), its memory and its spill to disk
 are capped.
 
+- **Size.** A database holds at most `max_bytes` (`RROTOR_DUCK_MAX`, 10 GB by default). A write (`execute`, `load`,
+  a publication) is checked before it commits: the blocks the database uses, its write-ahead log and what the open
+  transaction holds in memory (its working tables too, so the count errs high). A write that would take the
+  database past the cap, and grows it, is rolled back whole, `E_DUCK_FULL` (507): a delete or a drop still goes, so
+  a program over its cap can make room.
+- **Cancellation.** A run's calls are known by its id while they run: a cancel (or the run's end, however it came)
+  interrupts the statement in flight, refuses the next, and rolls back what was not committed, `E_CANCELLED`; the
+  stages the run made and did not publish are let go (docs/operations/pipelines.md).
+
 The databases are node-local, as a program's data folder is: they are not in a cluster's replicated log, so a
 program that names `duck` runs on the head, and a follower sends the API's calls to it."""
 
@@ -47,6 +56,7 @@ import re
 import shutil
 import stat
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
@@ -75,6 +85,8 @@ SQL_MAX = 256 * 1024  # characters of one call's SQL
 LOAD_MAX = 10000  # rows of one load
 FILES_MAX = 1000  # the files one call names
 MEMORY, THREADS, SPILL = "512MB", "2", "2GB"  # of one open database
+MAX = 10 * 1024**3  # bytes a program's database holds at most, by default (RROTOR_DUCK_MAX)
+CANCELLED_KEEP = 2 * PUBLISH_SECONDS  # seconds a cancelled run's id is remembered: longer than any call of it
 MARKS = {"$file": "files", "$data": "data"}  # a parameter that names a file of the program's own: which folder
 GLOB = re.compile(r"[*?\[]")
 READERS = {".parquet": "read_parquet", ".csv": "read_csv", ".json": "read_json", ".jsonl": "read_json"}
@@ -188,12 +200,36 @@ def _take(fd: int, name: str, into: Path) -> bool:
     return False
 
 
+def full(held: int, cap: int) -> RrotorError:
+    return RrotorError(
+        f"This write would take the program's database to {held} bytes, past its {cap} (RROTOR_DUCK_MAX): nothing "
+        "of it is kept. Delete or drop what is not needed, or ask the operator for more room.",
+        code="E_DUCK_FULL",
+        status=507,
+        held=held,
+        cap=cap,
+    )
+
+
+def cancelled() -> RrotorError:
+    return RrotorError(
+        "The run was cancelled: this call stopped, and nothing of it is kept.", code="E_CANCELLED", status=409
+    )
+
+
 class Duck:
-    def __init__(self, data: Path, files: Callable[[str], Path], kept: Callable[[str], Path]) -> None:
+    def __init__(
+        self, data: Path, files: Callable[[str], Path], kept: Callable[[str], Path], max_bytes: int = MAX
+    ) -> None:
         self.folder = (data / "duck").resolve()  # as DuckDB will name it: the paths it is given are checked as text
         self._roots = {"files": files, "data": kept}  # a program's own folders: where a file it names is looked for
+        self.max_bytes = max_bytes
         self._locks: dict[str, threading.Lock] = {}
         self._guard = threading.Lock()
+        # each run's calls in flight (their connections), the runs cancelled (when), the stages each run made
+        self._live: dict[str, set[duckdb.DuckDBPyConnection]] = {}
+        self._cancelled: dict[str, float] = {}
+        self._stages: dict[str, set[Path]] = {}
         for left in (".in", ".tmp"):  # a call that rrotor's stop cut short left its files behind
             shutil.rmtree(self.folder / left, ignore_errors=True)
         old = dt.datetime.now(dt.UTC).timestamp() - STAGE_HOURS * 3600
@@ -213,11 +249,15 @@ class Duck:
             raise refused("stage is a publication's id: letters, digits, _ and -, at most 64.", "E_PUBLISH")
         return self.folder / ".stage" / program / stage
 
-    def stage(self, program: str, stage: Any, batch: Any, rows: Any, deleted: list[dict[str, Any]]) -> dict[str, Any]:
+    def stage(
+        self, program: str, stage: Any, batch: Any, rows: Any, deleted: list[dict[str, Any]], run: str = ""
+    ) -> dict[str, Any]:
         """One batch of a publication's rows (each a dict by column) and the keys it deletes, kept in its stage (files
         of rrotor's, outside the database) until it is published: a batch sent again replaces itself, so a program
-        that sends its batches again doubles nothing. `{stage, batch, rows, deleted}`."""
+        that sends its batches again doubles nothing. `{stage, batch, rows, deleted}`. The stage is `run`'s: let go
+        when the run ends without publishing it (`release`)."""
         folder = self._staged(program, stage)
+        self._going(run)
         if not isinstance(batch, int) or isinstance(batch, bool) or not 0 <= batch < BATCHES_MAX:
             raise refused(f"batch is a whole number from 0 to {BATCHES_MAX - 1}.", "E_PUBLISH")
         if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows) or len(rows) > LOAD_MAX:
@@ -225,6 +265,9 @@ class Duck:
         if len(deleted) > LOAD_MAX:
             raise refused(f"deleted is a list of at most {LOAD_MAX} keys.", "E_PUBLISH")
         folder.mkdir(parents=True, exist_ok=True)
+        if run:
+            with self._guard:
+                self._stages.setdefault(run, set()).add(folder)
         kept = {name: "\n".join(json.dumps(r) for r in given) for name, given in (("r", rows), ("d", deleted)) if given}
         held = sum(p.stat().st_size for p in folder.iterdir() if p.name[1:] != f"{batch:07d}.jsonl")
         if held + sum(len(v.encode()) for v in kept.values()) > STAGE_MAX:
@@ -233,24 +276,96 @@ class Duck:
             (folder / f"{name}{batch:07d}.jsonl").write_text(lines)
         return {"stage": stage, "batch": batch, "rows": len(rows), "deleted": len(deleted)}
 
-    def publish(self, program: str, stage: Any, asked: publications.Asked, judge: publications.Judge) -> dict[str, Any]:
+    def publish(
+        self, program: str, stage: Any, asked: publications.Asked, judge: publications.Judge, run: str = ""
+    ) -> dict[str, Any]:
         """A stage published (rrotord/publication.py), in one transaction of the program's database, holding its
-        lock: a row of its journal. The stage is let go after, whatever came of it."""
+        lock: a row of its journal. Asked before it commits: the run not cancelled, the database within its cap.
+        The stage is let go after, whatever came of it."""
         folder = self._staged(program, stage)
         folder.mkdir(parents=True, exist_ok=True)
         asked.rows = [str(p) for p in sorted(folder.glob("r*.jsonl"))]
         asked.deleted = [str(p) for p in sorted(folder.glob("d*.jsonl"))]
         try:
-            with self._lock(program), self._open(program, True, folder) as db:
+            with self._lock(program), self._open(program, True, folder) as db, self._held(run, db):
+                before = self.size(db, program)
                 timer = threading.Timer(PUBLISH_SECONDS, db.interrupt)
                 timer.start()
                 try:
-                    with self._asked():
-                        return publications.publish(db, asked, judge)
+                    with self._asked(run):
+                        return publications.publish(db, asked, judge, lambda: self._ready(db, program, run, before))
                 finally:
                     timer.cancel()
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+            with self._guard:
+                self._stages.get(run, set()).discard(folder)
+
+    # the size cap (RROTOR_DUCK_MAX) and cancellation
+
+    def size(self, db: duckdb.DuckDBPyConnection, program: str) -> int:
+        """The bytes a program's open database holds, as its cap counts them: the blocks it uses, its write-ahead
+        log, and what an open transaction holds in memory (written at its commit; its working tables too)."""
+        used = db.execute(
+            "select coalesce(sum(used_blocks * block_size), 0) from pragma_database_size() "
+            "where database_name = current_database()"
+        ).fetchone()
+        pending = db.execute(
+            "select coalesce(sum(memory_usage_bytes), 0) from duckdb_memory() where tag = 'IN_MEMORY_TABLE'"
+        ).fetchone()
+        assert used is not None and pending is not None  # noqa: S101  (a sum answers a row)
+        wal = self.path(program).with_name(f"{program}.duckdb.wal")
+        return int(used[0]) + int(pending[0]) + (wal.stat().st_size if wal.is_file() else 0)
+
+    def _ready(self, db: duckdb.DuckDBPyConnection, program: str, run: str, before: int) -> None:
+        """A write about to commit: refused, and so rolled back, when its run was cancelled, or when it grows the
+        database past its cap."""
+        self._going(run)
+        held = self.size(db, program)
+        if held > self.max_bytes and held > before:
+            raise full(held, self.max_bytes)
+
+    def _going(self, run: str) -> None:
+        """A call of a run that was cancelled goes no further."""
+        if run in self._cancelled:
+            raise cancelled()
+
+    @contextlib.contextmanager
+    def _held(self, run: str, db: duckdb.DuckDBPyConnection) -> Iterator[None]:
+        """A run's call in flight, known by its run while it runs: what a cancel interrupts."""
+        with self._guard:
+            self._live.setdefault(run, set()).add(db)
+        try:
+            self._going(run)
+            yield
+        finally:
+            with self._guard:
+                held = self._live[run]
+                held.discard(db)
+                if not held:
+                    del self._live[run]
+
+    def interrupt(self, run: str) -> int:
+        """A run cancelled: the statements of its calls in flight interrupted (each rolls back what it did not
+        commit) and its next calls refused, `E_CANCELLED`. Answers how many calls were in flight."""
+        at = time.monotonic()
+        with self._guard:
+            self._cancelled = {k: v for k, v in self._cancelled.items() if at - v < CANCELLED_KEEP}
+            self._cancelled[run] = at
+            live = list(self._live.get(run, ()))
+        for db in live:
+            db.interrupt()
+        return len(live)
+
+    def release(self, run: str) -> int:
+        """A run ended, however it ended: what it has in flight interrupted, and the stages it made and did not
+        publish let go. Answers how many stages were let go."""
+        self.interrupt(run)
+        with self._guard:
+            stages = self._stages.pop(run, set())
+        for folder in stages:
+            shutil.rmtree(folder, ignore_errors=True)
+        return len(stages)
 
     def unapplied(self, program: str) -> list[dict[str, Any]]:
         """A program's journal's rows the graph and the catalog do not hold yet."""
@@ -352,13 +467,14 @@ class Duck:
         finally:
             db.close()
 
-    @staticmethod
     @contextlib.contextmanager
-    def _asked() -> Iterator[None]:
-        """What DuckDB raises, as rrotor's refusals."""
+    def _asked(self, run: str = "") -> Iterator[None]:
+        """What DuckDB raises, as rrotor's refusals: an interrupt is the run's cancel when it was cancelled, else
+        the statement's time."""
         try:
             yield
         except duckdb.InterruptException:
+            self._going(run)
             raise RrotorError(
                 f"The statement took more than {SECONDS:g} seconds and was stopped.", code="E_DUCK_TIMEOUT", status=408
             ) from None
@@ -367,7 +483,7 @@ class Duck:
         except duckdb.Error as err:
             raise refused(f"DuckDB could not run this: {said(err)}") from None
 
-    def query(self, db: duckdb.DuckDBPyConnection, sql: Any, params: Any, limit: Any) -> dict[str, Any]:
+    def query(self, db: duckdb.DuckDBPyConnection, sql: Any, params: Any, limit: Any, run: str = "") -> dict[str, Any]:
         """One SELECT's rows: `{columns: [{name, type}], rows: [[...]], truncated}`."""
         if limit is None:
             limit = ROWS
@@ -376,7 +492,7 @@ class Duck:
         found = statements(db, sql, write=False)
         if len(found) != 1:
             raise refused("A query is one statement.")
-        with self._asked():
+        with self._asked(run):
             done = db.execute(found[0], params or None)
             columns = [{"name": c[0], "type": str(c[1])} for c in done.description or []]
             fetched = done.fetchmany(limit + 1)
@@ -391,9 +507,11 @@ class Duck:
             rows.append(shown)
         return {"columns": columns, "rows": rows, "truncated": truncated}
 
-    def execute(self, db: duckdb.DuckDBPyConnection, sql: Any, params: Any) -> dict[str, Any]:
+    def execute(
+        self, db: duckdb.DuckDBPyConnection, sql: Any, params: Any, ready: Callable[[], None], run: str = ""
+    ) -> dict[str, Any]:
         """Statements that make and change tables, all of them kept or none: `{statements, rows}` (the rows the
-        inserts, updates and deletes changed)."""
+        inserts, updates and deletes changed). `ready` is asked before the commit: the run going on, the cap."""
         found = statements(db, sql, write=True)
         if len(found) > 1 and params:
             raise refused("Parameters go with one statement: send each statement that takes them by itself.")
@@ -401,20 +519,31 @@ class Duck:
         db.execute("begin")
         try:
             for one in found:
-                with self._asked():
+                self._going(run)
+                with self._asked(run):
                     row = db.execute(one, params or None).fetchone()
                 if one.type.name in ("INSERT", "UPDATE", "DELETE"):
                     changed += int(row[0]) if row and isinstance(row[0], int) else 0
+            ready()
         except BaseException:
             db.execute("rollback")
             raise
         db.execute("commit")
         return {"statements": len(found), "rows": changed}
 
-    def load(self, db: duckdb.DuckDBPyConnection, name: Any, rows: Any, replace: Any, into: Path) -> dict[str, Any]:
+    def load(
+        self,
+        db: duckdb.DuckDBPyConnection,
+        name: Any,
+        rows: Any,
+        replace: Any,
+        into: Path,
+        ready: Callable[[], None],
+        run: str = "",
+    ) -> dict[str, Any]:
         """Rows (each a dict by column) into a table, made from them when it is not there (its columns typed as
         DuckDB reads the rows), matched by name when it is: `{table, rows}`. With `replace`, the table is made
-        anew from these rows."""
+        anew from these rows. One transaction: `ready` is asked before it commits."""
         quoted = table(name)
         if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows) or len(rows) > LOAD_MAX:
             raise refused(f"rows is a list of at most {LOAD_MAX} rows, each a dict by column.")
@@ -426,8 +555,15 @@ class Duck:
         held = "select 1 from information_schema.tables where table_schema = 'main' and table_name = ?"
         there = db.execute(held, [name]).fetchone()
         how = f"insert into {quoted} by name" if there and not replace else f"create or replace table {quoted} as"
-        with self._asked():
-            db.execute(f"{how} {source}", [str(arrived)])
+        db.execute("begin")
+        try:
+            with self._asked(run):
+                db.execute(f"{how} {source}", [str(arrived)])
+            ready()
+        except BaseException:
+            db.execute("rollback")
+            raise
+        db.execute("commit")
         return {"table": name, "rows": len(rows)}
 
     def tables(self, db: duckdb.DuckDBPyConnection) -> dict[str, Any]:
@@ -471,7 +607,9 @@ class Duck:
             found = [t["columns"] for t in self.tables(db)["tables"] if t["name"] == name]
         return found[0] if found else []
 
-    def _share(self, db: duckdb.DuckDBPyConnection, program: str, alone: bool, shared: Shared, into: Path) -> None:
+    def _share(
+        self, db: duckdb.DuckDBPyConnection, program: str, alone: bool, shared: Shared, into: Path, run: str = ""
+    ) -> None:
         """What a grant lets this call read, each brought in under its alias as a table of the granted columns
         alone, copied: the table or file it came from is then let go, and nothing of it but the copy is in reach."""
         count = iter(range(FILES_MAX + 1))
@@ -487,11 +625,11 @@ class Duck:
                 source = f"main.{named(one['table'])}"
             else:
                 kept = str(self.path(one["owner"])).replace("'", "''")
-                with self._asked():
+                with self._asked(run):
                     db.execute(f"attach '{kept}' as shared{at} (read_only)")
                 source, attached = f"shared{at}.main.{named(one['table'])}", True
             try:
-                with self._asked():
+                with self._asked(run):
                     made = f"create temp table {named(alias)} as select {picked} from {source}"  # noqa: S608
                     db.execute(made, params)  # every name quoted, the source rrotor's own words
             finally:
@@ -506,11 +644,13 @@ class Duck:
         own: bool = False,
         shared: Shared | None = None,
         alone: bool = False,
+        run: str = "",
     ) -> dict[str, Any]:
         """One operation on a program's database by its name, its arguments as a program's ctx.duck sent them
         (`own`: it may name its own files, and write). `shared` is what a grant lets this call read beside (each
         alias a table or a file of an owner's, and the columns granted); `alone`, a call that reads what is shared
-        and nothing else: an agent's, or a caller's, which has no tables of its own."""
+        and nothing else: an agent's, or a caller's, which has no tables of its own. `run`: the run it is for, whose
+        cancel interrupts it."""
         if op not in OPS:
             raise refused(f"There is no DuckDB operation {op!r}: {', '.join(sorted(OPS))}.")
         write, shared = op in WRITES, shared or {}
@@ -526,19 +666,24 @@ class Duck:
             try:
                 into.mkdir(parents=True)
                 params = self._params(program, a.get("params"), into if own and not alone else None)
-                with self._open(program, write, into, alone, bool(shared)) as db:
+                with self._open(program, write, into, alone, bool(shared)) as db, self._held(run, db):
+                    before = self.size(db, program) if write else 0
                     timer = threading.Timer(SECONDS, db.interrupt)
                     timer.start()
                     try:
                         if shared:
-                            self._share(db, program, alone, shared, into)
+                            self._share(db, program, alone, shared, into, run)
                             shut(db)
+
+                        def ready() -> None:
+                            self._ready(db, program, run, before)
+
                         if op == "query":
-                            return self.query(db, a.get("sql"), params, a.get("limit"))
+                            return self.query(db, a.get("sql"), params, a.get("limit"), run)
                         if op == "execute":
-                            return self.execute(db, a.get("sql"), params)
+                            return self.execute(db, a.get("sql"), params, ready, run)
                         if op == "load":
-                            return self.load(db, a.get("table"), a.get("rows"), a.get("replace"), into)
+                            return self.load(db, a.get("table"), a.get("rows"), a.get("replace"), into, ready, run)
                         if op == "watermark":
                             return self.watermark(db, a.get("source"))
                         return self.tables(db)

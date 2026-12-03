@@ -217,6 +217,20 @@ def test_a_cancel_stops_the_function_in_progress(tmp_path):
     assert (result["status"], result["data"]["code"]) == ("cancelled", "E_CANCELLED")
 
 
+def test_a_cancel_before_the_function_begins_stops_it_as_it_begins_and_end_still_runs(tmp_path):
+    slow = "import time\ntime.sleep(0.3)  # the import: the cancel comes meanwhile\n" + PROGRAM
+    folder = write(tmp_path / "p", slow)
+    runner = Runner(end_after_result)
+    runner.thread.start()
+    runner.send("start", **start_for(folder))
+    runner.send("cancel")  # before the function began: once, it would have been lost
+    assert Worker(runner.channel()).run() == 0
+    runner.close()
+    result = runner.results()[0]
+    assert (result["status"], result["data"]["code"], result["step"]) == ("cancelled", "E_CANCELLED", "load")
+    assert runner.ops() == ["result", "log", "ended"]  # `end` ran, not cancelled itself
+
+
 def test_a_cancel_while_waiting_is_ignored(tmp_path):
     folder = write(
         tmp_path / "p", "from rrotor import Result\n\ndef start(ctx, inputs):\n    return Result.needs_input('x')\n"

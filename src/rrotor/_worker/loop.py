@@ -78,11 +78,15 @@ class Worker:
         )  # rrotor's answers to ctx.cli, ctx.graph, ctx.ada, ctx.duck, ctx.catalog
         self.asked = 0
         self.running = threading.Event()
+        # a cancel that came before the function began (the run's start, its import): kept, so it stops the function
+        # as it begins instead of being lost (set first, then `running` read: one of the two always sees the other)
+        self.cancelling = threading.Event()
         self._main = threading.get_ident()  # a cancel is a signal to this thread: it interrupts a blocking call too
 
     def _read(self) -> None:
         while (message := self.channel.receive()) is not None:
             if message.get("op") == "cancel":
+                self.cancelling.set()
                 if self.running.is_set():
                     signal.pthread_kill(self._main, signal.SIGUSR1)
                 continue
@@ -148,9 +152,12 @@ class Worker:
         signal.setitimer(signal.ITIMER_REAL, max(seconds, 0.001))
         self.running.set()
         try:
+            if self.cancelling.is_set():
+                raise Stop("cancelled", "E_CANCELLED")
             return fn()
         except Stop as stop:
             if stop.status == "cancelled":
+                self.cancelling.clear()
                 return Outcome(Result("cancelled", {"reason": "The run was cancelled.", "code": stop.code}, step=step))
             return Outcome(failure(step, stop.code, "The run went past its seconds."))
         finally:
@@ -286,6 +293,7 @@ class Worker:
     def _finish(self, program: ModuleType | None, ctx: Ctx | None) -> int:
         """`end` always runs (when there is a program to end), then `ended`."""
         result = None
+        self.cancelling.clear()  # a cancel that came while the run waited (or once it ended) is no cancel of `end`
         if program is not None and ctx is not None:
             ending = getattr(program, "end", None)
             outcome = self._timed(30.0, lambda: Outcome(lifecycle("end", ending, ctx) or _DONE), "end")

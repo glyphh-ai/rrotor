@@ -40,6 +40,7 @@ is required, or malformed, stops it at start with `E_CONFIG`, naming the variabl
 | `RROTOR_CALL_RUNS`, `RROTOR_CALL_SECONDS` | `32`, `900` | A chain's budget: the child runs it may open, and the seconds from its first run (`E_BUDGET`) |
 | `RROTOR_TRIGGER_CONCURRENCY` | `4` | Triggered runs at once; the others wait in the queue ([triggers](../concepts/runs.md#triggers)) |
 | `RROTOR_TRIGGER_QUEUE` | `10000` | The events waiting past which a hook is refused 503 `E_QUEUE_FULL` (rrotor's own events are always kept) |
+| `RROTOR_DUCK_MAX` | `10g` | The bytes a program's DuckDB database holds at most, a whole number and a unit (`k`, `m`, `g`): a write that would take it past, and grows it, is rolled back, 507 `E_DUCK_FULL` ([pipelines](../operations/pipelines.md#the-size-cap)) |
 
 ## A server and its link (optional)
 

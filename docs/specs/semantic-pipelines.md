@@ -1,8 +1,12 @@
 # Semantic pipelines: data as programs, on the one runtime
 
 **Status: Phases 1 to 3 built (contracts, the one graph, discovery: D1, D2, D12; publication: D3, D4, D5, D6,
-D7, D8 and `lineage`; composition: D9, D10, D11) and Phase 4 built (the reference and its applets); Phase 5
-planned, not built (2026-12-03).** Phase 4 as built: three reasoning programs (revenue, health, renewal risk), not
+D7, D8 and `lineage`; composition: D9, D10, D11), Phase 4 built (the reference and its applets) and Phase 5
+hardening built (2026-12-03); the benchmark by its own commit.** Phase 5 as built: a program's DuckDB database is
+capped (`RROTOR_DUCK_MAX`, `E_DUCK_FULL`, checked before each commit); a cancel interrupts a run's DuckDB statement
+or publication in flight and reaches its children; a crash at each publication and queue step, a concurrency soak,
+every new refusal with its audit event, and schema change through lineage two hops down are tested; what a cluster
+promises is in [`operations/pipelines.md`](../operations/pipelines.md#in-a-cluster). Phase 4 as built: three reasoning programs (revenue, health, renewal risk), not
 four; the chain from a source to the renewal risk is seven runs deep, so it runs with `RROTOR_CALL_DEPTH=8`; a
 schema change is refused by a manifest that keeps the old declared type and migrated by one that names its
 `evolution`; the monitor's page reads the dead letter through the host (`runs_dead`), which a program cannot. Phase 2 as

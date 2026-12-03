@@ -321,7 +321,10 @@ def test_bad_cluster_settings_stop_rrotor_naming_them(env, named):
 def test_calls_and_triggers_are_bounded_as_the_operator_says():
     c = config.load(SELF)
     assert (c.unattended_clearance, c.call_depth, c.call_runs, c.call_seconds) == (1.0, 4, 32, 900)
-    assert (c.trigger_concurrency, c.trigger_queue) == (4, 10000)
+    assert (c.trigger_concurrency, c.trigger_queue, c.duck_max) == (4, 10000, 10 * 1024**3)
+    assert config.load(SELF | {"RROTOR_DUCK_MAX": "512m"}).duck_max == 512 * 1024**2
+    with pytest.raises(RrotorError, match="RROTOR_DUCK_MAX is a whole number and a unit"):
+        config.load(SELF | {"RROTOR_DUCK_MAX": "lots"})
     given = {
         "RROTOR_UNATTENDED_CLEARANCE": " 0.4 ",
         "RROTOR_CALL_DEPTH": "2",

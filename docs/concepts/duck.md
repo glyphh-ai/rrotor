@@ -104,8 +104,8 @@ one DuckDB transaction of the program's database:
 A refused publication is a row of the journal too, with nothing merged, nothing quarantined and no watermark moved;
 the call raises `DuckError` with its code. A failure before the commit (a check that does not run, the 300 seconds
 a publication may take, rrotor stopped) leaves the table, the quarantine and the watermarks as they were. The stage
-is removed after the last call whatever came of it; one a run left (it never sent its last call) is removed at the
-first start a day later.
+is removed after the last call whatever came of it; one a run left (it never sent its last call) is removed when
+the run ends, or, if rrotor stopped meanwhile, at the first start a day later.
 
 **Then the graph.** Only after the commit does rrotor apply the journal's row to the graph and the catalog, the
 same however often it is applied: the dataset's `version` (its publications), `published_at` and `quality` (the
@@ -139,9 +139,12 @@ counts and never its rows; the run's [facts](rules.md) count `publications`, `pu
 | One `load` call | 10,000 rows; `ctx.duck.load` sends 5,000 rows, or 4 MB, a batch |
 | A publication | 10,000 rows or keys a batch (the SDK sends 5,000, or 4 MB); 1 GB staged; 300 seconds for its transaction; a published table's name at most 51 characters (its quarantine's is a table's name too) |
 | Files one call names | 1,000 |
+| A database's size | `RROTOR_DUCK_MAX`, 10 GB: a write that would take it past, and grows it, is rolled back whole, `E_DUCK_FULL` (507) ([the size cap](../operations/pipelines.md#the-size-cap)) |
 
 Each call opens the database, runs and closes it. One call of a program's runs at a time: DuckDB takes one writer,
-and will not open a file read-only and for writing at once.
+and will not open a file read-only and for writing at once. A run's cancel (or its end, however it came) interrupts
+its statement in flight, rolls back what it had not committed and lets go of the stages it did not publish
+([cancelling](../operations/pipelines.md#cancelling)).
 
 ## What DuckDB may not do here
 

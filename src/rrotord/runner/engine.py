@@ -194,6 +194,7 @@ class Runner:
         self.workers: dict[str, Worker] = {}
         self.current: dict[str, Run] = {}  # each run with a worker, as the runner holds it now (a continue reloads it)
         self.stopping: dict[str, dict[str, Any]] = {}  # runs stopped from outside, with the Result they end with
+        self.cancelling: set[str] = set()  # runs cancelled while running: a worker still starting is told when it is
         self._locks: dict[str, asyncio.Lock] = {}
 
     def _lock(self, run_id: str) -> asyncio.Lock:
@@ -594,7 +595,11 @@ class Runner:
         run = self.get(run_id)
         if run.final:
             raise Conflict("This run has ended.", code="E_RUN_STATE", run_status=run.status)
+        if run.status == "running":
+            self.cancelling.add(run_id)  # its worker, if it is still starting, is told once it is there (`_start`)
         worker = self.workers.get(run_id)
+        if self.guard is not None and self.guard.ducks is not None:
+            self.guard.ducks.interrupt(run_id)  # its DuckDB statement in flight stops, uncommitted (rrotord/duck.py)
         if run.status == "running" and worker is not None:
             await worker.send("cancel")  # the call in progress answers `cancelled`, then ends
         async with self._lock(run_id):
@@ -956,6 +961,7 @@ class Runner:
                 )
             if self.guard is None:
                 raise Forbidden("This rrotor keeps no access plan, so no call is granted.", code="E_CALL_DENIED")
+            self._on_head(run, "A call")
             self.guard.need_call(self._who(run), program, function)
             chain = self.chained(self.chain_of(run), program, function)
             child_id = new_id(self.node())
@@ -1003,10 +1009,24 @@ class Runner:
             return Principal("agent", agent, run.clearance, via=run.program)
         return Principal("program", run.program, run.clearance)
 
+    def _on_head(self, run: Run, what: str) -> None:
+        """What only the cluster's head does (a call, a write of DuckDB), refused on a follower: a run that went on
+        here after its node was deposed (a waiting run continued) would act on what is no longer the head's."""
+        if self.readonly():
+            raise Unavailable(
+                f"{what} is the cluster's head's, and this node is a follower now: call {run.program} again.",
+                code="E_NOT_HEAD",
+            )
+
     def _refused(self, run: Run, what: str, err: RrotorError) -> dict[str, Any]:
-        """A refusal as the program's Result; one the access plan made is counted among the run's facts."""
+        """A refusal as the program's Result; one the access plan made is counted among the run's facts. A 403 is
+        an audit event, `access.denied`, unless it was one already (the access plan's `access.deny`, an unapproved
+        grade's `ada.unapproved`)."""
         if err.code == "E_ACCESS_DENIED":
             self._count(run, "access_denied")
+        elif err.status == 403 and err.code != "E_GRADE_UNAPPROVED":
+            refusal = {"status": "refused", "code": err.code}
+            self._audit("access.denied", **about(run), op=what, reason=err.message, outcome=refusal)
         return failed(what, err.code, err.message)
 
     async def program_duck(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
@@ -1028,6 +1048,8 @@ class Runner:
                 raise Unavailable("This rrotor keeps no DuckDB.", code="E_DUCK")
             if agent is not None and agent not in manifest.clis:
                 raise Forbidden(f"{run.program} does not name the CLI {agent} in its clis.", code="E_CLI_UNDECLARED")
+            if write:
+                self._on_head(run, "A write of DuckDB")
             data = await self.guard.duck(self._who(run, agent), run.program, op, ask, manifest.datasets, run.id)
         except RrotorError as err:
             if isinstance(err.detail.get("publication"), dict):
@@ -1107,6 +1129,8 @@ class Runner:
             readonly=mounts.readonly,
             **start,
         )
+        if run.id in self.cancelling:  # cancelled while its worker started: the worker keeps it, and stops at once
+            await worker.send("cancel")
         await self._await_result(run, worker, found)
 
     async def _await_result(self, run: Run, worker: Worker, found: Version) -> None:
@@ -1158,10 +1182,13 @@ class Runner:
     async def _finish(self, run: Run, result: dict[str, Any]) -> None:
         self.workers.pop(run.id, None)
         self.current.pop(run.id, None)
+        self.cancelling.discard(run.id)
         hidden = self.hidden.pop(run.id, None)
         await self.proxy.close(run.id)
         await self._close_sessions(run)
         await self._end_children(run)
+        if self.guard is not None and self.guard.ducks is not None:  # what it has in flight, and stages left
+            self.guard.ducks.release(run.id)
         self.spent.pop(run.id, None)  # a chain that began here: its budget with it
         if (self.records.folder(run.id) / WORK).is_dir():  # a CLI's run: only it has a working folder
             result = self._cli_ended(run, result, hidden or [])

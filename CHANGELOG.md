@@ -16,6 +16,15 @@ was rebuilt with these changes; `0.11.0` is the tag that names them.
 
 ### Added
 
+- **Pipelines hardened** ([semantic pipelines](docs/specs/semantic-pipelines.md), phase 5;
+  [operations](docs/operations/pipelines.md)). A program's DuckDB database holds at most `RROTOR_DUCK_MAX` (10 GB):
+  an `execute`, `load` or publication that would take it past the cap, and grows it, is rolled back before its
+  commit, 507 `E_DUCK_FULL`. A cancel interrupts the run's DuckDB statement or publication in flight (its next call
+  is `E_CANCELLED`), lets go its stages, and reaches the children it called; a child cancelled while it runs gives
+  its caller `E_CANCELLED`. Tested: a process killed at each of seven publication steps and at each trigger-queue
+  step, then restarted; a soak of publications, cross-program reads and triggered runs at once; every refusal
+  semantic pipelines added with its audit event; a schema change seen through lineage two hops down; a follower
+  forwarding calls, hooks and replays.
 - **The customer intelligence reference** ([semantic pipelines](docs/specs/semantic-pipelines.md), phase 4):
   `examples/customer_intelligence/`, 18 programs with planted fixtures. Five sources publish by watermark; then
   normalize, resolve (rules, then Ada, then a person's approved review that Ada learns from), publish (tombstones,
@@ -167,6 +176,26 @@ was rebuilt with these changes; `0.11.0` is the tag that names them.
 - **The built-in program `glyphh_bot`.** A built-in the image no longer carries is removed from a rrotor's volume
   at its next start.
 - `E_ADA_NOT_HERE`: nothing answers 501.
+
+### Fixed
+
+- A cancel that came while a run's sandbox was starting was lost and the run ran to its end; it now stops the
+  function as it begins.
+- A run that ended `done` on a follower kept a `completed` event in the follower's own queue, run later if that node
+  led; only the head adds events now.
+- A triggered run stopped by its head's deposal (`E_HEAD_LOST`) spent an attempt and could go to dead letter; its
+  event now waits again with no attempt spent.
+- A program's own `E_GRAPH_RESERVED` and `E_DUCK_DENIED`, and a hook refused `E_QUEUE_FULL`, left no audit event;
+  they are `access.denied` and `trigger.hook` now.
+- A waiting run continued on a node no longer the head could call another program and write DuckDB there; both are
+  refused `E_NOT_HEAD`.
+
+### Migration
+
+- Nothing to do for an existing program. The data catalog moved into the graph (phase 1): its entries are copied
+  at the first start and the old store keeps only the access plan. A program whose DuckDB database is past 10 GB
+  can still read and delete, but its writes that grow it are refused: raise `RROTOR_DUCK_MAX` before upgrading if
+  it needs more. A function whose completion triggers others should say `"writes": true`, so it runs on the head.
 
 ## [0.10.0] - 2026-11-23
 

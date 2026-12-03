@@ -142,7 +142,7 @@ class Daemon:
         catalog = Policy(Graph(c.data / "catalog"), graph=graph)
         catalog.migrate()
         catalog.follow(programs)
-        guard = Guard(catalog, Duck(c.data, programs.files, programs.data), self.audit, graph)
+        guard = Guard(catalog, Duck(c.data, programs.files, programs.data, c.duck_max), self.audit, graph)
         self.runner = Runner(
             programs=programs,
             records=Records(c.data),

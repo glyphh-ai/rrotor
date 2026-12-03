@@ -208,7 +208,7 @@ class Guard:
             raise Forbidden("A program's tables are written by the program alone.", code="E_DUCK_READONLY")
         shared = self._shared(who, program, a.get("use"), not own)
         alone = not own or (who.clearance < 1 and self._classified(who, program, write, shared))
-        done = await self.ducks.call(program, op, a, own and not alone, shared=shared, alone=alone)
+        done = await self.ducks.call(program, op, a, own and not alone, shared=shared, alone=alone, run=run)
         if write:
             await self._kept(program, op, a)
         if own and not alone:
@@ -243,7 +243,7 @@ class Guard:
         if not a.get("final"):
             deleted = [self._key(spec.key, one) for one in self._listed(a.get("deleted"), "deleted")]
             return await asyncio.to_thread(
-                self.ducks.stage, program, a.get("stage"), a.get("batch"), a.get("rows", []), deleted
+                self.ducks.stage, program, a.get("stage"), a.get("batch"), a.get("rows", []), deleted, run
             )
         target = dataset("duck", program, str(name))
         inputs, facts = self._inputs(a.get("uses"))
@@ -266,7 +266,7 @@ class Guard:
             at=self.access.now().astimezone(dt.UTC).isoformat(timespec="seconds"),
         )
         done = await asyncio.to_thread(
-            self.ducks.publish, program, a.get("stage"), asked, lambda f: self._judge(spec, f)
+            self.ducks.publish, program, a.get("stage"), asked, lambda f: self._judge(spec, f), run
         )
         if not done["repeated"]:
             self.apply(program, done)
