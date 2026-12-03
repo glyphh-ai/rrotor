@@ -20,3 +20,6 @@ them by path. They are experiments on public or sampled data, not measurements o
 - [`issues/`](issues/README.md): free-text issue triage, the counter-example.
 - [`bots/`](bots/README.md): a web session, person or robot, from how it behaves; the gate at glyphh.ai's edge and
   what its first probe said.
+- [`compounding/`](compounding/README.md): this one measures rrotor itself. An agent discovering a customer pipeline
+  as it grows over seven stages, against the agent alone with the raw files, on 27 questions. The claim failed: 97.7%
+  against 95.1% at stage 7 (the bar was +15 points), flat across the stages. The programs alone go from 2 to 27 of 27.
