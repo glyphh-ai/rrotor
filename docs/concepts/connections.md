@@ -52,7 +52,10 @@ program's own tests, `rrotor.testing.Harness(..., connections={"crm": FakeConnec
 
 Each call is an audit event `connection.call` (the program, the run, the connection, the tool and the outcome, never
 the arguments), a line in the run's log, and counted among the run's facts as `connections_called`
-([rules on every run](rules.md)).
+([rules on every run](rules.md)). A run's call in flight is stopped when the run is cancelled or ends
+(`E_CANCELLED`, [cancelling](../operations/pipelines.md#cancelling)). A run that went on on a node no longer the
+cluster's head calls nothing (`E_NOT_HEAD`): the credential is the head's vault's. A run a hook, a trigger or
+`ctx.call` started calls its connections as itself, its own run id and program in the audit.
 
 ## How rrotor calls an MCP server
 

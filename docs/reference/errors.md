@@ -110,7 +110,7 @@ In a program each refused call is a `CallError` with the code. A dead event keep
 | `E_LICENSE_REQUIRED` | 403 | What only a licence adds, asked without one: signing in through Glyphh, a Glyphh-managed connection ([the licence](../concepts/licence.md)); the message says how to get one, or what needs none |
 | `E_CONNECTION_UNDECLARED` | 403, in a program | A connection the manifest's `connections` does not name ([connections](../concepts/connections.md)) |
 | `E_CONNECTION_TOOL` | 403, in a program | A tool outside the connection's `tools` |
-| `E_CONNECTION` | 502, in a program | The MCP server or the Glyphh server could not be reached, refused the credential, or did not answer a tool's result |
+| `E_CONNECTION` | 502, in a program | The MCP server or the Glyphh server could not be reached, refused the credential, or did not answer a tool's result. A connection call of a run that was cancelled is `E_CANCELLED`; one of a run on a node no longer the head, `E_NOT_HEAD` |
 | `E_CONNECTION_SERVER` | 503 | A Glyphh-managed connection with no `RROTOR_SERVER` to ask |
 
 In a program each is a `ConnectionsError` with the code. A tool that ran and failed is not one: its result says
@@ -154,7 +154,7 @@ In a program each is a `ConnectionsError` with the code. A tool that ran and fai
 | `E_DUCK_FILE` | 403, 400 | A file that is not a plain file inside the program's own `files/` or data folder (a link, a path that leaves it, one not there), or one named by a caller or an agent; 400 for more than 1,000 files in one call |
 | `E_DUCK_TIMEOUT` | 408 | The statement took more than 60 seconds and was stopped |
 | `E_DUCK_FULL` | 507 | A write (`execute`, `load`, a publication) that would take the program's database past `RROTOR_DUCK_MAX` and grows it: rolled back whole, with `held` and `cap` in bytes; a delete or a drop still goes ([pipelines](../operations/pipelines.md#the-size-cap)) |
-| `E_CANCELLED` | in a program, 409 | A DuckDB call of a run that was cancelled (or ended): its statement interrupted, nothing of it committed, its next refused ([pipelines](../operations/pipelines.md#cancelling)) |
+| `E_CANCELLED` | in a program, 409 | A DuckDB call of a run that was cancelled (or ended): its statement interrupted, nothing of it committed, its next refused ([pipelines](../operations/pipelines.md#cancelling)); a connection call of such a run, stopped in flight ([connections](../concepts/connections.md)) |
 | `E_DUCK_UNDECLARED` | in a program, 409 | `ctx.duck` without `"duck"`; over the API, a program that does not name `duck` |
 | `E_PUBLISH` | 400 | A publication that is misshapen: a table the manifest's `datasets` does not say, a stage id, a batch, rows, a key deleted, `uses`, a `watermark`, a column a publication does not make, a declared type or a check that is not one SQL expression ([publication](../concepts/duck.md#publication)) |
 | `E_PUBLISH_REFUSED` | 422 | The publication's facts break its dataset's `rules`, or the rules are not in the graph or do not read: nothing merged, no watermark moved, a row of the journal with verdict `refused`, the publication in `publication` |
@@ -218,7 +218,7 @@ These are the contract's codes, so the `glyphh` SDK raises its typed errors ([Ad
 | `E_NO_HEAD` | 503, `Retry-After: 2` | No head: a write is safe to send again |
 | `E_HEAD_LOST` | 503 | The head was lost with the write in hand: it may have been applied, never retry blindly |
 | `E_NOT_COMMITTED` | 503 | With HA, a write not on a majority within 5 s; it is kept |
-| `E_NOT_HEAD` | 503 | Asked of a follower what only the head does; in a program, a `ctx.call` or a DuckDB write of a run that went on on a node no longer the head (a waiting run continued after a deposal) |
+| `E_NOT_HEAD` | 503 | Asked of a follower what only the head does; in a program, a `ctx.call`, a `ctx.connection` call or a DuckDB write of a run that went on on a node no longer the head (a waiting run continued after a deposal) |
 | `E_RUN_LOST` | 410 | A run on a node no longer in the cluster |
 | `E_CLUSTER_NODE_ID`, `E_CLUSTER_ID`, `E_CLUSTER_LEFT`, `E_CLUSTER_EVICTED` | 503 on the node | A join refused: a connected member has the id; another cluster's node; it left and was not asked back; removed after going unseen |
 | `E_CLUSTER_BUSY` | | A membership change while another is in hand: asked again |

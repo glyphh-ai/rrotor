@@ -4,9 +4,12 @@ then connections_list, connection_test and license_show over REST and MCP, never
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from types import SimpleNamespace
 from typing import Any, cast
+
+import pytest
 
 from rrotord.audit import Audit
 from rrotord.connections import Connections
@@ -187,3 +190,74 @@ async def test_a_hooked_run_calls_its_connection_as_itself(api, tmp_path):
         "send",
     ]
     await queue.stop()
+
+
+class Hanging:
+    """An MCP server that never answers a tool call: what a cancel has to reach."""
+
+    def __init__(self) -> None:
+        self.server, self.stopped = Server(), asyncio.Event()
+
+    async def __call__(self, url: str, headers: dict[str, str], body: dict[str, Any]) -> Any:
+        if body["method"] != "tools/call":
+            return await self.server(url, headers, body)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            self.stopped.set()
+
+
+async def until_calling(api: Any) -> str:
+    for _ in range(1000):
+        found: str | None = next((run_id for run_id, tasks in api.services.runner.connecting.items() if tasks), None)
+        if found is not None:
+            return found
+        await asyncio.sleep(0.01)
+    raise AssertionError("no connection call came")  # pragma: no cover
+
+
+async def test_a_cancel_stops_the_connection_call_in_flight(api, tmp_path):
+    """As a cancel interrupts a DuckDB statement (docs/operations/pipelines.md, cancelling), it stops the run's
+    connection call: refused E_CANCELLED and audited so, the server's request let go."""
+    s = api.services
+    s.audit = s.runner.audit = Audit(tmp_path / "audit", "n1")
+    deploy(api)
+    hanging = Hanging()
+    s.runner.connections = Connections(None, None, post=hanging)
+    started = asyncio.create_task(s.runner.call(program="sales", function="start", inputs={}))
+    run_id = await until_calling(api)
+    assert (await s.runner.cancel(run_id)).status == "cancelled"
+    assert (await started).status == "cancelled"
+    await asyncio.wait_for(hanging.stopped.wait(), 10)
+    [call] = s.audit.query({"kind": "connection.call"})["events"]
+    assert (call["run_id"], call["outcome"]["code"]) == (run_id, "E_CANCELLED") and not s.runner.connecting
+
+
+async def test_the_runners_own_stop_is_not_taken_for_the_runs_cancel(api):
+    deploy(api)
+    s = api.services
+    hanging = Hanging()
+    s.runner.connections = Connections(None, None, post=hanging)
+    run = await s.runner.call(program="plain", function="start", inputs={})
+    run.program = "sales"
+    asking = asyncio.create_task(s.runner.program_connection(run, {"connection": "crm", "tool": "search"}))
+    await until_calling(api)
+    asking.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asking
+    assert hanging.stopped.is_set()
+
+
+async def test_a_deposed_nodes_run_calls_no_connection(api, tmp_path):
+    """A run that went on after its node was deposed (a waiting run continued) is refused E_NOT_HEAD, as its calls
+    and DuckDB writes are: the credential is the head's vault's."""
+    s = api.services
+    s.audit = s.runner.audit = Audit(tmp_path / "audit", "n1")
+    deploy(api)
+    run = await s.runner.call(program="plain", function="start", inputs={})
+    run.program = "sales"
+    s.runner.readonly = lambda: True
+    refused = await s.runner.program_connection(run, {"connection": "crm", "tool": "search"})
+    assert (refused["status"], refused["data"]["code"]) == ("failed", "E_NOT_HEAD")
+    [call] = s.audit.query({"kind": "connection.call"})["events"]
+    assert call["outcome"] == {"status": "refused", "code": "E_NOT_HEAD"}
