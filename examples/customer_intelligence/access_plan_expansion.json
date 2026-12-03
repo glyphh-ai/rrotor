@@ -1,0 +1,7 @@
+{
+  "grants": [
+    {"id": "expansion-reads-customer-health", "to": "program:customer_expansion_opportunity", "action": "read", "on": {"dataset": "duck:customer_health/customer_health"}},
+    {"id": "expansion-reads-customer-revenue", "to": "program:customer_expansion_opportunity", "action": "read", "on": {"dataset": "duck:customer_revenue/customer_revenue"}},
+    {"id": "expansion-reads-renewal-context", "to": "program:customer_expansion_opportunity", "action": "read", "on": {"dataset": "graph:renewal"}}
+  ]
+}

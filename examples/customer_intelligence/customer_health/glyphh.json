@@ -1,0 +1,52 @@
+{
+  "name": "customer_health",
+  "version": 1,
+  "description": "Each canonical customer's health: a score from its open and urgent support cases and its seat use, and a band (healthy, watch, at_risk)",
+  "python": "3.13",
+  "duck": "write",
+  "graph": "write",
+  "contract": {
+    "classifications": ["REASON"],
+    "purpose": "Say how each canonical customer is doing, from its support cases and how much of what it bought it uses",
+    "consumes": [
+      "duck:customer_publish/canonical_customers",
+      "duck:customer_resolve/resolution",
+      "duck:support_ingest_cases/cases",
+      "duck:product_ingest_consumption/consumption"
+    ],
+    "produces": ["duck:customer_health/customer_health", "graph:health"],
+    "side_effects": "internal",
+    "idempotent": true
+  },
+  "datasets": {
+    "customer_health": {
+      "key": ["customer_id"],
+      "columns": {
+        "customer_id": "varchar",
+        "open_cases": "bigint",
+        "urgent_cases": "bigint",
+        "licensed": "bigint",
+        "used": "bigint",
+        "utilization": "double",
+        "score": "bigint",
+        "band": "varchar"
+      },
+      "checks": ["score between 0 and 100", "band in ('healthy', 'watch', 'at_risk')"]
+    }
+  },
+  "functions": {
+    "run": {
+      "writes": true,
+      "description": "Publish each canonical customer's health from what is published now",
+      "inputs": { "type": "object" },
+      "outputs": { "type": "object" },
+      "on": [
+        { "published": "duck:customer_publish/canonical_customers" },
+        { "published": "duck:support_ingest_cases/cases" },
+        { "published": "duck:product_ingest_consumption/consumption" }
+      ],
+      "retry": { "max": 2, "backoff": "PT10S" }
+    }
+  },
+  "limits": { "seconds": 120, "memory_mb": 256 }
+}

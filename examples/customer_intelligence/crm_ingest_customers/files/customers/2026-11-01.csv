@@ -1,0 +1,13 @@
+customer_id,name,website,country,postal_code,phone,owner,updated_at
+C001,Acme Corporation,https://www.acme.com,United States,94105,(415) 555-0100,dana,2026-11-01 09:00:00
+C002,Globex GmbH,globex.de,Germany,10115,+49 30 1234567,lena,2026-11-01 09:01:00
+C003,Initech,http://initech.com/,USA,73301,512-555-0199,dana,2026-11-01 09:02:00
+C004,Umbrella Ltd,umbrella.co.uk,United Kingdom,SW1A 1AA,+44 20 7946 0000,ravi,2026-11-01 09:03:00
+C005,Stark Industries,www.starkindustries.com,US,10001,212-555-0142,ravi,2026-11-01 09:04:00
+C006,Wayne Enterprises,wayne.com,United States,07001,973-555-0101,lena,2026-11-01 09:05:00
+C007,Hooli Inc,hooli.com,US,94043,650-555-0123,dana,2026-11-01 09:06:00
+C008,"Hooli, Inc.",https://hooli.com,United States,94043,(650) 555-0123,lena,2026-11-01 09:07:00
+C009,Soylent Corp,soylent.fr,France,75001,+33 1 23 45 67 89,ravi,2026-11-01 09:08:00
+C010,Nova Labs,novalabs.io,United States,02139,617-555-0177,dana,2026-11-01 09:09:00
+C011,Vandelay Industries,vandelay.com,USA,10013,212-555-0188,lena,2026-11-01 09:10:00
+,Ghost Row Ltd,ghost.example,United States,00000,,dana,2026-11-01 09:11:00

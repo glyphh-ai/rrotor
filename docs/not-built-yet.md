@@ -4,11 +4,11 @@
 
 What is decided but not built. Its build specs are in [`specs/`](specs/), and nowhere else.
 
-- **Semantic pipelines** ([`specs/semantic-pipelines.md`](specs/semantic-pipelines.md)): the customer
-  intelligence reference and its applets (phase 4), and phase 5; a stale dataset refused by itself (its `fresh` and
+- **Semantic pipelines** ([`specs/semantic-pipelines.md`](specs/semantic-pipelines.md)): phase 5 (hardening);
+  dead letter read by a program (an applet's page reads it through the host); a stale dataset refused by itself (its `fresh` and
   the fact `inputs_stale` are said, and a rule refuses on them); a run that ends on a follower as a trigger's event.
   (Contracts, the one graph, publication with its journal, watermarks and lineage, `ctx.call`, triggers with retry
-  and dead letter, and Ada's approved learning are built.)
+  and dead letter, Ada's approved learning and the customer intelligence reference are built.)
 - **Database parts:** Postgres with pgvector, MongoDB and Neo4j for a program's `databases` (a run of a program
   that declares one fails `E_PART_MISSING`; `ctx.db` is SQLite, built).
 - **The graph, further** ([the graph](concepts/graph.md)): search by meaning (embeddings: it is by words, BM25, today); the

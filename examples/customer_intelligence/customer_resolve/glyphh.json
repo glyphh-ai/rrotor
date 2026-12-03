@@ -1,0 +1,73 @@
+{
+  "name": "customer_resolve",
+  "version": 1,
+  "description": "Which source customer records are one customer: deterministic rules first, the Ada model customer_match for the pairs they leave open, a person for those Ada asks about",
+  "python": "3.13",
+  "duck": "write",
+  "ada": { "access": "write", "learn": "approved" },
+  "contract": {
+    "classifications": ["RESOLVE", "DECIDE"],
+    "purpose": "Resolve the sources' customer records to canonical customers, and keep how each pair was decided",
+    "consumes": ["duck:customer_normalize/customers"],
+    "produces": ["duck:customer_resolve/matches", "duck:customer_resolve/resolution", "ada:customer_match"],
+    "side_effects": "internal",
+    "idempotent": true
+  },
+  "datasets": {
+    "matches": {
+      "key": ["pair_id"],
+      "columns": {
+        "pair_id": "varchar",
+        "left_id": "varchar",
+        "right_id": "varchar",
+        "name": "varchar",
+        "domain": "varchar",
+        "country": "varchar",
+        "postal": "varchar",
+        "phone": "varchar",
+        "verdict": "varchar",
+        "decided_by": "varchar",
+        "precedent": "varchar",
+        "confidence": "double"
+      },
+      "checks": ["verdict in ('match', 'distinct', 'pending')", "decided_by in ('rule', 'ada', 'person')"]
+    },
+    "resolution": {
+      "key": ["source_id"],
+      "columns": {
+        "source_id": "varchar",
+        "customer_id": "varchar",
+        "source": "varchar",
+        "source_key": "varchar",
+        "domain": "varchar"
+      },
+      "checks": ["customer_id like 'cus-%'"]
+    }
+  },
+  "functions": {
+    "run": {
+      "writes": true,
+      "description": "Decide every candidate pair of source records, and publish the matches and the resolution",
+      "inputs": { "type": "object" },
+      "outputs": { "type": "object" },
+      "on": [{ "published": "duck:customer_normalize/customers" }],
+      "retry": { "max": 2, "backoff": "PT10S" }
+    },
+    "review": {
+      "writes": true,
+      "description": "A person's decision on one pending pair: match (one customer) or distinct (two), once approved",
+      "approvals": ["review"],
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "pair_id": { "type": "string" },
+          "verdict": { "enum": ["match", "distinct"] }
+        },
+        "required": ["pair_id", "verdict"],
+        "additionalProperties": false
+      },
+      "outputs": { "type": "object" }
+    }
+  },
+  "limits": { "seconds": 120, "memory_mb": 256 }
+}

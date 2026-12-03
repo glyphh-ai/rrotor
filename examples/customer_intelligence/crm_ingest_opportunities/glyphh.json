@@ -1,0 +1,40 @@
+{
+  "name": "crm_ingest_opportunities",
+  "version": 1,
+  "description": "The CRM's opportunity exports (files/opportunities/*.csv), read since the last watermark and published as the dataset opportunities",
+  "python": "3.13",
+  "duck": "write",
+  "contract": {
+    "classifications": ["SOURCE"],
+    "purpose": "Bring the CRM's opportunities in as they change: the pipeline each CRM customer has open, won or lost",
+    "produces": ["duck:crm_ingest_opportunities/opportunities"],
+    "side_effects": "internal",
+    "idempotent": true
+  },
+  "datasets": {
+    "opportunities": {
+      "key": ["opp_id"],
+      "columns": {
+        "opp_id": "varchar",
+        "customer_id": "varchar",
+        "name": "varchar",
+        "stage": "varchar",
+        "amount": "double",
+        "close_date": "date",
+        "updated_at": "varchar"
+      },
+      "checks": ["stage in ('prospect', 'proposal', 'negotiation', 'won', 'lost')", "amount >= 0"],
+      "freshness": "P2D"
+    }
+  },
+  "functions": {
+    "run": {
+      "writes": true,
+      "description": "Publish the opportunity rows changed since the last run; nothing when none changed",
+      "inputs": { "type": "object" },
+      "outputs": { "type": "object" }
+    }
+  },
+  "limits": { "seconds": 120, "memory_mb": 256 },
+  "schedules": [{ "function": "run", "cron": "9 * * * *", "name": "each_hour" }]
+}

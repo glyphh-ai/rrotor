@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Customer matches to review</title>
+<style>
+  :root { color-scheme: dark; --bg: #0b0b0d; --panel: #15151a; --line: #26262e; --text: #f2f2f4; --label: #a3a3ad; --accent: #8b7bff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
+  .sub, .label { color: var(--label); }
+  .label { font-size: 12px; }
+  .pair { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-top: 14px; }
+  .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .name { font-weight: 600; }
+  .signals { margin: 10px 0; display: flex; gap: 6px; flex-wrap: wrap; }
+  .sig { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--label); }
+  .same, .exact, .close { color: #7ee2a8; } .differs { color: #ff8a8a; } .partial { color: #f5c96a; }
+  button { font: inherit; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: #1d1d24; color: var(--text); cursor: pointer; margin-right: 8px; }
+  button.go { background: var(--accent); border-color: var(--accent); color: #0b0b0d; font-weight: 600; }
+  .ask { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 8px; }
+</style>
+</head>
+<body>
+<h1>Customer matches to review</h1>
+<div class="sub">The rules could not decide these, and Ada asked. Your approved decision is what Ada learns from.</div>
+<div id="out"></div>
+<script>
+const out = document.getElementById("out");
+const esc = (v) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const dataOf = (r) => (r && r.data) || r || {};
+const side = (s) => `<div><div class="name">${esc(s.name || s.source_id)}</div><div class="label">${esc(s.source_id)}</div>
+  <div>${esc(s.domain)} · ${esc(s.country)} · ${esc(s.postal)} · ${esc(s.phone)}</div></div>`;
+
+function render(r) {
+  const pairs = dataOf(r).pairs || [];
+  if (!pairs.length) { out.innerHTML = `<p class="sub">Nothing is waiting for a person.</p>`; return; }
+  out.innerHTML = pairs.map((p) => `<div class="pair" data-id="${esc(p.pair_id)}"><div class="sides">${side(p.left)}${side(p.right)}</div>
+    <div class="signals">${Object.entries(p.signals).map(([k, v]) => `<span class="sig ${esc(v)}">${esc(k)}: ${esc(v)}</span>`).join("")}</div>
+    <button data-v="match">One customer</button><button data-v="distinct">Two customers</button><div class="slot"></div></div>`).join("");
+  out.querySelectorAll(".pair button[data-v]").forEach((b) => b.onclick = () => decide(b.closest(".pair"), b.dataset.v));
+}
+
+async function decide(card, verdict) {
+  const slot = card.querySelector(".slot");
+  try {
+    const run = await rrotor.call("decide", { pair_id: card.dataset.id, verdict });
+    if (run.status !== "needs_approval") { slot.textContent = run.status === "done" ? "Done." : (dataOf(run).reason || run.status); return; }
+    slot.innerHTML = `<div class="ask">${esc(run.prompt)}<div style="margin-top:8px"><button class="go">Approve</button><button>Decline</button></div></div>`;
+    const [yes, no] = slot.querySelectorAll("button");
+    const answer = async (approved) => {
+      const done = await rrotor.continue(run.run_id, { approved });
+      const d = dataOf(done);
+      slot.textContent = d.reviewed ? `Kept as ${verdict === "match" ? "one customer" : "two customers"}.` : "Left for later.";
+      rrotor.tell(`Customer match ${card.dataset.id}: ${d.reviewed ? verdict : "not decided"}.`);
+    };
+    yes.onclick = () => answer(true);
+    no.onclick = () => answer(false);
+  } catch (e) { slot.textContent = e.message; }
+}
+window.addEventListener("rrotor:result", (e) => render(e.detail));
+if (window.rrotor && rrotor.result) render(rrotor.result);
+else if (window.rrotor) rrotor.call("pending", {}).then(render).catch((e) => { out.textContent = e.message; });
+</script>
+</body>
+</html>

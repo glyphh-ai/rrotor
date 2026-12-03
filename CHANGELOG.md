@@ -16,6 +16,14 @@ was rebuilt with these changes; `0.11.0` is the tag that names them.
 
 ### Added
 
+- **The customer intelligence reference** ([semantic pipelines](docs/specs/semantic-pipelines.md), phase 4):
+  `examples/customer_intelligence/`, 18 programs with planted fixtures. Five sources publish by watermark; then
+  normalize, resolve (rules, then Ada, then a person's approved review that Ada learns from), publish (tombstones,
+  a Z3 ruleset), validate (each invoice proved), revenue, health and renewal risk, all woken by `on: published`;
+  four applets (explorer, health dashboard, resolution review, pipeline monitor); and
+  `customer_expansion_opportunity`, added last on `completed`, with its own grants. Its chain is seven runs deep:
+  set `RROTOR_CALL_DEPTH=8`. Tests: each program through `rrotor.testing`, and the whole pipeline on the daemon's
+  parts (`tests/daemon/test_customer_intelligence.py`), restarts and a schema change included.
 - **Calls between programs** ([semantic pipelines](docs/specs/semantic-pipelines.md), phase 3, D9):
   `ctx.call(program, function, inputs, key=)` runs another program's function as a child run, once per run. The
   callee must be in the function's `calls` (`E_CALL_UNDECLARED`), and the access plan must grant the new action

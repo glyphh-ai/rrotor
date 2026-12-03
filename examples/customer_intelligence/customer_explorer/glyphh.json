@@ -1,0 +1,35 @@
+{
+  "name": "customer_explorer",
+  "version": 1,
+  "description": "The canonical customers inside Claude: each with its health, risk and revenue, and one whole with the source records it was resolved from",
+  "python": "3.13",
+  "duck": "read",
+  "contract": {
+    "classifications": ["PRESENT"],
+    "purpose": "Show the canonical customers and what the pipeline knows of each",
+    "consumes": [
+      "duck:customer_publish/canonical_customers",
+      "duck:customer_normalize/customers",
+      "duck:customer_resolve/resolution",
+      "duck:customer_health/customer_health",
+      "duck:customer_revenue/customer_revenue",
+      "duck:customer_renewal_risk/renewal_risk"
+    ],
+    "side_effects": "none",
+    "idempotent": true
+  },
+  "functions": {
+    "explore": {
+      "writes": false,
+      "ui": "explorer.html",
+      "description": "The canonical customers (those whose name or domain holds q), or one customer whole",
+      "inputs": {
+        "type": "object",
+        "properties": { "q": { "type": "string" }, "customer_id": { "type": "string" } },
+        "additionalProperties": false
+      },
+      "outputs": { "type": "object" }
+    }
+  },
+  "limits": { "seconds": 60, "memory_mb": 256 }
+}

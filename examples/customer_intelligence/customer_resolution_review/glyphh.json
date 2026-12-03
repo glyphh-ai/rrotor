@@ -1,0 +1,39 @@
+{
+  "name": "customer_resolution_review",
+  "version": 1,
+  "description": "The pairs of customer records Ada asked a person about, side by side inside Claude, each decided (one customer or two) and approved there",
+  "python": "3.13",
+  "duck": "read",
+  "contract": {
+    "classifications": ["PRESENT"],
+    "purpose": "Let a person decide the customer matches the rules and Ada could not, through customer_resolve's review",
+    "consumes": ["duck:customer_resolve/matches", "duck:customer_normalize/customers"],
+    "side_effects": "internal",
+    "idempotent": true
+  },
+  "functions": {
+    "pending": {
+      "writes": false,
+      "ui": "review.html",
+      "description": "The pairs waiting for a person, with both records and the signals that left them open",
+      "inputs": { "type": "object", "additionalProperties": false },
+      "outputs": { "type": "object" }
+    },
+    "decide": {
+      "writes": true,
+      "description": "A person's decision on one pending pair, through customer_resolve.review, which asks for approval",
+      "calls": ["customer_resolve.review"],
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "pair_id": { "type": "string" },
+          "verdict": { "enum": ["match", "distinct"] }
+        },
+        "required": ["pair_id", "verdict"],
+        "additionalProperties": false
+      },
+      "outputs": { "type": "object" }
+    }
+  },
+  "limits": { "seconds": 60, "memory_mb": 256 }
+}

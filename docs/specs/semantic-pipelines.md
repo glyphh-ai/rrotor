@@ -1,7 +1,11 @@
 # Semantic pipelines: data as programs, on the one runtime
 
 **Status: Phases 1 to 3 built (contracts, the one graph, discovery: D1, D2, D12; publication: D3, D4, D5, D6,
-D7, D8 and `lineage`; composition: D9, D10, D11); Phases 4 and 5 planned, not built (2026-12-03).** Phase 2 as
+D7, D8 and `lineage`; composition: D9, D10, D11) and Phase 4 built (the reference and its applets); Phase 5
+planned, not built (2026-12-03).** Phase 4 as built: three reasoning programs (revenue, health, renewal risk), not
+four; the chain from a source to the renewal risk is seven runs deep, so it runs with `RROTOR_CALL_DEPTH=8`; a
+schema change is refused by a manifest that keeps the old declared type and migrated by one that names its
+`evolution`; the monitor's page reads the dead letter through the host (`runs_dead`), which a program cannot. Phase 2 as
 built: the watermark is `ctx.duck.watermark(source)`; tombstoned rows stay visible to `query`, and a reader filters
 `_deleted_at is null`; a refused publication's id may publish again. A dataset's `freshness` is said, not enforced
 by itself: the catalog answers `fresh`, and a publication's facts count `inputs_stale` for its rules to refuse.

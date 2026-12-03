@@ -1,0 +1,43 @@
+{
+  "name": "customer_renewal_risk",
+  "version": 1,
+  "description": "Each canonical customer's renewal risk (high, medium, low), its reasons and the revenue at stake, from its health and its revenue",
+  "python": "3.13",
+  "duck": "write",
+  "graph": "write",
+  "contract": {
+    "classifications": ["REASON"],
+    "purpose": "Say which customers may not renew, why, and what is at stake",
+    "consumes": ["duck:customer_health/customer_health", "duck:customer_revenue/customer_revenue"],
+    "produces": ["duck:customer_renewal_risk/renewal_risk", "graph:renewal"],
+    "side_effects": "internal",
+    "idempotent": true
+  },
+  "datasets": {
+    "renewal_risk": {
+      "key": ["customer_id"],
+      "columns": {
+        "customer_id": "varchar",
+        "risk": "varchar",
+        "score": "bigint",
+        "reasons": "varchar",
+        "at_stake_usd": "double"
+      },
+      "checks": ["risk in ('high', 'medium', 'low')"]
+    }
+  },
+  "functions": {
+    "run": {
+      "writes": true,
+      "description": "Publish each canonical customer's renewal risk from its health and its revenue",
+      "inputs": { "type": "object" },
+      "outputs": { "type": "object" },
+      "on": [
+        { "published": "duck:customer_health/customer_health" },
+        { "published": "duck:customer_revenue/customer_revenue" }
+      ],
+      "retry": { "max": 2, "backoff": "PT10S" }
+    }
+  },
+  "limits": { "seconds": 120, "memory_mb": 256 }
+}

@@ -33,6 +33,7 @@ The sample programs and the built-in program have tests of their own, run withou
 uv run pytest examples/daily_sales/tests -o addopts="" -p no:cacheprovider --import-mode=importlib
 uv run pytest examples/hubspot_pipeline/tests -o addopts="" -p no:cacheprovider --import-mode=importlib
 uv run pytest examples/aggregate/tests -o addopts="" -p no:cacheprovider --import-mode=importlib
+uv run pytest examples/customer_intelligence/tests -o addopts="" -p no:cacheprovider --import-mode=importlib
 uv run pytest programs/glyphh_swarm/tests -o addopts="" -p no:cacheprovider --import-mode=importlib
 ```
 
@@ -69,7 +70,7 @@ It names everything it makes `eval_…` and removes it at the end.
 | `src/rrotord/` | The daemon: the API and its gate (`api/`), the runner and the sandbox (`runner/`, `sandbox/`), the egress proxy, deploys, the vault, the scheduler, CLIs, the graph, reasoning, rules, Ada and its jobs, DuckDB (`duck.py`), the data catalog and the access plan (`policy.py`, `guard.py`), apps, the link (`link/`), the cluster (`cluster/`), logs, audit and drains |
 | `src/rrotor/` | The program SDK every sandbox imports (standard library only), the worker that runs inside the sandbox (`_worker/`), and `rrotor.testing` |
 | `tests/` | `daemon/`, `sdk/`, `kernel/`, and `sandbox/` (inside the image only) |
-| `examples/` | `hello`, the smallest program; `daily_sales`, a program with its tests; `hubspot_pipeline`, a pipeline into the graph with its tests; `aggregate`, a pipeline with DuckDB and its tests; `cli_gh` and `cli_glyphh`, CLIs' manifests (placeholder pins) |
+| `examples/` | `hello`, the smallest program; `daily_sales`, a program with its tests; `hubspot_pipeline`, a pipeline into the graph with its tests; `aggregate`, a pipeline with DuckDB and its tests; `customer_intelligence`, the semantic pipelines reference (sources, resolution with Ada, validation, reasoning and applets) with its tests; `cli_gh` and `cli_glyphh`, CLIs' manifests (placeholder pins) |
 | `programs/` | The built-in program the image carries ([projects](../concepts/projects.md)) |
 | `image/` | The Dockerfile, the vendors' CLIs' pins (`clis.json`) and the SDK's lock ([the image and CI](image-and-ci.md)) |
 | `deploy/` | The self-hosting packages: Compose, Helm, Terraform ([self-hosting](../self-hosting/README.md)) |
