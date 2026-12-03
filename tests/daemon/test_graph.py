@@ -8,7 +8,7 @@ import datetime as dt
 
 import pytest
 
-from rrotord.errors import BadRequest, NotFound
+from rrotord.errors import BadRequest, NotFound, RrotorError
 from rrotord.graph import CHUNK, Graph, chunks, match, words
 
 REFUNDS = {"vars": {"amount": "int", "approved": "bool"}, "rules": ["implies(amount > 1000, approved)"]}
@@ -269,3 +269,53 @@ def test_a_nodes_words_and_a_querys_terms():
     assert words("", {}, "") == ""
     assert match('acme "OR" NEAR(acme') == '"acme" OR "or" OR "near"'
     assert match("...") is None
+
+
+PROGRAM = {"type": "program", "key": "resolve"}
+
+
+def test_rrotors_own_types_and_relations_are_refused_to_any_other_writer(graph):
+    """docs/concepts/graph.md, rrotor's own nodes: program, dataset and publication, produces, consumes... are written
+    by rrotor alone; an operation by name (the API's, a program's ctx.graph) that names one is refused, 403."""
+    for asked in (
+        ("upsert", {"nodes": [{"type": "dataset", "key": "duck:p/t"}]}),
+        ("upsert", {"edges": [{"from": DEAL, "rel": "produces", "to": ACME}]}),
+        ("upsert", {"edges": [{"from": DEAL, "rel": "near", "to": {"type": "publication", "key": "1"}}, 7]}),
+        ("delete", {"nodes": [PROGRAM]}),
+        ("delete", {"edges": [{"from": DEAL, "rel": "supersedes", "to": ACME}]}),
+    ):
+        with pytest.raises(RrotorError) as refused:
+            graph.do(*asked)
+        assert (refused.value.status, refused.value.code) == (403, "E_GRAPH_RESERVED")
+    assert "rrotor's own to write" in str(refused.value) and graph.schema()["nodes"] == 0
+    for misshapen in ({"nodes": "x", "edges": "y"}, {"nodes": ["x"]}):  # not rrotor's: refused for its shape
+        with pytest.raises(BadRequest) as bad:
+            graph.do("upsert", misshapen)
+        assert bad.value.code == "E_GRAPH"
+
+
+def test_rewire_replaces_a_nodes_edges_by_relation_and_prune_drops_empty_ends(graph):
+    """rrotor's own writes: a program's node with its edges `produces` and `consumes` replaced whole, in one
+    transaction; an empty node left with no edge pruned, one with props or an edge kept."""
+    to = [{"type": "dataset", "key": k} for k in ("duck:a/x", "duck:a/y", "graph:deal")]
+    graph.upsert(nodes=[{**to[2], "props": {"kind": "graph"}}], source="rrotor")
+    graph.upsert(edges=[{"from": PROGRAM, "rel": "owns", "to": ACME}], source="rrotor")
+    graph.rewire(
+        {**PROGRAM, "title": "resolve", "props": {"kind": "program"}},
+        [{"from": PROGRAM, "rel": "produces", "to": to[0]}, {"from": PROGRAM, "rel": "consumes", "to": to[1]}],
+        ("produces", "consumes"),
+        "rrotor",
+    )
+    assert {(e["rel"], e["key"]) for e in graph.node(**PROGRAM)["out"]} == {
+        ("owns", "acme"),
+        ("produces", "duck:a/x"),
+        ("consumes", "duck:a/y"),
+    }
+    graph.rewire({**PROGRAM}, [{"from": PROGRAM, "rel": "consumes", "to": to[2]}], ("produces", "consumes"), "rrotor")
+    node = graph.node(**PROGRAM)
+    assert {(e["rel"], e["key"]) for e in node["out"]} == {("owns", "acme"), ("consumes", "graph:deal")}
+    assert node["props"] == {"kind": "program"}  # what the second write did not name stays
+    assert graph.prune("dataset", ["duck:a/x", "duck:a/y", "graph:deal", "duck:none/z"]) == 2
+    assert graph.nodes("dataset")["total"] == 1  # graph:deal: its props, and an edge
+    graph.delete(nodes=[PROGRAM])
+    assert graph.prune("dataset", ["graph:deal"]) == 0  # its props keep it

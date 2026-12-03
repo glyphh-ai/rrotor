@@ -313,8 +313,8 @@ it to 0, with `duck_access`, `duck_reads`, `duck_writes`, `agent_datasets` and `
 
 ## Kept
 
-The plan is kept with the catalog in `/data/catalog/graph/graph.sqlite3`, as the node `access_plan/current`, each
-version beside it (`access_plan/v<n>`): a store of its own, not the rrotor's graph
+The plan is kept in `/data/catalog/graph/graph.sqlite3`, as the node `access_plan/current`, each version beside
+it (`access_plan/v<n>`): a store of its own, not the rrotor's graph, where the catalog's entries are
 ([the data catalog](data-catalog.md#kept)). In a cluster the plan is the head's: a follower sends the API's access
 calls to it ([the cluster](../operations/cluster.md)).
 

@@ -56,13 +56,17 @@ class Guard:
     # the catalog, read
 
     def catalog(self, op: str, a: dict[str, Any]) -> dict[str, Any]:
-        """The catalog as a program's ctx.catalog and the API read it: `list` (by kind, owner, tag or query) and
-        `show`."""
+        """The catalog as a program's ctx.catalog and the API read it: `list` (by kind, owner, tag or query), `show`,
+        and `find` (discovery: `q`, kind, owner, tag and a ceiling of classification, with who produces and consumes
+        each)."""
         if op == "list":
             return {"datasets": self.access.entries(a.get("kind"), a.get("owner"), a.get("tag"), a.get("query"))}
         if op == "show":
             return self.access.entry(a.get("dataset"))
-        raise BadRequest(f"There is no catalog operation {op!r}: list, show.", code="E_ACCESS")
+        if op == "find":
+            said = (a.get(k) for k in ("q", "kind", "owner", "tag", "classification"))
+            return {"datasets": self.access.find(*said)}
+        raise BadRequest(f"There is no catalog operation {op!r}: list, show, find.", code="E_ACCESS")
 
     def sqlite(self, program: str, path: Path) -> None:
         """A program's SQLite database in the catalog, with its tables' columns as they are now."""

@@ -16,6 +16,15 @@ was rebuilt with these changes; `0.11.0` is the tag that names them.
 
 ### Added
 
+- **Contracts and discovery** ([semantic pipelines](docs/specs/semantic-pipelines.md), phase 1): the manifest's
+  optional `contract` (classifications, purpose, the datasets it consumes and produces, side effects, idempotent),
+  `datasets` (a table's key, columns, checks, rules, freshness, evolution; kept, not enforced) and a function's
+  `outputs` ([docs](docs/reference/manifest.md#contract)), each checked at deploy (`E_MANIFEST`). Each program
+  is a node of the graph, `program/<name>`, with `produces` and `consumes` edges to the datasets its contract names
+  ([docs](docs/concepts/graph.md#rrotors-own-nodes)). `programs_list` narrows by `classification`, `consumes`,
+  `produces` and `q`; `datasets_find` (`GET /v1/datasets`) finds datasets with who produces and consumes them.
+  Discovery grants nothing. Every entry of the catalog says `version`, `published_at` and `quality` (0, null and
+  null until publication is built).
 - **Applets** ([docs](docs/concepts/applets.md)): a function's `"ui": "<page>"` and an app's page are shown inside
   Claude as MCP Apps, each its own tool (`<program>__<function>`, `<app>__open`), the page made whole (its shell, its
   files inlined) with `window.rrotor` to call the program's functions through the host.
@@ -96,6 +105,11 @@ was rebuilt with these changes; `0.11.0` is the tag that names them.
   gains `duck` (bytes) and `datasets` (a count).
 - A program that names `duck` runs on a cluster's head, and a follower sends the API's DuckDB, catalog and access
   calls to it.
+- **One graph.** The data catalog's entries are nodes of the rrotor's graph, of type `dataset`, written by rrotor;
+  the access plan keeps its own store. At the first start the entries an earlier release kept beside the plan are
+  copied into the graph and left in the old store for one release. A graph write that names rrotor's own types
+  (`program`, `dataset`, `publication`) or relations (`produces`, `consumes`, ...) is refused 403
+  `E_GRAPH_RESERVED`, so `graph_schema` and `graph_search` now show the `dataset` and `program` nodes too.
 
 ### Removed
 

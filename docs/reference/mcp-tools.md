@@ -8,7 +8,7 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 
 | Tool | Does |
 |---|---|
-| `programs_list` | The programs, their versions, the active one, its functions |
+| `programs_list` `{classification?, consumes?, produces?, q?}` | `GET /v1/programs`: the programs, their versions, the active one, its functions and its contract; narrowed by a classification, a dataset it consumes or produces, and `q` (its words, the best first) ([the graph](../concepts/graph.md#rrotors-own-nodes)) |
 | `program_deploy` `{repo, commit, token?}` | A commit of a GitHub repo as the program's next version |
 | `program_remove` `{name, version?, purge?}` | `DELETE /v1/programs/{name}` (the tool's call is the confirmation), with `version` `DELETE …/versions/{n}`: a program removed, and a CLI or an app the same way (there is no `cli_remove` or `app_remove`: each is a program); `purge` (the admin's) pulls what it wrote to the graph; where removals are reviewed, a non-admin's waits |
 | `reviews` `{state?}` | `GET /v1/reviews`: what waits for the admin ([reviews](../concepts/reviews.md)) |
@@ -29,6 +29,7 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 | `graph_upsert` `{nodes?, edges?}`, `graph_delete` `{nodes?, edges?}` | The graph, written directly: `POST /v1/graph/upsert`, `…/delete` |
 | `duck_tables` `{program}`, `duck_query` `{program, sql, params?, limit?, use?}` | A program's DuckDB tables, read as the access plan grants them: `GET /v1/duck/{program}` and `POST /v1/duck/{program}/query` ([DuckDB](../concepts/duck.md)). Never a write |
 | `catalog_list` `{kind?, owner?, tag?, query?}`, `catalog_show` `{dataset}` | The data catalog, read: `GET /v1/catalog` and `GET /v1/catalog/{dataset}` ([the data catalog](../concepts/data-catalog.md)) |
+| `datasets_find` `{q?, kind?, owner?, tag?, classification?}` | `GET /v1/datasets`: datasets found, each with `produced_by` and `consumed_by` ([discovery](../concepts/data-catalog.md#discovery)). Grants nothing |
 | `catalog_describe` `{dataset, description?, tags?, classification?, owner?}` | What a dataset is said to be: `PATCH /v1/catalog/{dataset}`. The local token or a signed-in person; a runtime key is 403 `E_FORBIDDEN` |
 | `access_show` `{version?}`, `access_set` `{grants?, defaults?}`, `access_check` `{principal, action, dataset, at?, clearance?, roles?}` | The access plan: `GET /v1/access`, `PUT /v1/access` (a new version: `grants` replaces the whole list; the local token or a signed-in person, a runtime key is 403 `E_FORBIDDEN`) and `POST /v1/access/check` (the decision, with nothing touched) ([access control](../concepts/access-control.md)) |
 | `reason_check` `{claim?, facts?, ruleset?, vars?, rules?}` | A claim checked against rules and facts by proof: `POST /v1/graph/reason` → `{verdict, …}` ([reasoning](../concepts/reasoning.md)) |

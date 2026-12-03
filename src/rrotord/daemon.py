@@ -136,6 +136,10 @@ class Daemon:
             self.catalogue,
         )
         graph = Graph(c.data)
+        # the catalog's datasets and the programs are nodes of the one graph; the access plan keeps its own store
+        catalog = Policy(Graph(c.data / "catalog"), graph=graph)
+        catalog.migrate()
+        catalog.follow(programs)
         self.runner = Runner(
             programs=programs,
             records=Records(c.data),
@@ -155,9 +159,7 @@ class Daemon:
             address=c.address,
             folders=Folders(c.folders),
             rules=Rules(graph),
-            guard=Guard(
-                Policy(Graph(c.data / "catalog")), Duck(c.data, programs.files, programs.data), self.audit, graph
-            ),
+            guard=Guard(catalog, Duck(c.data, programs.files, programs.data), self.audit, graph),
         )
         self.scheduler = Scheduler(
             programs,

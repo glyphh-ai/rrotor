@@ -36,7 +36,7 @@ without one is a failed run's, or is raised inside a cluster or at start.
 | `E_BUNDLE` | 400 | `bundle` is not a git bundle in base64 |
 | `E_GIT`, `E_SHA` | 422 | git could not fetch; the commit fetched is not the one asked for |
 | `E_COMMIT_MISSING` | 422 | An activation of a commit this rrotor does not hold |
-| `E_MANIFEST` | 422 | `glyphh.json` has an unknown key, a bad value, or names a function `program.py` does not define |
+| `E_MANIFEST` | 422 | `glyphh.json` has an unknown key, a bad value, names a function `program.py` does not define, or has a `contract` or `datasets` that does not fit it ([the manifest](manifest.md#contract)) |
 | `E_VENV`, `E_DEPS` | 422 | The venv could not be made; `requirements.lock` could not be installed |
 | `E_DEPLOY` | 422 | Any other deploy that could not be done |
 | `E_PROGRAM_MISSING`, `E_VERSION_MISSING` | 404 | No such program; no such version |
@@ -105,6 +105,7 @@ without one is a failed run's, or is raised inside a cluster or at start.
 |---|---|---|
 | `E_GRAPH` | 400 | A graph call that is misshapen, with why |
 | `E_GRAPH_NODE` | 404 | No such node |
+| `E_GRAPH_RESERVED` | 403 | A write (`upsert` or `delete`, through `ctx.graph` or the API) that names one of rrotor's own types (`program`, `dataset`, `publication`) or relations (`produces`, `consumes`, `derives_from`, `calls`, `validates`, `presents`, `supersedes`) ([the graph](../concepts/graph.md#rrotors-own-nodes)) |
 | `E_GRAPH_UNDECLARED`, `E_GRAPH_READONLY` | in a program | `ctx.graph` without `"graph"`; a write with `"graph": "read"` |
 | `E_REASON` | 400 | A rule or a claim that does not read, naming it |
 | `E_RULES` | 400 | Rules that cannot all hold, or an `on_broken` that is neither `record` nor `fail` |

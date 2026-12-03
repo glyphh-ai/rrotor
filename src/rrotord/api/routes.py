@@ -168,8 +168,9 @@ def setup(app: web.Application, s: Services) -> None:
         s.credentials.set(data.get("runtime_id"), data.get("token"))  # type: ignore[arg-type]
         return web.json_response({"runtime_id": s.credentials.runtime_id, "link": "connecting"})
 
-    async def programs(_: web.Request) -> web.Response:
-        return web.json_response({"programs": ops.programs(s)})
+    async def programs(request: web.Request) -> web.Response:
+        """The programs here: `?classification=`, `?consumes=`, `?produces=`, `?q=` narrow them by their contracts."""
+        return web.json_response(await ops.programs_list(s, dict(request.query)))
 
     async def deploy(request: web.Request) -> web.Response:
         return web.json_response(await ops.deploy(s, await body(request)), status=201)
@@ -245,6 +246,11 @@ def setup(app: web.Application, s: Services) -> None:
     async def catalog_list(request: web.Request) -> web.Response:
         """The data catalog's datasets (docs/concepts/data-catalog.md): `?kind=`, `?owner=`, `?tag=`, `?query=`."""
         return web.json_response(await ops.catalog(s, "list", dict(request.query)))
+
+    async def datasets_find(request: web.Request) -> web.Response:
+        """The datasets found: `?q=`, `?kind=`, `?owner=`, `?tag=`, `?classification=` (at most), each with the
+        programs that produce and consume it (docs/concepts/data-catalog.md, discovery)."""
+        return web.json_response(await ops.datasets_find(s, dict(request.query)))
 
     async def catalog_show(request: web.Request) -> web.Response:
         return web.json_response(await ops.catalog(s, "show", {"dataset": request.match_info["dataset"]}))
@@ -526,6 +532,7 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_get("/v1/duck/{program}", duck_tables)
     app.router.add_post("/v1/duck/{program}/query", duck_query)
     app.router.add_get("/v1/catalog", catalog_list)
+    app.router.add_get("/v1/datasets", datasets_find)
     app.router.add_get("/v1/catalog/{dataset:.+}", catalog_show)
     app.router.add_patch("/v1/catalog/{dataset:.+}", catalog_describe)
     app.router.add_get("/v1/access", access_show)

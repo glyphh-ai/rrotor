@@ -487,6 +487,46 @@ def programs(s: Services) -> list[dict[str, Any]]:
     return [{**p, "state": held.state(p["name"], p["active"] is not None)} for p in s.programs.describe()]
 
 
+FILTERS = ("classification", "consumes", "produces", "q")
+
+
+async def programs_list(s: Services, data: dict[str, Any]) -> dict[str, Any]:
+    """The programs here (`programs`), narrowed by their contracts (docs/specs/semantic-pipelines.md, D12): those
+    of a `classification`, those that say they `consume` or `produce` a dataset, and those whose words answer `q`
+    (BM25 over the graph's program nodes, the best first). Discovery: finding a program grants nothing. A search
+    reads the head's graph: a follower sends one to its head."""
+    asked = {k: data[k] for k in FILTERS if data.get(k) not in (None, "")}
+    for key, value in asked.items():
+        if not isinstance(value, str) or len(value) > 2000:
+            raise BadRequest(f"{key} is text.", code="E_INPUTS")
+    if asked.get("classification", manifests.CLASSIFICATIONS[0]) not in manifests.CLASSIFICATIONS:
+        raise BadRequest(f"classification is one of {', '.join(manifests.CLASSIFICATIONS)}.", code="E_INPUTS")
+    if "q" in asked and forward.follower(s):
+        return await forward.relayed(s, "programs", {"data": asked})
+    found = programs(s)
+    for key, side in (("classification", "classifications"), ("consumes", "consumes"), ("produces", "produces")):
+        if key in asked:
+            found = [p for p in found if p["contract"] is not None and asked[key] in p["contract"][side]]
+    if "q" in asked:
+        ranked = {name: rank for rank, name in enumerate(guarded(s).access.programs(asked["q"]))}
+        found = sorted((p for p in found if p["name"] in ranked), key=lambda p: ranked[p["name"]])
+    return {"programs": found}
+
+
+async def datasets_find(s: Services, data: dict[str, Any]) -> dict[str, Any]:
+    """The catalog's datasets found (docs/specs/semantic-pipelines.md, D12): by `q` (BM25 over their names,
+    descriptions, columns and tags), `kind`, `owner`, `tag` and `classification` (those at most that), each with the
+    programs whose contracts produce and consume it. Discovery: what is found is described, its data still behind the
+    access plan. A query string's classification is read as a number."""
+    said = dict(data)
+    if isinstance(said.get("classification"), str):
+        try:
+            said["classification"] = float(said["classification"])
+        except ValueError:
+            raise BadRequest("classification is a number from 0 to 1.", code="E_INPUTS") from None
+    return await catalog(s, "find", said)
+
+
 async def app_publish(s: Services, data: dict[str, Any]) -> dict[str, Any]:
     """An app published from Claude (docs/concepts/apps.md): its files and manifest made a version of
     `"kind": "app"`, not activated while an approved version is active (the catalogue activates the one it approves);

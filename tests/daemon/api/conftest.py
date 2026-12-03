@@ -72,6 +72,8 @@ def services(root: Path, sock: Path, local_token: str, fetch: Any = None, port: 
     layers = ready()
     parts = Parts(config.data, keys().public, "arm64")
     graph = Graph(config.data)
+    catalog = Policy(Graph(config.data / "catalog"), graph=graph)  # as the daemon wires it: one graph
+    catalog.follow(programs)
     runner = Runner(
         programs=programs,
         records=Records(config.data),
@@ -83,9 +85,7 @@ def services(root: Path, sock: Path, local_token: str, fetch: Any = None, port: 
         vault=Vault(config.data),
         graph=graph,
         ada=Ada(config.data),
-        guard=Guard(
-            Policy(Graph(config.data / "catalog")), Duck(config.data, programs.files, programs.data), None, graph
-        ),
+        guard=Guard(catalog, Duck(config.data, programs.files, programs.data), None, graph),
     )
     deployer = Deployer(
         programs,

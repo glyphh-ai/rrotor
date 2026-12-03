@@ -323,9 +323,12 @@ async def test_duckdb_the_catalog_and_the_plan_over_rest_and_mcp(api, tmp_path):
     s.audit = None  # a rrotor that keeps no audit log still does each
     assert (await send(api, "PATCH", f"/v1/catalog/{SUBS}", json={"tags": ["pii"]}))[1]["tags"] == ["pii"]
     assert (await send(api, "PUT", "/v1/access", json={"defaults": {"graph": "allow"}}))[1]["version"] == 3
-    # the catalog and the plan are not in the rrotor's graph: a node written there of their type is only a node
-    assert (await send(api, "POST", "/v1/graph/upsert", json={"nodes": [{"type": "dataset", "key": SUBS}]}))[0] == 200
+    # the catalog's datasets are nodes of the rrotor's graph, rrotor's alone to write: a caller's write is refused
+    status, refusal = await send(api, "POST", "/v1/graph/upsert", json={"nodes": [{"type": "dataset", "key": SUBS}]})
+    assert (status, refusal["error"]["code"]) == (403, "E_GRAPH_RESERVED")
     assert (await send(api, "GET", f"/v1/catalog/{SUBS}"))[1]["tags"] == ["pii"]
+    shown = (await send(api, "POST", "/v1/graph/node", json={"type": "dataset", "key": SUBS}))[1]
+    assert (shown["props"]["tags"], shown["source"], shown["props"]["version"]) == (["pii"], "rrotor", 0)
     status, _ = await send(api, "POST", "/v1/models", json={"name": "tickets", "spec": TICKETS})
     assert status == 201 and s.runner.guard.access.entry("ada:tickets")["owner"] == ""
 

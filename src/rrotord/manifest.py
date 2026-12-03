@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import jsonschema
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
 
 from rrotord.cron import Cron, zone
 from rrotord.errors import BadRequest, DeployError
@@ -75,14 +75,112 @@ class Function(BaseModel):
             raise ValueError(APPLET_REFUSED)
         return value
 
-    @field_validator("inputs")
+    # what its Result's data is, as a JSON Schema (docs/reference/manifest.md, contract): said, not enforced
+    outputs: dict[str, Any] | None = None
+
+    @field_validator("inputs", "outputs")
     @classmethod
-    def _schema(cls, value: dict[str, Any]) -> dict[str, Any]:
+    def _schema(cls, value: dict[str, Any] | None, info: ValidationInfo) -> dict[str, Any] | None:
+        if value is None:
+            return value
         try:
             jsonschema.Draft202012Validator.check_schema(value)
         except jsonschema.SchemaError as err:
-            raise ValueError(f"inputs is not a JSON Schema: {err.message}") from None
+            raise ValueError(f"{info.field_name} is not a JSON Schema: {err.message}") from None
         return value
+
+
+# A program's contract (docs/reference/manifest.md, contract; docs/specs/semantic-pipelines.md, D1): what it is,
+# what it reads and what it makes, said for discovery. Descriptive: rrotor checks its shape, not the program's code.
+CLASSIFICATIONS = (
+    "SOURCE",
+    "TRANSFORM",
+    "RESOLVE",
+    "VALIDATE",
+    "REASON",
+    "DECIDE",
+    "PUBLISH",
+    "ACT",
+    "PRESENT",
+    "COMPOSE",
+)
+Classification = Literal[
+    "SOURCE", "TRANSFORM", "RESOLVE", "VALIDATE", "REASON", "DECIDE", "PUBLISH", "ACT", "PRESENT", "COMPOSE"
+]
+COLUMN = r"^[A-Za-z_][A-Za-z0-9_]{0,62}$"  # a DuckDB table's or column's name (rrotord/duck.py, TABLE)
+# A dataset by its name in the data catalog (rrotord/policy.py): each kind's own shape
+DATASET = re.compile(
+    r"^(?:duck:(?P<duck>[a-z][a-z0-9_]{0,62})/[A-Za-z_][A-Za-z0-9_]{0,62}"
+    r"|file:(?P<file>[a-z][a-z0-9_]{0,62})/(?:files|data)/[A-Za-z0-9._-]{1,128}(?:/[A-Za-z0-9._-]{1,128}){0,15}"
+    r"|sqlite:(?P<sqlite>[a-z][a-z0-9_]{0,62})"
+    r"|graph:(?P<graph>[a-z][a-z0-9_]{0,62})"
+    r"|ada:(?P<ada>[a-z0-9][a-z0-9_.-]{0,62}))$"
+)
+RESERVED_TYPES = frozenset({"program", "dataset", "publication"})  # graph types rrotor alone writes (graph.py)
+DURATION = re.compile(r"^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?$")
+DatasetId = Annotated[str, Field(max_length=256)]
+
+
+def dataset_kind(name: str) -> tuple[str, str]:
+    """A dataset's kind and, for a program's own store (duck, file, sqlite), the program it is; ValueError when the
+    name is not one the catalog uses."""
+    found = DATASET.match(name)
+    if found is None or {".", ".."} & set(name.split("/")):
+        raise ValueError(
+            f"{name!r} is not a dataset's name: duck:<program>/<table>, file:<program>/files/<path>, "
+            "file:<program>/data/<path>, sqlite:<program>, graph:<type> or ada:<model>"
+        )
+    kind = next(k for k, v in found.groupdict().items() if v is not None)
+    return kind, found[kind] if kind in ("duck", "file", "sqlite") else ""
+
+
+class Contract(BaseModel):
+    """What a program is and what it reads and makes (`contract`, docs/reference/manifest.md)."""
+
+    model_config = ConfigDict(extra="forbid")
+    classifications: list[Classification] = Field([], max_length=len(CLASSIFICATIONS))
+    purpose: Annotated[str, Field(max_length=2000)] = ""
+    consumes: list[DatasetId] = Field([], max_length=50)
+    produces: list[DatasetId] = Field([], max_length=50)
+    side_effects: Literal["none", "internal", "external"] | None = None
+    idempotent: bool | None = None
+
+    @field_validator("classifications", "consumes", "produces")
+    @classmethod
+    def _once(cls, value: list[str], info: ValidationInfo) -> list[str]:
+        if info.field_name != "classifications":
+            for name in value:
+                dataset_kind(name)
+        return list(dict.fromkeys(value))
+
+
+class Dataset(BaseModel):
+    """One of its DuckDB tables, said (`datasets`, docs/reference/manifest.md): its key, its columns and, for
+    publication (not built yet), its checks, rules, freshness and how its schema may change. Kept, not enforced."""
+
+    model_config = ConfigDict(extra="forbid")
+    key: list[Annotated[str, Field(pattern=COLUMN)]] = Field(min_length=1, max_length=16)
+    columns: dict[Annotated[str, Field(pattern=COLUMN)], Annotated[str, Field(pattern=r"^[A-Za-z][^\x00-\x1f]{0,63}$")]]
+    checks: list[Annotated[str, Field(min_length=1, max_length=2000)]] = Field([], max_length=100)
+    rules: Annotated[str, Field(pattern=r"^ruleset/[a-z][a-z0-9_]{0,62}$")] | None = None  # a ruleset node
+    freshness: str | None = None  # an ISO 8601 duration: PT26H
+    evolution: Annotated[str, Field(pattern=r"^(additive|[a-z][a-z0-9_]{0,62})$")] = "additive"
+
+    @field_validator("freshness")
+    @classmethod
+    def _freshness(cls, value: str | None) -> str | None:
+        if value is not None and not DURATION.match(value):
+            raise ValueError("freshness is an ISO 8601 duration: PT26H, P1D")
+        return value
+
+    @model_validator(mode="after")
+    def _key(self) -> Dataset:
+        if not self.columns:
+            raise ValueError("columns names at least one column: {name: type}")
+        unknown = sorted(set(self.key) - set(self.columns))
+        if unknown:
+            raise ValueError(f"key names {', '.join(unknown)}, not among its columns")
+        return self
 
 
 class Schedule(BaseModel):
@@ -391,6 +489,10 @@ class Manifest(BaseModel):
     duck: Literal["read", "write"] | None = None
     # its calls may carry folders of this machine (rrotord/folders.py), mounted for the run and told as ctx.folders
     folders: bool = False
+    # what it is and what it reads and makes (docs/reference/manifest.md, contract): for discovery, never a grant
+    contract: Contract | None = None
+    # its DuckDB tables, said: key, columns, and what publication will check (docs/reference/manifest.md, datasets)
+    datasets: dict[Annotated[str, Field(pattern=COLUMN)], Dataset] = Field({}, max_length=100)
 
     @field_validator("hosts")
     @classmethod
@@ -466,6 +568,8 @@ class Manifest(BaseModel):
                 ("ada", self.ada),
                 ("duck", self.duck),
                 ("folders", self.folders),
+                ("contract", self.contract),
+                ("datasets", self.datasets),
             )
             if value
         ]
@@ -490,6 +594,39 @@ class Manifest(BaseModel):
             if schedule.id in seen:
                 raise ValueError(f"{where}: two schedules are named {schedule.id}; give each its own name")
             seen.add(schedule.id)
+        return self
+
+    @model_validator(mode="after")
+    def _contract(self) -> Manifest:
+        """What the contract and the datasets name fits what the manifest asks for: a program makes its own stores'
+        datasets alone, never one of rrotor's graph types, and reads and makes each through the access it names."""
+        if self.datasets and self.duck != "write":
+            raise ValueError('datasets are its DuckDB tables: set "duck": "write"')
+        if self.contract is None:
+            return self
+        sqlite = "sqlite" in self.databases
+        for side, names in (("produces", self.contract.produces), ("consumes", self.contract.consumes)):
+            for name in names:
+                kind, owner = dataset_kind(name)
+                own = owner == self.name
+                if side == "produces" and owner and not own:
+                    raise ValueError(f"contract.produces: {name} is {owner}'s; a program makes its own stores alone")
+                if side == "produces" and kind == "graph" and name[6:] in RESERVED_TYPES:
+                    raise ValueError(f"contract.produces: {name} is rrotor's own type; no program writes it")
+                reached, fix = {
+                    ("produces", "duck"): (self.duck == "write", 'set "duck": "write"'),
+                    ("produces", "file"): (True, ""),
+                    ("produces", "sqlite"): (sqlite, 'add "sqlite" to databases'),
+                    ("produces", "graph"): (self.graph == "write", 'set "graph": "write"'),
+                    ("produces", "ada"): (self.ada == "write", 'set "ada": "write"'),
+                    ("consumes", "duck"): (self.duck is not None, 'set "duck"'),
+                    ("consumes", "file"): (own or self.duck is not None, 'set "duck"'),
+                    ("consumes", "sqlite"): (own and sqlite, "only its owner reads it, with sqlite in databases"),
+                    ("consumes", "graph"): (self.graph is not None, 'set "graph"'),
+                    ("consumes", "ada"): (self.ada is not None, 'set "ada"'),
+                }[(side, kind)]
+                if not reached:
+                    raise ValueError(f"contract.{side}: {name} is reached through {kind}: {fix}")
         return self
 
     @property

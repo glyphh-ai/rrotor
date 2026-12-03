@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from aiohttp import web
 
 from rrotord import VERSION, applets
+from rrotord import manifest as manifests
 from rrotord.api import ops, panel
 from rrotord.api.gate import viewer_roles
 from rrotord.audit import current
@@ -108,8 +109,8 @@ def _obj(properties: dict[str, Any], required: list[str] | None = None) -> dict[
     return {"type": "object", "properties": properties, "required": required or [], "additionalProperties": False}
 
 
-async def programs_list(s: Services, _: dict[str, Any]) -> dict[str, Any]:
-    return {"programs": ops.programs(s)}
+async def programs_list(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.programs_list(s, args)
 
 
 async def program_call(s: Services, args: dict[str, Any]) -> dict[str, Any]:
@@ -464,6 +465,24 @@ GRAPH_TOOLS: tuple[Tool, ...] = (
         "One dataset of the data catalog, whole, by its name (duck:sales/orders).",
         _obj({"dataset": {"type": "string"}}, ["dataset"]),
         lambda s, a: ops.catalog(s, "show", a),
+        True,
+    ),
+    Tool(
+        "datasets_find",
+        "Find datasets of the data catalog: search by q (names, descriptions, columns, tags), narrow by kind, "
+        "owner, tag or classification (those at most that). Each is answered as catalog_list answers it, with "
+        "produced_by and consumed_by: the programs whose contracts say they make it and read it. Finding a "
+        "dataset grants nothing: reading its data stays with the access plan.",
+        _obj(
+            {
+                "q": {"type": "string"},
+                "kind": {"type": "string", "enum": ["duck", "file", "sqlite", "graph", "ada"]},
+                "owner": {"type": "string"},
+                "tag": {"type": "string"},
+                "classification": {"type": "number", "minimum": 0, "maximum": 1},
+            }
+        ),
+        lambda s, a: ops.datasets_find(s, a),
         True,
     ),
     Tool(
@@ -830,9 +849,19 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "programs_list",
         "The programs here: each one's versions, the active one, its functions (ui: the page a function is shown "
-        "in, as the tool <program>__<function>) and its state: active, pending (deployed, waiting for the admin), "
-        "revoked or inactive.",
-        _obj({}),
+        "in, as the tool <program>__<function>), its contract (classifications, purpose, the datasets it consumes "
+        "and produces, side_effects, idempotent; null when it says none) and its state: active, pending (deployed, "
+        "waiting for the admin), revoked or inactive. Narrow by classification, by a dataset it consumes or "
+        "produces (duck:<program>/<table>, graph:<type>...), or search by q (its description, purpose and "
+        "functions, the best first). Finding a program grants nothing.",
+        _obj(
+            {
+                "classification": {"type": "string", "enum": list(manifests.CLASSIFICATIONS)},
+                "consumes": {"type": "string"},
+                "produces": {"type": "string"},
+                "q": {"type": "string"},
+            }
+        ),
         programs_list,
         True,
     ),

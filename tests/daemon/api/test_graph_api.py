@@ -74,7 +74,9 @@ async def test_a_follower_sends_the_graph_to_its_head_which_does_it(api):
     assert api.services.runner.graph.schema()["nodes"] == 0  # nothing was written here
     api.services.cluster = None
     done = await forward._serve(api.services, "graph", asked[0][1])
-    assert done == {"nodes": 2, "edges": 1} and api.services.runner.graph.schema()["nodes"] == 2
+    assert done == {"nodes": 2, "edges": 1}
+    types = {t["type"]: t["count"] for t in api.services.runner.graph.schema()["types"]}
+    assert types == {"account": 1, "deal": 1, "dataset": 2}  # and the catalog's graph:account and graph:deal
 
 
 async def test_the_mcp_tools(api):
@@ -86,7 +88,7 @@ async def test_the_mcp_tools(api):
     assert (await tool(api, "graph_nodes", type="deal"))["structuredContent"]["total"] == 1
     near = (await tool(api, "graph_neighbours", **DEAL, depth=2))["structuredContent"]
     assert near["edges"] == EDGES
-    assert (await tool(api, "graph_schema"))["structuredContent"]["nodes"] == 2
+    assert (await tool(api, "graph_schema"))["structuredContent"]["nodes"] == 4  # with their two datasets
     assert (await tool(api, "graph_delete", edges=EDGES))["structuredContent"] == {"nodes": 0, "edges": 1}
     refused = await tool(api, "graph_node", type="account", key="nope")
     assert refused["isError"] is True and refused["structuredContent"]["error"]["code"] == "E_GRAPH_NODE"

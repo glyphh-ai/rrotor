@@ -1,16 +1,22 @@
 """The data catalog and the access plan: what data this rrotor holds, and who may touch it, when
 (docs/concepts/data-catalog.md, docs/concepts/access-control.md).
 
-Both are kept in a store of their own, `/data/catalog/graph/graph.sqlite3`: the graph's own engine (nodes, and
-full-text search over them), but not the rrotor's graph, so nothing a program or a caller writes to the graph
-reaches them, and they are in no search of it.
+**One graph** (docs/specs/semantic-pipelines.md, D2): the catalog's datasets are nodes of the rrotor's graph, of
+type `dataset` (keyed by the dataset's name), beside a node `program/<name>` for each program with an active version,
+its contract in its props and its edges `produces` and `consumes` to the datasets its contract names. rrotor writes
+them all, as `rrotor`; the graph refuses them to anyone else (rrotord/graph.py, `reserved`). A dataset a contract
+names before it is made is an empty node, filled when it is registered, and emptied again, not deleted, while an
+edge still reaches it. The access plan alone is kept in a store of its own, `/data/catalog/graph/graph.sqlite3`,
+where an earlier release kept the datasets too: they are copied into the graph once, at the first start
+(`migrate`), and left there, read by nothing, for one release.
 
 **The data catalog** is one registry of every dataset here, a node of type `dataset` each: a program's DuckDB
 tables (`duck:<program>/<table>`), its files
 (`file:<program>/files/<path>`, `file:<program>/data/<path>`) and its SQLite database (`sqlite:<program>`), the
 graph's node types (`graph:<type>`) and the Ada models (`ada:<model>`). An entry says its kind, its owner (the
 program whose it is), its columns where rrotor can read them, a description, tags and a **classification** (0 to 1:
-the clearance reading it takes), when it was made and changed, and who last touched it. rrotor registers an entry
+the clearance reading it takes), when it was made and changed, who last touched it, and its `version`,
+`published_at` and `quality` (0, null and null until publication is built). rrotor registers an entry
 when the data is made; an operator describes and labels it. It is not the apps' catalogue (rrotord/catalogue.py).
 
 **The access plan** is the one policy every data access passes through, before the access: a list of **grants**,
@@ -43,13 +49,23 @@ import datetime as dt
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rrotord import reason as reasons
 from rrotord.errors import BadRequest, Forbidden, NotFound, RrotorError
-from rrotord.graph import LIMIT_MAX, Graph
+from rrotord.graph import DATASET, LIMIT_MAX, PROGRAM, Graph
+from rrotord.graph import TEXT_MAX as NODE_TEXT_MAX
 
-DATASET, PLAN = "dataset", "access_plan"  # the two types of node this store holds
+if TYPE_CHECKING:
+    from rrotord.programs import Programs, Version
+
+PLAN, MOVED = "access_plan", "migration"  # the access plan's store: the plan, and the mark of the datasets' move
+LINKS = ("produces", "consumes")  # a program's edges to the datasets its contract names
+UNPUBLISHED: dict[str, Any] = {
+    "version": 0,
+    "published_at": None,
+    "quality": None,
+}  # a dataset's, until publication is built
 KINDS = ("duck", "file", "sqlite", "graph", "ada")
 OWNED = KINDS[:3]  # a program's own stores: the owner is in the dataset's name
 DEFAULTS = {"duck": "deny", "file": "deny", "sqlite": "deny", "graph": "allow", "ada": "allow"}
@@ -206,8 +222,9 @@ def grant(given: Any, at: int) -> dict[str, Any]:
 
 
 class Policy:
-    def __init__(self, graph: Graph, now: Callable[[], dt.datetime] | None = None) -> None:
-        self.graph = graph
+    def __init__(self, store: Graph, now: Callable[[], dt.datetime] | None = None, graph: Graph | None = None) -> None:
+        self.store = store  # the access plan's own
+        self.graph = graph or store  # the rrotor's graph: the datasets and the programs (with no graph: the store)
         self.now = now or (lambda: dt.datetime.now(dt.UTC))
         self._lock = threading.Lock()
         self._plan: dict[str, Any] | None = None
@@ -227,12 +244,39 @@ class Policy:
         return props
 
     def _held(self, name: str) -> dict[str, Any] | None:
+        """A dataset's entry; None for one not registered (not in the graph, or only named by a contract)."""
         if name not in self._known:
             try:
-                self._known[name] = self.graph.node(DATASET, name)["props"]
+                props = self.graph.node(DATASET, name)["props"]
             except NotFound:
                 return None
+            if "kind" not in props:
+                return None
+            self._known[name] = props
         return self._known[name]
+
+    def migrate(self) -> int:
+        """Once, at the first start of this release: the datasets an earlier release kept in the access plan's store
+        copied into the graph (each with what publication will fill), unless the graph has one of that name. They
+        are left in the store, read by nothing, for one release. Answers how many were copied."""
+        if self.store is self.graph:
+            return 0
+        try:
+            self.store.node(MOVED, DATASET)
+            return 0
+        except NotFound:
+            pass
+        moved, offset = 0, 0
+        with self._lock:
+            while page := self.store.nodes(DATASET, None, LIMIT_MAX, offset)["nodes"]:
+                offset += len(page)
+                for node in page:
+                    if self._held(node["key"]) is None:
+                        self._put(node["key"], {**UNPUBLISHED, **node["props"]})
+                        moved += 1
+            mark = {"type": MOVED, "key": DATASET, "props": {"at": self._stamp(), "moved": moved}}
+            self.store.upsert([mark], source="rrotor")
+        return moved
 
     def known(self, name: str) -> bool:
         with self._lock:
@@ -246,18 +290,36 @@ class Policy:
             if held is not None and (columns is None or columns == held.get("columns")):
                 return held
             kind = name.split(":", 1)[0]
-            fresh = {"kind": kind, "owner": owner, "description": "", "classification": 0.0, "tags": []}
+            fresh: dict[str, Any] = {
+                "kind": kind,
+                "owner": owner,
+                "description": "",
+                "classification": 0.0,
+                "tags": [],
+                **UNPUBLISHED,
+            }
             props = {**fresh, "created_at": at, **(held or {}), "updated_at": at}
             if columns is not None:
                 props["columns"] = columns[:COLUMNS_MAX]
             return self._put(name, props)
 
     def forget(self, name: str) -> bool:
-        """A dataset gone with its data."""
+        """A dataset gone with its data: out of the catalog. Its node goes too, unless a program's contract still
+        names it (an edge reaches it): then it is left empty, as a contract's dataset not made yet is."""
         with self._lock:
             self._known.pop(name, None)
             self._touched.pop(name, None)
-            return bool(self.graph.delete([{"type": DATASET, "key": name}])["nodes"])
+            try:
+                node = self.graph.node(DATASET, name)
+            except NotFound:
+                return False
+            if node["in_total"] or node["out_total"]:
+                self.graph.upsert(
+                    [{"type": DATASET, "key": name, "title": "", "props": {}, "text": ""}], source="rrotor"
+                )
+            else:
+                self.graph.delete([{"type": DATASET, "key": name}])
+            return "kind" in node["props"]
 
     def forget_owned(self, owner: str) -> int:
         """Every dataset of a program's own, gone with the program."""
@@ -293,7 +355,7 @@ class Policy:
             found, offset = [], 0
             while page := self.graph.nodes(DATASET, None, LIMIT_MAX, offset)["nodes"]:
                 found, offset = found + page, offset + len(page)
-        out = [self.shown(n["key"], n["props"]) for n in found]
+        out = [self.shown(n["key"], n["props"]) for n in found if "kind" in n["props"]]
         return sorted(
             (
                 e
@@ -320,20 +382,105 @@ class Policy:
                 props["owner"] = str(a["owner"])
             return self.shown(name, self._put(name, {**props, "updated_at": self._stamp()}))
 
+    def find(
+        self, query: Any = None, kind: Any = None, owner: Any = None, tag: Any = None, classification: Any = None
+    ) -> list[dict[str, Any]]:
+        """Discovery (docs/specs/semantic-pipelines.md, D12): the entries `entries` answers, those classified at most
+        `classification` alone when it is said, each with the programs whose contracts say they produce it and
+        consume it. What is found is described, never granted: its data stays behind the access plan."""
+        ceiling = None if classification is None else level(classification, "classification")
+        found = []
+        for entry in self.entries(kind, owner, tag, query):
+            if ceiling is not None and entry["classification"] > ceiling:
+                continue
+            linked = self.graph.node(DATASET, entry["name"])["in"]
+            for rel, said in (("produces", "produced_by"), ("consumes", "consumed_by")):
+                entry[said] = sorted(n["key"] for n in linked if n["rel"] == rel and n["type"] == PROGRAM)
+            found.append(entry)
+        return found
+
+    # the programs: rrotor's own node of each, with its contract (docs/concepts/graph.md)
+
+    def follow(self, programs: Programs) -> None:
+        """Each program's node kept as its versions change: written when a version is made active, gone with its last
+        version; and written now for each program with an active version (an earlier release wrote none)."""
+
+        def changed(kind: str, found: Version) -> None:
+            if kind == "activate":
+                self.put_program(found)
+            elif not programs.versions(found.program):
+                self.drop_program(found.program)
+
+        programs.watchers.append(changed)
+        for name in programs.names():
+            active = programs.active(name)
+            if active is not None:
+                self.put_program(active)
+
+    def _linked(self, name: str) -> list[str]:
+        """The datasets a program's node has an edge to (what its contract named when it was written)."""
+        try:
+            out = self.graph.node(PROGRAM, name)["out"]
+        except NotFound:
+            return []
+        return [n["key"] for n in out if n["rel"] in LINKS and n["type"] == DATASET]
+
+    def put_program(self, version: Version) -> None:
+        """A program's node, `program/<name>`, as its active version says: its kind, description, version, functions,
+        datasets and contract in its props, its words (description, purpose, classifications, functions) in its
+        text, and an edge `produces` or `consumes` to each dataset its contract names (those it named before and
+        names no longer are gone, and an empty dataset node left with no edge with them)."""
+        name, said = version.program, version.manifest
+        contract = said.contract
+        props = {
+            "kind": said.kind,
+            "description": said.description[:TEXT_MAX],
+            "version": version.version,
+            "functions": sorted(said.functions),
+            "datasets": sorted(said.datasets),
+            "contract": version.contract(),
+        }
+        words = [said.description]
+        if contract is not None:
+            words += [contract.purpose, " ".join(contract.classifications)]
+        words += [f"{function}: {f.description}" for function, f in said.functions.items()]
+        node = {"type": PROGRAM, "key": name, "title": name, "props": props, "text": "\n\n".join(words)[:NODE_TEXT_MAX]}
+        here = {"type": PROGRAM, "key": name}
+        edges = [
+            {"from": here, "rel": rel, "to": {"type": DATASET, "key": dataset}}
+            for rel, datasets in zip(
+                LINKS, (contract.produces, contract.consumes) if contract else ([], []), strict=True
+            )
+            for dataset in datasets
+        ]
+        before = self._linked(name)
+        self.graph.rewire(node, edges, LINKS, "rrotor")
+        self.graph.prune(DATASET, before)
+
+    def drop_program(self, name: str) -> None:
+        """A program gone: its node and its edges, and an empty dataset node left with no edge."""
+        before = self._linked(name)
+        self.graph.delete([{"type": PROGRAM, "key": name}])
+        self.graph.prune(DATASET, before)
+
+    def programs(self, query: str) -> list[str]:
+        """The programs whose node's words answer `query` (BM25 over the graph's program nodes), the best first."""
+        return [hit["key"] for hit in self.graph.search(query, [PROGRAM], 50)["hits"]]
+
     # the plan
 
     def plan(self, version: Any = None) -> dict[str, Any]:
         """The access plan in force (or an earlier `version` of it): `{version, defaults, grants, at, by}`."""
         if version is not None:
             try:
-                found: dict[str, Any] = self.graph.node(PLAN, f"v{version}")["props"]
+                found: dict[str, Any] = self.store.node(PLAN, f"v{version}")["props"]
             except NotFound:
                 raise NotFound(f"There is no version {version} of the access plan.", code="E_ACCESS_VERSION") from None
             return found
         with self._lock:
             if self._plan is None:
                 try:
-                    self._plan = self.graph.node(PLAN, "current")["props"]
+                    self._plan = self.store.node(PLAN, "current")["props"]
                 except NotFound:
                     self._plan = {"version": 0, "defaults": dict(DEFAULTS), "grants": [], "at": None, "by": None}
             return self._plan
@@ -360,7 +507,7 @@ class Policy:
         with self._lock:
             keys = ("current", f"v{plan['version']}")
             nodes = [{"type": PLAN, "key": key, "title": f"access plan {key}", "props": plan} for key in keys]
-            self.graph.upsert(nodes, source="rrotor")
+            self.store.upsert(nodes, source="rrotor")
             self._plan = plan
         return plan
 

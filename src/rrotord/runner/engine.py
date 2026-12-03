@@ -1131,4 +1131,4 @@ class Runner:
         if self.ada is not None:
             self.ada.close()
         if self.guard is not None:
-            self.guard.access.graph.close()
+            self.guard.access.store.close()

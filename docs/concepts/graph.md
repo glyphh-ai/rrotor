@@ -61,7 +61,27 @@ flowchart LR
   names; `node`, `nodes` and `neighbours` for the type they name; a `search`, a walk and the `schema` are answered
   without the nodes of a type the caller may not read. The default for `graph` is `allow`, so nothing changes until
   an operator writes a grant, classifies a type or sets the default to `deny`; then a refusal is 403
-  `E_ACCESS_DENIED`. The catalog and the plan are kept in a store of their own, not in this graph.
+  `E_ACCESS_DENIED`. The catalog's entries are nodes of this graph (below); the plan is kept in a store of its own.
+
+## rrotor's own nodes
+
+rrotor writes some nodes and edges itself, as `source: "rrotor"`, and refuses them to every other writer:
+
+| Node or edge | What |
+|---|---|
+| `dataset/<name>` | Each entry of [the data catalog](data-catalog.md), keyed by the dataset's name (`dataset/duck:billing/subscriptions`), the entry in its props. A dataset a contract names before it is made is an empty node |
+| `program/<name>` | Each program, CLI and app with an active version: its `kind`, `description`, `version`, `functions`, `datasets` and `contract` ([the manifest](../reference/manifest.md#contract)) in its props; its description, its contract's purpose and classifications, and its functions' descriptions in its text. Written when a version is made active (a deploy, a review approved, a restore, a built-in at boot, and once at the first start for each program deployed before); gone, with its edges, when its last version is removed |
+| `produces`, `consumes` | From a program node to each dataset node its contract names; replaced whole when a new version is made active |
+
+The relations `derives_from`, `calls`, `validates`, `presents` and `supersedes`, and the type `publication`, are
+reserved for what is not built yet ([semantic pipelines](../specs/semantic-pipelines.md)). A write through `ctx.graph`
+or the API (`upsert` or `delete`) that names a reserved type, at a node or an edge's end, or a reserved relation is
+refused whole, 403 `E_GRAPH_RESERVED`.
+
+`programs_list` `{classification?, consumes?, produces?, q?}` (`GET /v1/programs?...`) finds programs by their
+contracts: those of a classification, those that consume or produce a dataset, and, with `q`, those whose program
+node answers the words (this graph's search, over the `program` nodes, the best first). Finding a program grants
+nothing: calling it and reading its data are decided as they always are.
 
 - **The API:** `GET /v1/graph` (the schema) and `POST /v1/graph/{op}` with the operation's arguments as the body
   (`search`, `node`, `nodes`, `neighbours`, `upsert`, `delete`, `reason`), and the MCP tools `graph_schema`,

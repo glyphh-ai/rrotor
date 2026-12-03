@@ -10,13 +10,16 @@ import pytest
 from rrotord import policy as accesses
 from rrotord.errors import RrotorError
 from rrotord.graph import Graph
+from rrotord.manifest import Manifest
 from rrotord.policy import Policy as Access
 from rrotord.policy import Principal, caller, dataset
+from rrotord.programs import Programs
 
 SUBS = "duck:sales/subscriptions"
 COLUMNS = [{"name": "email", "type": "VARCHAR"}, {"name": "subscription_length", "type": "BIGINT"}]
 SALES, STATS = Principal("program", "sales"), Principal("agent", "stats_agent", via="reports")
 COWORKER = Principal("person", "coworker@example.com", roles=frozenset({"analyst"}))
+SHA1, SHA2 = "1" * 40, "2" * 40
 
 
 class Clock:
@@ -55,6 +58,9 @@ def test_a_dataset_is_registered_when_made_and_described_by_an_operator(access, 
         "created_at": "2026-12-02T10:30:00+00:00",
         "updated_at": "2026-12-02T10:30:00+00:00",
         "columns": COLUMNS[:1],
+        "version": 0,  # publication's, not built yet
+        "published_at": None,
+        "quality": None,
     }
     clock.at += dt.timedelta(hours=1)
     assert access.register(SUBS, "sales") == made == access.register(SUBS, "sales", COLUMNS[:1])  # nothing new
@@ -80,6 +86,103 @@ def test_a_dataset_is_registered_when_made_and_described_by_an_operator(access, 
     access.register("file:sales/files/a.parquet", "sales")
     assert access.forget_owned("sales") == 2 and not access.forget(SUBS)
     assert [e["name"] for e in access.entries()] == ["ada:tickets", "graph:deal"]
+
+
+def test_an_earlier_releases_datasets_move_into_the_graph_once_and_stay_where_they_were(tmp_path, clock):
+    """docs/concepts/data-catalog.md, one graph: the access plan keeps its store; the datasets an earlier release kept
+    there are copied into the rrotor's graph at the first start, with what publication fills, and left behind."""
+    store, graph = Graph(tmp_path / "catalog"), Graph(tmp_path)
+    earlier = {"kind": "ada", "owner": "support", "description": "Tickets", "classification": 0.0, "tags": []}
+    store.upsert([{"type": "dataset", "key": "ada:tickets", "props": earlier}], source="rrotor")
+    Access(store, clock).register(SUBS, "sales", COLUMNS)
+    Access(store, clock).register("graph:deal", "crm")
+    Access(store, clock).set_plan({"defaults": {"graph": "deny"}}, "operator")
+    Access(graph, clock).register("graph:deal", "pipeline")  # the graph has one of that name already: it stays
+    access = Access(store, clock, graph=graph)
+    assert access.migrate() == 2 and access.migrate() == 0  # once
+    assert access.entry("ada:tickets") == {
+        "name": "ada:tickets",
+        **earlier,
+        "version": 0,
+        "published_at": None,
+        "quality": None,
+        "trusted_engines": ["Ada (ctx.ada, the models' API)"],
+        "raw_access": "nobody: a model's store is rrotor's",
+    }
+    assert access.entry(SUBS)["columns"] == COLUMNS and access.entry("graph:deal")["owner"] == "pipeline"
+    assert graph.node("dataset", SUBS)["source"] == "rrotor" and store.nodes("dataset")["total"] == 3  # left behind
+    assert access.plan()["defaults"]["graph"] == "deny"  # the plan is read from its own store
+    assert Access(store, clock, graph=graph).migrate() == 0 and Access(graph, clock).migrate() == 0
+    assert [e["name"] for e in Access(Graph(tmp_path / "other"), clock, graph=graph).entries()] == [
+        "ada:tickets",
+        SUBS,
+        "graph:deal",
+    ]
+
+
+def contracted(name: str, contract: dict[str, Any] | None, **extra: Any) -> Manifest:
+    functions = {"start": {"description": "Match records that name the same customer"}}
+    return Manifest.model_validate({"name": name, "functions": functions, "contract": contract, **extra})
+
+
+def test_each_program_is_a_node_of_the_graph_with_its_contract_and_its_datasets(tmp_path, clock):
+    """docs/concepts/graph.md, rrotor's own nodes: program/<name> written as a version is made active, its contract
+    in its props and an edge to each dataset it names; gone with its last version. Discovery finds both."""
+    graph, programs = Graph(tmp_path), Programs(tmp_path)
+    access = Access(Graph(tmp_path / "catalog"), clock, graph=graph)
+    access.register(SUBS, "sales", COLUMNS)
+    programs.activate(programs.record("early", 1, SHA1, contracted("early", None)))
+    programs.record("idle", 1, SHA1, contracted("idle", None))  # never active: no node
+    access.follow(programs)
+    assert graph.node("program", "early")["props"]["contract"] is None
+    assert refusal(graph.node, "program", "idle") == (404, "E_GRAPH_NODE")
+    canonical = "duck:resolve/canonical"
+    said = {
+        "classifications": ["RESOLVE"],
+        "purpose": "Resolve customer identities across sources",
+        "consumes": [SUBS, "graph:customer"],
+        "produces": [canonical],
+    }
+    first = programs.record("resolve", 1, SHA1, contracted("resolve", said, duck="write", graph="read"))
+    programs.activate(first)
+    node = graph.node("program", "resolve")
+    assert (node["source"], node["props"]["kind"], node["props"]["version"], node["props"]["functions"]) == (
+        "rrotor",
+        "program",
+        1,
+        ["start"],
+    )
+    assert node["props"]["contract"]["classifications"] == ["RESOLVE"] and "RESOLVE" in node["text"]
+    assert {(e["rel"], e["key"]) for e in node["out"]} == {
+        ("produces", canonical),
+        ("consumes", SUBS),
+        ("consumes", "graph:customer"),
+    }
+    assert not access.known(canonical) and canonical not in [e["name"] for e in access.entries()]  # named, not made
+    assert access.programs("customer identities") == ["resolve", "early"]  # the best first: its purpose too
+    assert access.programs("purpose") == access.programs("nothing") == []
+    [subs] = access.find(query="subscription_length")
+    assert (subs["name"], subs["produced_by"], subs["consumed_by"]) == (SUBS, [], ["resolve"])
+    access.register(canonical, "resolve", COLUMNS[:1])
+    assert [e["produced_by"] for e in access.find(kind="duck", owner="resolve")] == [["resolve"]]
+    access.describe(SUBS, {"classification": 0.6, "tags": ["pii"]})
+    assert [e["name"] for e in access.find(kind="duck", classification=0.5)] == [canonical]
+    assert [e["name"] for e in access.find(tag="pii", classification=1)] == [SUBS]
+    assert refusal(access.find, None, None, None, None, 2) == (422, "E_ACCESS")
+    assert access.forget(canonical) and not access.known(canonical)  # its table dropped: its node waits, empty
+    assert not access.forget(canonical) and graph.node("dataset", canonical)["in_total"] == 1
+    second = programs.record("resolve", 2, SHA2, contracted("resolve", {**said, "consumes": [], "produces": []}))
+    programs.activate(second)
+    assert graph.node("program", "resolve")["out_total"] == 0
+    assert refusal(graph.node, "dataset", canonical) == (404, "E_GRAPH_NODE")  # empty, and named no longer
+    assert access.known(SUBS)  # registered: kept
+    programs.activate(first)
+    programs.remove(second)  # another version is left: the node stays
+    assert graph.node("program", "resolve")["props"]["version"] == 1
+    programs.drop("resolve")
+    assert refusal(graph.node, "program", "resolve") == refusal(graph.node, "dataset", "graph:customer")
+    assert access.known(SUBS) and not access.forget("duck:nope/x")
+    assert access.forget(SUBS) and refusal(graph.node, "dataset", SUBS) == (404, "E_GRAPH_NODE")
 
 
 def test_an_access_is_noted_on_the_entry_once_a_minute(access, clock):

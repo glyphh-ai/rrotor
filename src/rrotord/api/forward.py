@@ -164,6 +164,8 @@ async def _serve(s: Services, op: Any, args: dict[str, Any]) -> dict[str, Any]:
         case "duck":
             asked = str(args.get("duck") or "")
             return await ops.duck(s, str(args.get("program") or ""), asked, dict(args.get("data") or {}))
+        case "programs":
+            return await ops.programs_list(s, dict(args.get("data") or {}))
         case "catalog":
             return await ops.catalog(s, str(args.get("catalog") or ""), dict(args.get("data") or {}))
         case "access_plan":

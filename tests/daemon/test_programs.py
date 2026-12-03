@@ -111,11 +111,20 @@ def test_describe_shows_the_active_or_the_latest(tmp_path):
         "description": "",
         "active": None,
         "functions": {},
+        "contract": None,
         "versions": [],
     }
     assert described["a"]["functions"] == {
-        "start": {"description": "", "inputs": {"type": "object"}, "approvals": [], "writes": False, "ui": None}
+        "start": {
+            "description": "",
+            "inputs": {"type": "object"},
+            "approvals": [],
+            "writes": False,
+            "ui": None,
+            "outputs": None,
+        }
     }
+    assert described["a"]["contract"] is None
 
 
 def test_a_program_deactivated_has_no_active_version_until_one_is_activated(tmp_path):
