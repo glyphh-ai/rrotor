@@ -40,3 +40,40 @@ sequenceDiagram
   runtime keys' SHA-256s arrive in `welcome` and as `keys` whenever they change.
 - **In development**, `RROTOR_PUBLIC_HOST` (an ngrok name, say) is the one exact host instead, and nothing is
   replayed.
+
+## Several rrotors in one Fly app
+
+The server's hosted rrotors (its `docs/specs/hosting.md`) are self-hosted rrotors that Glyphh runs: each a machine
+in the one Fly app `glyphh-ai-runtime`, with `RROTOR_MODE=self`, `RROTOR_PUBLIC_HOST=<slug>.glyphh.app`, its runtime
+id and token, `RROTOR_SERVER`, `RROTOR_PLATFORM_ORIGIN` and the org's licence key, its volume at `/data`, port 7777
+and `/healthz` as its check. Fly's proxy lands a request for any `<slug>.glyphh.app` on any started machine of the
+app, so each machine routes what is not its own (`rrotord/route.py`, `api/gate.py`):
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor P as Claude or a browser
+    participant F as Fly's proxy
+    participant A as acme's machine
+    participant G as Glyphh server
+    participant B as beta's machine
+    P->>F: GET https://beta.glyphh.app/mcp
+    F->>A: any started machine
+    A->>G: POST /v1/runtime/route {host: beta.glyphh.app}, Bearer acme's runtime token
+    G-->>A: {machine_id: beta's}
+    A-->>F: fly-replay: instance=<beta's>, fly-replay-cache: beta.glyphh.app/*, 60 s
+    F->>B: the same request (beta started if it was stopped)
+    B-->>P: the answer
+    Note over F,B: for 60 s Fly's proxy sends beta.glyphh.app straight to beta's machine
+```
+
+- **Only there:** a self-hosted rrotor routes only on Fly (`FLY_MACHINE_ID` set), linked to a server, with its own
+  host under `RROTOR_PUBLIC_DOMAIN` (`glyphh.app`), and only hosts one label under that domain. Anywhere else it
+  answers its one host and 421 `E_HOST` to any other, as before.
+- **The server's answer** is kept a minute (a host it does not know, ten seconds). The server unreachable, or no
+  machine named, or this machine named, is 421 `E_HOST`. A request Fly replayed already (`fly-replay-src`) is never
+  replayed again, so a wrong answer cannot loop.
+- **Every kind of request** is replayed before anything answers it: a call, a WebSocket upgrade, an SSE stream
+  (`/mcp`). `fly-replay` carries bodies up to 1 MB.
+- **When every machine is stopped**, Fly starts one, perhaps not the host's; it boots and replays, then stops again
+  when idle.

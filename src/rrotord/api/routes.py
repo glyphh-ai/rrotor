@@ -39,6 +39,7 @@ from rrotord.link.credentials import Credentials
 from rrotord.parts import Parts
 from rrotord.programs import Programs, Version
 from rrotord.reviews import Reviews
+from rrotord.route import Router
 from rrotord.runner.engine import Runner
 from rrotord.sandbox.probe import Layers
 from rrotord.scheduler import Scheduler
@@ -91,6 +92,7 @@ class Services:
     browser: Browser | None = None  # public, the link on: a browser's Glyphh sign-in, to open the apps
     reviews: Reviews | None = None  # the changes that wait for the admin (rrotord/reviews.py); opened when asked for
     licence: Licence | None = None  # the licence held (rrotord/licence.py); none: open-source mode
+    router: Router | None = None  # hosted by Glyphh on Fly: another rrotor's host replayed (rrotord/route.py)
 
 
 async def body(request: web.Request) -> dict[str, Any]:

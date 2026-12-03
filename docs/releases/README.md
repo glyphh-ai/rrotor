@@ -4,14 +4,15 @@
 
 Every change, by version, is in [`CHANGELOG.md`](../../CHANGELOG.md). This page is the short list.
 
-rrotor is a research project and is before 1.0: a minor version may change or remove behaviour. The version is
+Before 1.0 a minor version could change or remove behaviour. From 1.1.0 on, a change that needs anything of you is
+named under its version's **Migration** in the changelog and in its "Upgrading to" note here. The version is
 `pyproject.toml`'s, and the published image is tagged with it: `ghcr.io/glyphh-ai/rrotor:<version>`. Upgrading is a
 new image tag over the same `/data` ([upgrades](../self-hosting/README.md#upgrades)); back the volume up first, and
 go forwards only.
 
 | Version | Date | In short |
 |---|---|---|
-| [Unreleased](../../CHANGELOG.md#unreleased) | | Semantic pipelines; connections (the org's own MCP servers, free; Glyphh-managed ones with a licence); the licence, which adds only signing in through Glyphh, managed connections and the catalogue review |
+| [1.1.0](../../CHANGELOG.md#110---2026-12-03) | 2026-12-03 | Several hosted rrotors in one Fly app; semantic pipelines; connections (the org's own MCP servers, free; Glyphh-managed ones with a licence); the licence, which adds only signing in through Glyphh, managed connections and the catalogue review |
 | [0.11.0](../../CHANGELOG.md#0110---2026-12-03) | 2026-12-03 | Apache-2.0; all licensing removed; reasoning by proof; rules on every run; agents over ACP; Ada models native with the `glyphh` SDK 5.0.0; program removal; the end-to-end eval; `glyphh_bot` removed; these docs; DuckDB, the data catalog and the access plan; applets; reviews and data traced to its program |
 | [0.10.0](../../CHANGELOG.md#0100---2026-11-23) | 2026-11-23 | A bot's run is one Claude Agent SDK turn |
 | [0.8.0](../../CHANGELOG.md#080---2026-11-22) | 2026-11-22 | The machine's folders |
@@ -23,11 +24,22 @@ go forwards only.
 | [0.2.0](../../CHANGELOG.md#020---2026-11-01) | 2026-11-01 | Apps; the per-person CLI HOME |
 | [0.1.0](../../CHANGELOG.md#010---2026-10-15) | 2026-10-15 | The base, then self-hosting, logs and audit, the cluster, secrets, schedules, CLIs |
 
-There was no 0.9.0: the version went from 0.8.0 to 0.10.0.
+There was no 0.9.0: the version went from 0.8.0 to 0.10.0. There was no 1.0.0: the version went from 0.11.0 to
+1.1.0.
 
-## Upgrading to what is unreleased
+## Upgrading to 1.1.0
 
-- **A licence key is read again, and limits nothing.** A key (`RROTOR_LICENCE`, `GLYPHH_LICENSE_KEY`,
+The image is `ghcr.io/glyphh-ai/rrotor:1.1.0`, over the same `/data`.
+
+- **A local rrotor** (the glyphh plugin's `rrotor.sh`): `rrotor.sh install --image ghcr.io/glyphh-ai/rrotor:1.1.0`,
+  or `rrotor.sh update` once the plugin pins 1.1.0. Programs, runs and secrets stay on the volume.
+- **Self-hosted** (compose, Helm, Terraform): `RROTOR_VERSION=1.1.0` (the chart's `appVersion` is 1.1.0, chart
+  0.13.0). Nothing else changes.
+- **Hosted rrotors on Fly** (the server's `GLYPHH_FLY_IMAGE=ghcr.io/glyphh-ai/rrotor:1.1.0`): each machine routes
+  another rrotor's `<slug>.glyphh.app` to its machine, as the server's `POST /v1/runtime/route` says
+  ([several rrotors in one Fly app](../operations/hosted-machines.md#several-rrotors-in-one-fly-app)). Until the
+  server answers it, such a request is 421 `E_HOST`, as in 0.11.0, so one hosted rrotor per app still works.
+- **A licence key is read again, and limits nothing.** A key is read again, and limits nothing.** A key (`RROTOR_LICENCE`, `GLYPHH_LICENSE_KEY`,
   `/data/licence.key`) is read only for signing in through Glyphh, Glyphh-managed connections and the catalogue
   review on Glyphh ([the licence](../concepts/licence.md)). Without one, a Glyphh sign-in is refused
   `E_LICENSE_REQUIRED` and a deploy is an app's approval; runtime keys and the local token are unchanged.

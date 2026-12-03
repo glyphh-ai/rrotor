@@ -12,8 +12,11 @@ answers every request this way); any other Host is 421. A refusal names where to
 everything but its health. Each request served with a runtime key is counted for that key (access.Usage); a Glyphh
 sign-in is no key and is not counted.
 
-Self-hosted: the hosted gate at the one exact host it was given (RROTOR_PUBLIC_HOST), with nothing replayed and
-never paused (its owner's machine has no hosted hours).
+Self-hosted: the hosted gate at the one exact host it was given (RROTOR_PUBLIC_HOST), never paused (its owner's
+machine has no hosted hours). Nothing is replayed, except by a rrotor Glyphh hosts in its one Fly app
+(rrotord/route.py): there another rrotor's host under the same domain is answered `fly-replay: instance=<machine>`,
+the machine the Cloud names for it, and Fly's proxy caches that replay for the host; a request Fly replayed already
+is never replayed again.
 
 In every mode a bearer may be sent as an Ada API key, `glyphh_ak_` before the local token or a runtime key (the
 glyphh SDK's `glyphh login` takes only a key that starts so): it is the credential after the prefix. And Ada's files
@@ -44,6 +47,7 @@ from rrotord.config import Config
 from rrotord.errors import Forbidden, RrotorError, Unauthorized
 from rrotord.introspect import NOBODY, Introspector
 from rrotord.licence import HOW
+from rrotord.route import Router, under
 
 OPEN = frozenset({"/healthz", "/readyz"})
 METADATA = "/.well-known/oauth-protected-resource"
@@ -53,6 +57,8 @@ ADA_KEY = "glyphh_ak_"  # what the glyphh SDK takes an Ada API key to start with
 LINKS = ("/v1/uploads/", "/v1/downloads/")  # Ada's files, each reached by a link that is its own credential
 MACHINE = re.compile(r"^[0-9a-z]{6,32}$")
 REPLAY = "fly-replay"
+REPLAYED = "fly-replay-src"  # set by Fly's proxy on a request it replayed
+CACHE_SECONDS = 60  # how long Fly's proxy sends a host straight to the machine a replay named
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
@@ -95,9 +101,26 @@ def machine_of(host: str, domain: str) -> str | None:
     return label
 
 
-def replay(machine: str) -> web.Response:
-    """What Fly's proxy turns into the same request on that machine, started if it was stopped."""
-    return web.Response(status=200, headers={REPLAY: f"instance={machine}"})
+def replay(machine: str, cache: str | None = None) -> web.Response:
+    """What Fly's proxy turns into the same request on that machine, started if it was stopped; with `cache` (a
+    host), what the proxy then does with every request for that host for CACHE_SECONDS, without asking here."""
+    headers = {REPLAY: f"instance={machine}"}
+    if cache is not None:
+        headers |= {"fly-replay-cache": f"{cache}/*", "fly-replay-cache-ttl-secs": str(CACHE_SECONDS)}
+    return web.Response(status=200, headers=headers)
+
+
+async def route_self(request: web.Request, config: Config, router: Router | None) -> web.Response | None:
+    """A self-hosted rrotor: nothing for its own host; for another host under its domain, on Fly, a replay to the
+    machine the Cloud names for it (once: never a request Fly replayed already); 421 for anything else."""
+    name = request.host.rsplit(":", 1)[0].lower().rstrip(".")
+    if name == config.public_host:
+        return None
+    host = under(name, config.public_domain) if router is not None and REPLAYED not in request.headers else None
+    machine = await router.machine(host) if router is not None and host is not None else None
+    if machine is None or machine == config.machine_id:
+        raise misdirected(request.host)
+    return replay(machine, host)
 
 
 def public_url(request: web.Request, exact: str | None = None) -> str:
@@ -160,6 +183,7 @@ def gate(
     browser: Browser | None = None,
     runtime_id: Callable[[], str | None] = lambda: None,
     licensed: Callable[[], bool] = lambda: False,
+    router: Router | None = None,
 ) -> Middleware:
     """The local gate (the local token on loopback) or the hosted one (a runtime key, or a sign-in the Cloud vouches
     for, at this machine's address), which a self-hosted rrotor uses too. A sign-in through Glyphh, a browser's
@@ -229,7 +253,11 @@ def gate(
     async def hosted(request: web.Request, handler: Handler) -> web.StreamResponse:
         if request.path in OPEN:
             return await handler(request)
-        elsewhere = route_by_host(request, config.public_domain, config.machine_id, config.public_host)
+        elsewhere = (
+            await route_self(request, config, router)
+            if config.mode == "self"
+            else route_by_host(request, config.public_domain, config.machine_id, config.public_host)
+        )
         if elsewhere is not None:
             return elsewhere
         if request.path in SIGN_IN or request.path.startswith("/auth/"):

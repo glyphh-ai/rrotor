@@ -105,4 +105,4 @@ These have working defaults in the image and are rarely changed.
 | `RROTOR_BUILTIN_PROGRAMS` | `/usr/local/lib/rrotor-programs` | The folder of programs deployed at boot ([projects](../concepts/projects.md)) |
 | `RROTOR_BUILTIN_PARTS` | `/opt/parts-builtin` | The folder of parts installed at boot; the published image carries none |
 | `RROTOR_PUBLIC_DOMAIN` | `glyphh.app` | A hosted machine's domain ([hosted machines](../operations/hosted-machines.md)) |
-| `RROTOR_MACHINE_ID`, `FLY_MACHINE_ID` | none | A hosted machine's id |
+| `RROTOR_MACHINE_ID`, `FLY_MACHINE_ID` | none | A hosted machine's id; on a self-hosted rrotor at a host under `RROTOR_PUBLIC_DOMAIN`, linked, the machine whose own host it is, so another rrotor's host is replayed ([hosted machines](../operations/hosted-machines.md#several-rrotors-in-one-fly-app)) |
