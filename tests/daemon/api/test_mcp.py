@@ -115,6 +115,9 @@ async def test_initialize_discover_ping_and_the_tools_listed(api):
         "ada_backtest",
         "ada_job",
         "ada_beam",
+        "connections_list",
+        "connection_test",
+        "license_show",
     ]
     assert tools[2]["annotations"]["readOnlyHint"] is True and tools[3]["inputSchema"]["required"] == ["program"]
     assert tools[1]["inputSchema"]["required"] == ["name", "title", "files"]

@@ -18,6 +18,7 @@ from rrotord.api.routes import BODY_MAX, Services, setup
 from rrotord.audit import WHO
 from rrotord.cluster.node import Cluster
 from rrotord.errors import Unavailable
+from rrotord.licence import licensed
 from rrotord.otel import Telemetry
 
 
@@ -92,6 +93,7 @@ def make(services: Services) -> web.Application:
                 services.introspect,
                 services.browser,
                 lambda: services.credentials.runtime_id or services.config.runtime_id,
+                lambda: licensed(services.licence),
             ),
             once(),
         ],

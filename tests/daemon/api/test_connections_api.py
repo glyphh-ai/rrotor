@@ -1,0 +1,141 @@
+"""Connections end to end: a real worker's ctx.connection called by the runner (the scope and the name held to, each
+call audited without its arguments and counted among the run's facts, an MCP server's host in the sandbox's egress);
+then connections_list, connection_test and license_show over REST and MCP, never a secret or the key."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any, cast
+
+from rrotord.audit import Audit
+from rrotord.connections import Connections
+from rrotord.rules import Rules
+from rrotord.runner.worker import _no_connection
+from tests.daemon.api.test_mcp import tool
+from tests.daemon.api.test_routes import send
+from tests.daemon.test_connections import MCP, Glyphh, Server, reply
+from tests.fakes import install, licence, manifest, outcome
+
+CALLS = """
+from rrotor import ConnectionsError, Result
+
+def start(ctx, inputs):
+    crm = ctx.connection("crm")
+    found = crm.call("search", {"q": inputs["q"]})
+    codes = []
+    for name, tool in (("crm", "missing"), ("mail", "send")):
+        try:
+            ctx.connection(name).call(tool, {"secret": "never-logged"})
+        except ConnectionsError as err:
+            codes.append(err.code)
+    return Result.done({"found": found, "codes": codes})
+"""
+CONNECTIONS = {"crm": {"mcp": MCP, "tools": ["search", "missing"]}, "mail": {"app": "gmail", "tools": ["send"]}}
+
+
+def deploy(api: Any) -> Server:
+    s = api.services
+    install(s.programs, manifest("sales", connections=CONNECTIONS), CALLS, sha="a" * 40)
+    install(s.programs, manifest("plain"), "", sha="b" * 40)
+    server = Server()
+    server.tools = {
+        "search": {"content": [{"type": "text", "text": "renewal"}]},
+        "missing": lambda body: reply({"jsonrpc": "2.0", "id": body["id"], "result": {"content": [], "isError": True}}),
+    }
+    s.runner.connections = Connections(s.runner.vault, None, post=server)
+    return server
+
+
+async def test_a_programs_connection_is_called_by_rrotor_audited_and_counted(api, tmp_path):
+    s = api.services
+    s.audit = s.runner.audit = Audit(tmp_path / "audit", "n1")
+    server = deploy(api)
+    s.runner.vault.set("sales", "CONNECTION_CRM", "Bearer crm-token")
+    opened: list[frozenset[str]] = []
+    real = s.runner.proxy.open
+
+    async def spy(run_id: str, hosts: frozenset[str], log: Any) -> Any:
+        opened.append(hosts)
+        return await real(run_id, hosts, log)
+
+    s.runner.proxy.open = spy
+    s.runner.rules = Rules(s.runner.graph)
+    own = {"vars": {"connections_called": "int"}, "rules": ["connections_called <= 1"]}
+    s.runner.graph.upsert(nodes=[{"type": "ruleset", "key": "sales", "props": own}])
+    run = await s.runner.call(program="sales", function="start", inputs={"q": "acme"})
+    data = outcome(run)["data"]
+    assert data["found"] == {"content": [{"type": "text", "text": "renewal"}], "isError": False}
+    assert data["codes"] == ["E_LICENSE_REQUIRED"]  # a tool's own error is its result (isError); no licence raises
+    assert opened == [frozenset({"mcp.acme.com"})]
+    assert server.asked[0][1]["Authorization"] == "Bearer crm-token"
+    calls = s.audit.query({"kind": "connection.call"})["events"]
+    said = {(e["connection"], e["tool"], e["outcome"]["status"], e["outcome"]["code"]) for e in calls}
+    assert said == {
+        ("crm", "search", "done", None),
+        ("crm", "missing", "failed", None),
+        ("mail", "send", "refused", "E_LICENSE_REQUIRED"),
+    }
+    assert "never-logged" not in str(calls) and "never-logged" not in str(s.runner.records.lines(run.id))
+    assert [x["tool"] for x in s.runner.records.lines(run.id) if x.get("event") == "connection"] == [
+        "search",
+        "missing",
+        "send",
+    ]
+    [broken] = s.audit.query({"kind": "rules.broken"})["events"]
+    assert broken["facts"] == {"connections_called": 3}  # each call a run fact, the refused one too
+    plain = await s.runner.call(program="plain", function="start", inputs={})
+    refused = await s.runner.program_connection(plain, {"connection": "crm", "tool": "search"})
+    assert (refused["status"], refused["data"]["code"]) == ("failed", "E_CONNECTION_UNDECLARED")
+    assert (await _no_connection({}))["data"]["code"] == "E_CONNECTION"  # a worker started with no runner behind it
+
+
+async def test_the_connections_are_listed_tested_and_the_licence_shown_never_a_secret(api, tmp_path):
+    s = api.services
+    deploy(api)
+    status, body = await send(
+        api, "POST", "/v1/programs/sales/connections/mail/test"
+    )  # no audit log: refused all the same
+    assert (status, body["error"]["code"]) == (403, "E_LICENSE_REQUIRED")
+    s.audit = Audit(tmp_path / "audit", "n1")
+    (s.programs.root / "ghost" / "versions").mkdir(parents=True)  # a program with no active version: none listed
+    s.runner.vault.set("sales", "CONNECTION_CRM", "Bearer crm-token")
+    status, listed = await send(api, "GET", "/v1/connections")
+    assert status == 200 and [(c["program"], c["name"], c["ready"]) for c in listed["connections"]] == [
+        ("sales", "crm", True),
+        ("sales", "mail", False),
+    ]
+    assert listed["connections"][0]["credential"] is True and "crm-token" not in str(listed)
+    assert (await send(api, "GET", "/v1/connections?program=plain"))[1] == {"connections": []}
+    shown = await tool(api, "connections_list", program="sales")
+    assert shown["isError"] is False and len(shown["structuredContent"]["connections"]) == 2
+    status, tested = await send(api, "POST", "/v1/programs/sales/connections/crm/test")
+    assert status == 200 and (tested["kind"], tested["scope"]) == ("mcp", ["search", "missing"])
+    assert [(t["name"], t["in_scope"]) for t in tested["tools"]] == [("count", False), ("x", False)]
+    status, body = await send(api, "POST", "/v1/programs/sales/connections/mail/test")
+    assert (status, body["error"]["code"]) == (403, "E_LICENSE_REQUIRED")
+    failed = await tool(api, "connection_test", program="sales", connection="")
+    assert failed["isError"] is True and failed["structuredContent"]["error"]["code"] == "E_INPUTS"
+    tests = s.audit.query({"kind": "connection.test"})["events"]
+    assert sorted((e["connection"], e.get("tools"), e.get("outcome", {}).get("code")) for e in tests) == [
+        ("crm", 2, None),
+        ("mail", None, "E_LICENSE_REQUIRED"),
+    ]
+    assert (await send(api, "GET", "/v1/licence"))[1] == {"state": "none", "licensed": False, "refused": []}
+    s.licence = licence(tmp_path / "data")
+    s.runner.connections = Connections(None, s.licence, "https://glyphh.ai", post_server=Glyphh(reply({"tools": []})))
+    assert (await tool(api, "connection_test", program="sales", connection="mail"))["structuredContent"]["tools"] == []
+    shown = (await tool(api, "license_show"))["structuredContent"]
+    assert shown["state"] == "valid" and s.licence.key() not in str(shown)
+
+
+async def test_a_follower_sends_the_connections_to_its_head(api):
+    deploy(api)
+
+    async def forward(op: str, args: dict[str, Any], target: str | None = None) -> dict[str, Any]:
+        return {"result": {}}
+
+    api.services.cluster = cast(
+        Any, SimpleNamespace(role="follower", member=True, state={"head": "n0"}, forward=forward)
+    )
+    status, body = await send(api, "POST", "/v1/programs/sales/connections/crm/test")
+    assert (status, body["error"]["code"]) == (503, "E_NOT_HEAD")

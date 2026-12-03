@@ -19,6 +19,7 @@ Serve = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]  # what a program 
 OUTPUT_LINES = 2000  # per stream, per worker: a chatty program is cut short in its log, never in its run
 # what a program asks for over its channel, and its failure's code
 ERRORS = {"cli": "E_CLI", "graph": "E_GRAPH", "ada": "E_ADA", "duck": "E_DUCK", "catalog": "E_ACCESS"}
+ERRORS["connection"] = "E_CONNECTION"
 
 
 async def _no_cli(_: dict[str, Any]) -> dict[str, Any]:
@@ -41,6 +42,10 @@ async def _no_catalog(_: dict[str, Any]) -> dict[str, Any]:
     return {"status": "failed", "data": {"code": "E_ACCESS", "reason": "This run has no catalog."}}
 
 
+async def _no_connection(_: dict[str, Any]) -> dict[str, Any]:
+    return {"status": "failed", "data": {"code": "E_CONNECTION", "reason": "This run has no connections."}}
+
+
 class Worker:
     def __init__(
         self,
@@ -53,10 +58,12 @@ class Worker:
         ada: Serve = _no_ada,
         duck: Serve = _no_duck,
         catalog: Serve = _no_catalog,
+        connection: Serve = _no_connection,
     ) -> None:
         self.proc, self.reader, self.writer, self.note = proc, reader, writer, note
-        # a program's ctx.cli, ctx.graph, ctx.ada, ctx.duck and ctx.catalog, each done by rrotor
+        # a program's ctx.cli, ctx.graph, ctx.ada, ctx.duck, ctx.catalog and ctx.connection, each done by rrotor
         self.serves = {"cli": serve, "graph": graph, "ada": ada, "duck": duck, "catalog": catalog}
+        self.serves["connection"] = connection
         self.inbox: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         self.closed = False  # the worker's end of the channel is gone
         self.tasks = [asyncio.create_task(self._read())]
@@ -75,6 +82,7 @@ class Worker:
         ada: Serve = _no_ada,
         duck: Serve = _no_duck,
         catalog: Serve = _no_catalog,
+        connection: Serve = _no_connection,
     ) -> Worker:
         parent, child = socket.socketpair()
         try:
@@ -85,7 +93,7 @@ class Worker:
         finally:
             child.close()
         reader, writer = await asyncio.open_connection(sock=parent, limit=16 * 1024 * 1024)
-        return cls(proc, reader, writer, note, serve, graph, ada, duck, catalog)
+        return cls(proc, reader, writer, note, serve, graph, ada, duck, catalog, connection)
 
     async def _served(self, message: dict[str, Any]) -> None:
         """A program's ctx.cli, ctx.graph or ctx.ada, answered with its Result (its id, so the worker knows which)."""

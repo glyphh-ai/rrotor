@@ -59,6 +59,7 @@ class Welcome(Message):
     # The catalogue's whole word on this rrotor's apps (None: an older server); protocol 2 called it `artifacts`.
     apps: list[Reviewed] | None = Field(None, validation_alias=AliasChoices("apps", "artifacts"))
     reviewers: list[str] | None = None  # the groups that review the org's apps, beside its admin
+    license_key: str | None = None  # the org's newest live licence key (rrotord/licence.py); None: none
 
 
 class App(Reviewed, Message):

@@ -39,7 +39,8 @@ over REST and MCP. Every access to data passes one access plan. It is a research
 | [The machine's folders](concepts/folders.md) | Folders of the machine a run may be given |
 | [The built-in program: projects](concepts/projects.md) | `glyphh_swarm`, for a server that speaks the link |
 | [Parts](concepts/parts.md) | What a program needs beside the base |
-| [Nothing is licensed](concepts/open.md) | No key, no tiers, no node limits |
+| [Connections](concepts/connections.md) | Outside tool servers a program calls through rrotor: the org's own MCP servers, or Glyphh-managed ones |
+| [The licence](concepts/licence.md) | What is free (everything that runs) and the little a Glyphh licence adds |
 
 ## Building with it
 

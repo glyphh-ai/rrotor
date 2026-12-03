@@ -11,8 +11,8 @@ SHA = "a" * 40
 def test_down_messages_by_type():
     run_id = str(uuid.uuid4())
     assert isinstance(p.DOWN.validate_json('{"type":"welcome"}'), p.Welcome)
-    old = p.DOWN.validate_python({"type": "welcome", "license_key": "a.b", "keys": ["a" * 64]})  # an older server's
-    assert isinstance(old, p.Welcome) and old.keys == ["a" * 64] and not hasattr(old, "license_key")
+    keyed = p.DOWN.validate_python({"type": "welcome", "license_key": "a.b", "keys": ["a" * 64]})  # the org's key
+    assert isinstance(keyed, p.Welcome) and keyed.keys == ["a" * 64] and keyed.license_key == "a.b"
     assert isinstance(p.DOWN.validate_python({"type": "keys", "hashes": ["a" * 64]}), p.Keys)
     assert isinstance(p.DOWN.validate_python({"type": "pause"}), p.Pause)
     assert isinstance(p.DOWN.validate_python({"type": "resume"}), p.Resume)

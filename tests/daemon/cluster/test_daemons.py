@@ -89,7 +89,7 @@ async def test_three_daemons_admitted_a_fourth_with_a_members_id_refused_and_out
     assert not {"tier", "max_nodes", "reason", "serving"} & set(body)
     assert [m["node_id"] for m in body["members"]] == ids and body["refused"][0]["node_id"] == "n1"
     status, health = await get(follower_api, "/v1/health")
-    assert status == 200 and "licence" not in health and "heartbeat" not in health
+    assert status == 200 and health["licence"]["state"] == "none" and "heartbeat" not in health
     assert health["cluster"] | {"cluster_id": None} == {
         "cluster_id": None,
         "node_id": "n1",
@@ -114,7 +114,7 @@ async def test_a_daemon_with_the_cluster_off_serves_standalone(fleet: Fleet):
     d, api = await fleet.add("solo", ["solo"], cluster=False)
     assert d.cluster.supervisor is None and d.cluster.listener is None
     assert await get(api, "/readyz", auth=False) == (200, {"ready": True})
-    assert (await get(api, "/v1/cluster"))[1] == {"role": "standalone"}
+    assert (await get(api, "/v1/cluster"))[1] == {"role": "standalone", "licence": d.licence.view()}
     assert (await get(api, "/v1/health"))[1]["cluster"] == {"role": "standalone"}
 
 

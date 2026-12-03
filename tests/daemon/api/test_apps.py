@@ -27,7 +27,7 @@ from rrotord.errors import BadRequest
 from tests.daemon.api.conftest import Api, linked, services
 from tests.daemon.api.test_hosted import Vouches
 from tests.daemon.api.test_mcp import rpc, tool
-from tests.fakes import install, manifest, token
+from tests.fakes import install, licence, manifest, token
 
 PAGE = "<!doctype html><title>Board</title><script src='https://cdnjs.cloudflare.com/x.js'></script><p>hi</p>"
 ROWS = """
@@ -430,14 +430,18 @@ class Hosted:
         return {"Cookie": f"{SESSION_COOKIE}={made.id}"}
 
 
-async def open_self_hosted(tmp_path: Path, short_dir: Path, link: bool = True, **who: Any) -> Hosted:
+async def open_self_hosted(
+    tmp_path: Path, short_dir: Path, link: bool = True, licensed: bool = True, **who: Any
+) -> Hosted:
     key, signed_in = token(), token()
     s = services(tmp_path, short_dir, token())
     s.config = dataclasses.replace(s.config, mode="self", public_host=SELF_HOST, local_token_sha256=None, link=link)
     s.access = Access(s.config.data, (digest(key),))
     vouches = Vouches(signed_in, **who)
     s.introspect = vouches  # type: ignore[assignment]
-    s.catalogue = Catalogue(s.config.data, linked=link)
+    s.licence = licence(s.config.data) if licensed else None
+    held = s.licence
+    s.catalogue = Catalogue(s.config.data, linked=link, licensed=lambda: held is not None and held.licensed)
     glyphh = Glyphh()
     if link:
         s.browser = Browser(s.config.data, SERVER, s.config.address, "rrotor-1", glyphh.post_json, glyphh.post_form)
@@ -573,6 +577,32 @@ async def test_with_the_link_off_a_deploy_is_the_approval_and_there_is_no_sign_i
         h.api.services.introspect = Vouches(h.signed_in, role="member")  # type: ignore[assignment]
         res = await h.api.client.get("/apps/board/", headers={"Authorization": f"Bearer {h.signed_in}"})
         assert res.status == 403
+    finally:
+        await h.api.services.runner.shutdown()
+        await h.api.client.close()
+
+
+async def test_with_no_licence_glyphh_signs_no_one_in_and_a_deploy_is_the_approval(tmp_path, short_dir):
+    h = await open_self_hosted(tmp_path, short_dir, licensed=False, role="member", groups=("SRE",))
+    try:
+        client = h.api.client
+        res = await client.get("/auth/start?next=/apps/board/", allow_redirects=False)
+        assert res.status == 403 and (await res.json())["error"]["code"] == "E_LICENSE_REQUIRED"
+        res = await client.get("/auth/callback?code=c&state=s", allow_redirects=False)
+        assert res.status == 403 and (await res.json())["error"]["code"] == "E_LICENSE_REQUIRED"
+        res = await client.post("/v1/apps", json=publish_body(), headers={"Authorization": f"Bearer {h.signed_in}"})
+        error = (await res.json())["error"]
+        assert (
+            res.status == 403 and error["code"] == "E_LICENSE_REQUIRED" and "runtime keys need none" in error["message"]
+        )
+        assert h.vouches.asked == []  # the Cloud is never asked
+        res = await client.get("/apps/board/", headers=h.session(), allow_redirects=False)
+        assert res.status == 302  # a session is not taken: sent to sign in, which needs the licence
+        res = await client.get("/.well-known/oauth-protected-resource/mcp")
+        assert (await res.json())["authorization_servers"] == []
+        res = await client.get("/v1/apps", headers=h.api.auth())  # a runtime key still works
+        assert res.status == 200
+        assert catalogue(h.api).approved("board", 1)  # the catalogue's review is not in force: a deploy approves
     finally:
         await h.api.services.runner.shutdown()
         await h.api.client.close()

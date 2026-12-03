@@ -17,8 +17,9 @@ A self-hosted rrotor is **one box** unless you make it a [cluster](#a-cluster): 
 public host. A second copy of the same runtime outside a cluster is not a replica: each keeps its own programs and
 data (and with a server, the second takes the link over from the first). There is no autoscaling.
 
-**Nothing is licensed and nothing is gated.** There is no licence key, no plan and no limit on a cluster's nodes: a
-cluster of any size, the audit log and elected heads are there for everyone. rrotor needs no server either: with no
+**Nothing that runs is gated.** There is no plan and no limit on a cluster's nodes: a cluster of any size, the audit
+log and elected heads are there for everyone, with no key. A [licence](../concepts/licence.md) from Glyphh adds only
+signing in through Glyphh, Glyphh-managed connections and the catalogue review on Glyphh. rrotor needs no server either: with no
 `RROTOR_SERVER` it has no link and calls nobody, and its callers use runtime keys. A server of your own that speaks
 the link protocol ([the link](../reference/link-protocol.md)) is optional
 ([With your own server](#with-your-own-server)).

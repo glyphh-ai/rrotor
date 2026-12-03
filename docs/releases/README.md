@@ -11,6 +11,7 @@ go forwards only.
 
 | Version | Date | In short |
 |---|---|---|
+| [Unreleased](../../CHANGELOG.md#unreleased) | | Semantic pipelines; connections (the org's own MCP servers, free; Glyphh-managed ones with a licence); the licence, which adds only signing in through Glyphh, managed connections and the catalogue review |
 | [0.11.0](../../CHANGELOG.md#0110---2026-12-03) | 2026-12-03 | Apache-2.0; all licensing removed; reasoning by proof; rules on every run; agents over ACP; Ada models native with the `glyphh` SDK 5.0.0; program removal; the end-to-end eval; `glyphh_bot` removed; these docs; DuckDB, the data catalog and the access plan; applets; reviews and data traced to its program |
 | [0.10.0](../../CHANGELOG.md#0100---2026-11-23) | 2026-11-23 | A bot's run is one Claude Agent SDK turn |
 | [0.8.0](../../CHANGELOG.md#080---2026-11-22) | 2026-11-22 | The machine's folders |
@@ -23,6 +24,13 @@ go forwards only.
 | [0.1.0](../../CHANGELOG.md#010---2026-10-15) | 2026-10-15 | The base, then self-hosting, logs and audit, the cluster, secrets, schedules, CLIs |
 
 There was no 0.9.0: the version went from 0.8.0 to 0.10.0.
+
+## Upgrading to what is unreleased
+
+- **A licence key is read again, and limits nothing.** A key (`RROTOR_LICENCE`, `GLYPHH_LICENSE_KEY`,
+  `/data/licence.key`) is read only for signing in through Glyphh, Glyphh-managed connections and the catalogue
+  review on Glyphh ([the licence](../concepts/licence.md)). Without one, a Glyphh sign-in is refused
+  `E_LICENSE_REQUIRED` and a deploy is an app's approval; runtime keys and the local token are unchanged.
 
 ## Upgrading to 0.11.0
 

@@ -34,6 +34,7 @@ ctx.graph                     # the rrotor's graph ("graph": "read" or "write"):
 ctx.ada                       # the rrotor's Ada models ("ada": "read" or "write"): decide, record, models, … (Ada models)
 ctx.duck                      # its own DuckDB database ("duck": "read" or "write"): query, execute, load, tables, file, data, publish, watermark (DuckDB)
 ctx.catalog                   # the rrotor's data catalog, read: list, search, show (the data catalog)
+ctx.connection(name) -> Connection             # a connection the manifest names: .tools(), .call(tool, arguments) (connections)
 ctx.folders                   # the machine's folders this run was given: ({"path", "access": "read" | "write"}, …) (folders)
 rrotor.files.Files(ctx.folders, before=None)   # their files, every path checked: list, read, search, write, move (folders)
 ctx.log(message, **detail)
@@ -102,6 +103,15 @@ Ada with `ctx.ada`, not with the SDK: the sandbox has no route to a local rrotor
 - **`ctx.catalog`** ([the data catalog](../concepts/data-catalog.md)) reads the rrotor's data catalog, whatever the
   manifest names: `list(kind=None, owner=None, tag=None)`, `search(query)` and `show(name)` (`None` when there is
   no such dataset). Reading an entry is not reading its data. A failure raises `DuckError`.
+- **`ctx.connection(name)`** ([connections](../concepts/connections.md)) is one of the manifest's `connections`:
+  `.tools()` is its scope and `.call(tool, arguments=None)` answers the tool's result as its server gave it,
+  `{"content": [...], "isError": bool, "structuredContent"?: ...}`. The worker asks the runner over its channel
+  (`connection`, answered `connection_result`): rrotor makes the call, never the sandbox. A tool outside the scope
+  or a connection not named is refused in the worker before anything is asked; a refusal raises `ConnectionsError`
+  with its `code` (`E_CONNECTION_UNDECLARED`, `E_CONNECTION_TOOL`, `E_LICENSE_REQUIRED`, `E_CONNECTION`,
+  `E_CONNECTION_SERVER`). `ctx.connections.names()` lists the names. In a program's tests,
+  `Harness(..., connections={"crm": FakeConnection(["search"], {"search": lambda args: {...}})})` stands in
+  (`.calls` lists what was called; `refuse="E_LICENSE_REQUIRED"` refuses every call).
 - **`rrotor.testing`** gives a program's own tests a `Ctx` with no sandbox (`Harness`): inputs, answers, a folder,
   an `http` that answers what the test says, `secrets={...}` (with `declared=[...]`, the names the manifest
   declares), `database=<a file>` for `ctx.db`, and `clis={"claude": FakeCli("answer", allow=…, approvals=…)}` for

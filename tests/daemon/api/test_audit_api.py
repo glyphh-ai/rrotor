@@ -20,7 +20,7 @@ from rrotord.audit import Audit
 from rrotord.drain import Drain, SendFailed
 from tests.daemon.api.conftest import PORT, Api, open_api, services
 from tests.daemon.api.test_hosted import HOST, MACHINE, Vouches
-from tests.fakes import DONE_PROGRAM, GitRepo, install, manifest, token
+from tests.fakes import DONE_PROGRAM, GitRepo, install, licence, manifest, token
 
 LOCAL = {"Host": f"127.0.0.1:{PORT}"}
 
@@ -139,6 +139,7 @@ async def hosted(tmp_path: Path, short_dir: Path) -> AsyncIterator[Api]:
     s.audit = Audit(tmp_path / "audit")
     s.runner.audit = s.audit
     s.introspect = Vouches("signed-in-" + "x" * 20)  # type: ignore[assignment]
+    s.licence = licence(s.config.data)
     client: TestClient[web.Request, web.Application] = TestClient(TestServer(make(s)), headers={"Host": HOST})
     await client.start_server()
     yield Api(client, s, key, tmp_path)

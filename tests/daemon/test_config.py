@@ -119,9 +119,11 @@ def test_a_self_hosted_rrotor_links_to_the_server_it_is_given():
     assert not config.load({"RROTOR_SERVER": "http://s", "RROTOR_LOCAL_TOKEN_SHA256": DIGEST}).public
 
 
-def test_no_licence_key_is_read_from_the_environment():
+def test_the_licence_keys_and_private_connections_are_read_from_the_environment():
     c = config.load(SELF | {"GLYPHH_LICENSE_KEY": " a.b\n", "RROTOR_LICENCE": "c.d"})
-    assert not hasattr(c, "licence_env") and c == config.load(SELF)
+    assert c.licence == (("RROTOR_LICENCE", "c.d"), ("GLYPHH_LICENSE_KEY", "a.b")) and "a.b" not in repr(c)
+    assert config.load(SELF | {"RROTOR_LICENCE": "  "}).licence == () and not config.load(SELF).connections_private
+    assert config.load(SELF | {"RROTOR_CONNECTIONS_PRIVATE": "on"}).connections_private
 
 
 def test_the_node_id_is_rrotor_node_id_or_the_hostname_made_one(monkeypatch):

@@ -49,6 +49,7 @@ FACTS: dict[str, str] = {
     "hosts_refused": "the connections it tried to hosts its manifest does not declare, each refused",
     "clis_declared": "the CLIs its manifest names",
     "cli_calls": "the CLI commands it asked for, refused ones too",
+    "connections_called": "the tools of its connections it called (ctx.connection), refused calls too",
 }
 BUILTIN: dict[str, Any] = {
     "vars": {
@@ -74,6 +75,7 @@ BUILTIN: dict[str, Any] = {
         "hosts_refused": "int",
         "clis_declared": "int",
         "cli_calls": "int",
+        "connections_called": "int",
     },
     "rules": [
         f"seconds <= limit_seconds + {SLACK}",
@@ -135,6 +137,7 @@ def observed(
         "hosts_refused": proxied.count("refused"),
         "clis_declared": clis,
         "cli_calls": asked.get("cli_calls", 0),
+        "connections_called": asked.get("connections_called", 0),
     }
 
 

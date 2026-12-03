@@ -30,6 +30,7 @@ from rrotor._worker.channel import Channel
 from rrotor._worker.forward import Forwarder
 from rrotor._worker.landlock import Landlock, Rules
 from rrotor.ada import Ada
+from rrotor.connection import Connections
 from rrotor.ctx import Ctx, RunState, Secrets
 from rrotor.duck import Catalog, Duck
 from rrotor.graph import Graph
@@ -40,6 +41,8 @@ from rrotor.result import Result
 PROXY_URL = "http://127.0.0.1:3128"
 DATABASE = "db.sqlite3"  # ctx.db, in the program's data folder
 SDKS = ("/usr/local/lib/rrotor-sdk",)  # image/sdk.lock: importable by every program, as rrotor is
+# rrotor's answers to what a program asked it for: ctx.cli, ctx.graph, ctx.ada, ctx.duck, ctx.catalog, ctx.connection
+REPLIES = ("cli_result", "graph_result", "ada_result", "duck_result", "catalog_result", "connection_result")
 _DONE = Result.done()
 
 
@@ -90,7 +93,7 @@ class Worker:
                 if self.running.is_set():
                     signal.pthread_kill(self._main, signal.SIGUSR1)
                 continue
-            if message.get("op") in ("cli_result", "graph_result", "ada_result", "duck_result", "catalog_result"):
+            if message.get("op") in REPLIES:
                 self.replies.put(message)
                 continue
             self.inbox.put(message)
@@ -127,6 +130,10 @@ class Worker:
     def _catalog(self, ask: dict[str, Any]) -> dict[str, Any]:
         """A read of the rrotor's data catalog a program made (ctx.catalog), done by rrotor: its Result."""
         return self._asked("catalog", ask, "E_ACCESS")
+
+    def _connection(self, ask: dict[str, Any]) -> dict[str, Any]:
+        """A tool of a connection a program called (ctx.connection), called by rrotor: its Result."""
+        return self._asked("connection", ask, "E_CONNECTION")
 
     def _sink(self, op: str, data: dict[str, Any]) -> None:
         self.channel.send(op, **data)
@@ -211,6 +218,7 @@ class Worker:
             ada=Ada(start.get("ada"), self._ada),
             duck=Duck(start.get("duck"), self._duck),
             catalog=Catalog(self._catalog),
+            connections=Connections(start.get("connections"), self._connection),
             folders=start.get("folders") or (),
         )
         for sdk in SDKS:  # the SDKs the image carries (glyphh), after the program's own venv

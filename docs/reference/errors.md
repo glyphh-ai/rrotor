@@ -103,6 +103,19 @@ In a program each refused call is a `CallError` with the code. A dead event keep
 | `E_FOLDERS_UNDECLARED` | 403 | Folders sent to a program whose manifest does not say `"folders": true` |
 | `E_FILE_REFUSED` | in a program | `rrotor.files` refused a path or a change |
 
+## Connections and the licence
+
+| Code | Status | When |
+|---|---|---|
+| `E_LICENSE_REQUIRED` | 403 | What only a licence adds, asked without one: signing in through Glyphh, a Glyphh-managed connection ([the licence](../concepts/licence.md)); the message says how to get one, or what needs none |
+| `E_CONNECTION_UNDECLARED` | 403, in a program | A connection the manifest's `connections` does not name ([connections](../concepts/connections.md)) |
+| `E_CONNECTION_TOOL` | 403, in a program | A tool outside the connection's `tools` |
+| `E_CONNECTION` | 502, in a program | The MCP server or the Glyphh server could not be reached, refused the credential, or did not answer a tool's result |
+| `E_CONNECTION_SERVER` | 503 | A Glyphh-managed connection with no `RROTOR_SERVER` to ask |
+
+In a program each is a `ConnectionsError` with the code. A tool that ran and failed is not one: its result says
+`isError: true`.
+
 ## CLIs and agents
 
 | Code | Status | When |

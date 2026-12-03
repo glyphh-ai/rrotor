@@ -2,13 +2,15 @@
 docs/specs/apps.md, 3.4): each app's reviewed version and its state (draft, approved, rejected, retired) and the
 roles that may open it, told down the link (`app` messages, and the welcome's whole list) and kept in /data/apps.json
 so a restart serves the same; and the reviewer groups, who may open a draft. With the link off there is no
-catalogue: a deploy is the approval, and the manifest's roles decide.
+catalogue: a deploy is the approval, and the manifest's roles decide. The catalogue's review is Glyphh's, so it needs
+a licence (rrotord/licence.py; `licensed`): without one a linked rrotor serves its apps as an unlinked one does.
 
 rrotor 0.2.0 kept the same file as /data/artifacts.json: when apps.json is not there yet and artifacts.json is, it
 is read once and written as apps.json (the one line of compatibility; the old file is left alone)."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -20,9 +22,9 @@ FORMER = "artifacts.json"  # 0.2.0's name for the file, taken over once
 
 
 class Catalogue:
-    def __init__(self, data: Path, linked: bool = True) -> None:
+    def __init__(self, data: Path, linked: bool = True, licensed: Callable[[], bool] = lambda: True) -> None:
         self.path = data / "apps.json"
-        self.linked = linked
+        self.link_on, self.licensed = linked, licensed
         kept = read_json(self.path)
         if kept is None:  # not written yet: what a 0.2.0 left, if anything, taken over
             kept = read_json(data / FORMER)
@@ -31,6 +33,15 @@ class Catalogue:
         kept = kept or {}
         self.entries: dict[str, dict[str, Any]] = dict(kept.get("apps") or {})
         self.reviewers: list[str] = list(kept.get("reviewers") or [])
+
+    @property
+    def linked(self) -> bool:
+        """Whether the catalogue's word counts: the link on, and a licence held."""
+        return self.link_on and self.licensed()
+
+    @linked.setter
+    def linked(self, on: bool) -> None:
+        self.link_on = on
 
     def _save(self) -> None:
         write_json(self.path, {"apps": self.entries, "reviewers": self.reviewers})

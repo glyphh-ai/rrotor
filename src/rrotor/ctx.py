@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, overload
 
 from rrotor.ada import Ada
+from rrotor.connection import Connection, Connections
 from rrotor.duck import Catalog, Duck
 from rrotor.errors import (
     CallError,
@@ -240,7 +241,10 @@ class Ctx:
         ada: Ada | None = None,
         duck: Duck | None = None,
         catalog: Catalog | None = None,
+        connections: Connections | None = None,
     ) -> None:
+        # the outside tool servers rrotor reaches for the program (rrotor/connection.py): none unless it names some
+        self.connections: Connections = connections or Connections()
         self.data, self.home, self.clearance, self.caller = data, home, clearance, caller
         # the program's DuckDB database (rrotor/duck.py): a manifest that does not name it gets one that refuses every
         # call; and the rrotor's data catalog, read
@@ -333,6 +337,11 @@ class Ctx:
             code = str(data.get("code") or "E_CLI")
             raise CliError(f"{name} {line}: {data.get('reason') or answer.get('status')}", code)
         return CliResult.from_json(self.checkpoint(step, lambda: CliResult.from_json(data).to_json()))
+
+    def connection(self, name: str) -> Connection:
+        """A connection the manifest names (`connections`), reached by rrotor: `.tools()` and `.call(tool,
+        arguments)`, which answers the tool's result. Not named: E_CONNECTION_UNDECLARED."""
+        return self.connections(name)
 
     def agent(self, name: str, approve: bool = False) -> Agent:
         """A session with a CLI on this rrotor spoken to as an agent (named in the manifest's `clis`; one whose own

@@ -124,6 +124,11 @@ class Config:
     # RROTOR_DUCK_MAX: the bytes a program's DuckDB database holds at most; a write past it is rolled back
     # (rrotord/duck.py, E_DUCK_FULL)
     duck_max: int = 10 << 30
+    # RROTOR_LICENCE and GLYPHH_LICENSE_KEY as set: the licence keys given (rrotord/licence.py), checked there
+    licence: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+    # RROTOR_CONNECTIONS_PRIVATE: on, a connection's MCP server may be at a private address (an org's own network);
+    # off, the default, only public addresses are called, as the sandbox's egress allows (rrotord/connections.py)
+    connections_private: bool = False
 
     @property
     def public(self) -> bool:
@@ -455,5 +460,9 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         trigger_queue=count(env, "RROTOR_TRIGGER_QUEUE", 10000),
         duck_max=int(amount(env, "RROTOR_DUCK_MAX", SIZES, 10 << 30, "10g or 512m")),
         otel=otel(env),
+        licence=tuple(
+            (name, env[name].strip()) for name in ("RROTOR_LICENCE", "GLYPHH_LICENSE_KEY") if env.get(name, "").strip()
+        ),
+        connections_private=on_off(env, "RROTOR_CONNECTIONS_PRIVATE"),
         **cluster(env, mode, node_id, port),  # type: ignore[arg-type]
     )

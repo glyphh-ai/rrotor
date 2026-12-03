@@ -21,6 +21,8 @@ h = Harness(program, tmp_path, approvals={"start": {"write"}}, http=FakeHttp({"h
 # other programs' functions (ctx.call): calls={"billing.check": {"ok": True}} (data, a Result, or a function of the
 #   inputs); h.call_calls lists each call made
 # Ada's approved learning: h.ada.approvals lists each (op, approval) a grade or a record named
+# connections (ctx.connection): connections={"crm": FakeConnection(["search"], {"search": {"content": [...]}})}
+#   (an answer may be a function of the arguments); h.connections["crm"].calls lists what was called
 r = h.call("start", {"day": "2026-10-14"})   # Result needs_approval
 r = h.resume({"approved": True})               # Result done
 """
@@ -38,6 +40,7 @@ from types import ModuleType
 from typing import Any
 
 from rrotor.ada import Ada
+from rrotor.connection import Connections
 from rrotor.ctx import CliResult, Ctx, RunState, Secrets
 from rrotor.duck import Catalog, Duck
 from rrotor.graph import Graph
@@ -636,6 +639,36 @@ class FakeDuck:
         return done
 
 
+ToolAnswer = Mapping[str, Any] | Callable[[dict[str, Any]], Mapping[str, Any]]
+
+
+class FakeConnection:
+    """A connection as a program's ctx.connection meets it in tests: `tools` its scope (the manifest's `tools`),
+    `answers` what each tool answers (its result, `{"content": [...], "isError": bool}`, or a function of the
+    arguments), `kind` "mcp" or "app". A tool with no answer answers an empty, successful result. `refuse` makes
+    every call fail as rrotor would refuse it (E_LICENSE_REQUIRED, say); `calls` lists (tool, arguments)."""
+
+    def __init__(
+        self,
+        tools: Iterable[str] = (),
+        answers: Mapping[str, ToolAnswer] | None = None,
+        kind: str = "mcp",
+        refuse: str | None = None,
+    ) -> None:
+        self.tools, self.answers, self.kind, self.refuse = list(tools), dict(answers or {}), kind, refuse
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    def ask(self, ask: dict[str, Any]) -> dict[str, Any]:
+        """One call of a tool, answered as rrotor answers the worker."""
+        tool, arguments = str(ask["tool"]), dict(ask.get("arguments") or {})
+        if self.refuse is not None:
+            return {"status": "failed", "data": {"code": self.refuse, "reason": f"Refused: {self.refuse}."}}
+        self.calls.append((tool, arguments))
+        given = self.answers.get(tool, {"content": [], "isError": False})
+        result = dict(given(arguments) if callable(given) else given)
+        return {"status": "done", "data": {"content": [], "isError": False, **result}}
+
+
 class FakeCatalog:
     """The rrotor's data catalog as a program's ctx.catalog meets it in tests: `entries`, each a dataset as the
     catalog shows one (`{name, kind, owner, description, tags, columns: [{name, type}], …}`), listed by name.
@@ -697,7 +730,9 @@ class Harness:
         duck: FakeDuck | None = None,
         catalog: FakeCatalog | None = None,
         calls: Mapping[str, Any] | None = None,
+        connections: Mapping[str, FakeConnection] | None = None,
     ) -> None:
+        self.connections = dict(connections or {})  # ctx.connection: the connections the manifest names
         # ctx.call: what each `<program>.<function>` answers: a Result, its data (done), or a function of the inputs
         # answering either; one not named is refused E_CALL_UNDECLARED, as its absence from `calls` is on rrotor
         self.calls = dict(calls or {})
@@ -755,6 +790,10 @@ class Harness:
             duck=Duck(self.duck.access, self.duck.ask),
             catalog=Catalog(self.catalog.ask),
             folders=self.folders,
+            connections=Connections(
+                {name: {"kind": c.kind, "tools": c.tools} for name, c in self.connections.items()},
+                lambda ask: self.connections[ask["connection"]].ask(ask),
+            ),
         )
 
     def _call(self, ask: dict[str, Any]) -> dict[str, Any]:

@@ -98,6 +98,36 @@ def keys() -> Keys:
     return _KEYS
 
 
+def licence_key(tier: str = "team", days: float = 30, **payload: Any) -> str:
+    """A licence key as the server's license_keys issues one, signed with the tests' key: `days` until it expires
+    (negative: past)."""
+    import datetime as dt
+    import json as js
+
+    now = dt.datetime.now(dt.UTC).replace(microsecond=0)
+    body = {
+        "license_id": "0b6f6c9e-0000-4000-8000-000000000001",
+        "tier": tier,
+        "max_nodes": None,
+        "max_precedents": None,
+        "cluster_sync_enabled": True,
+        "issued_at": (now - dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "expires_at": (now + dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "customer_id": "org-1",
+        **payload,
+    }
+    raw = js.dumps(body, separators=(",", ":")).encode()
+    return f"{b64url(raw)}.{b64url(keys().private.sign(raw))}"
+
+
+def licence(data: Path, key: str | None = None) -> Any:
+    """A licence held (rrotord/licence.py), checked with the tests' key: a good team key unless `key` says."""
+    from rrotord.licence import Licence
+
+    given = [("RROTOR_LICENCE", key if key is not None else licence_key())]
+    return Licence(data, given, keys=(keys().public_url,), etc=data / "etc-license.key")
+
+
 def part_archive(
     tmp: Path,
     name: str = "tools",

@@ -58,8 +58,8 @@ same deploy, versions, sandbox, vault, hosts, CLIs and audit; its page's calls r
   messages, and the welcome's `apps` and `reviewers`, [the link](../reference/link-protocol.md)), kept across restarts (what a
   0.2.0 left in `/data/artifacts.json` is read once and written as `apps.json`). An app is served only while its
   active version is the approved one; a newer version here is a `draft`, an older one `retired`, one the catalogue
-  has not spoken of `unknown`. With the link off (air-gapped) there is no catalogue: the deploy is the approval and
-  the manifest's `roles` decide. `GET /v1/apps` (MCP `apps_list`) lists each app: `{name, title, description,
+  has not spoken of `unknown`. With the link off (air-gapped), or with no [licence](licence.md), there is no
+  catalogue: the deploy is the approval and the manifest's `roles` decide. `GET /v1/apps` (MCP `apps_list`) lists each app: `{name, title, description,
   type, version, active, roles, functions, state, url}`.
 - **Serving** (`GET /apps/{name}/`, `GET /apps/{name}/{path}`): the active version's `src/` (`/` the entry, inside
   its shell when it has one; a `.md` fetched by its path is shelled too, so a document may link to another; any
@@ -75,7 +75,8 @@ same deploy, versions, sandbox, vault, hosts, CLIs and audit; its page's calls r
   (nothing approved yet, or rejected), 403 `E_APP_FORBIDDEN` (the viewer's roles do not open it; the page has a
   sign-out form). A **reviewer** (the org's admin, or a member of a reviewer group) opens any app, any version
   (`?version=N`, to review a draft), whatever its roles.
-- **The viewer's sign-in** (`rrotord/browser.py`, a hosted or self-hosted rrotor with the link on): a page asked
+- **The viewer's sign-in** (`rrotord/browser.py`, a hosted or self-hosted rrotor with the link on and a
+  [licence](licence.md); without one `/auth/start` answers 403 `E_LICENSE_REQUIRED`): a page asked
   for with no session is sent (302) to `/auth/start?next=…`, which sends the browser to the Glyphh server's
   `/oauth/authorize` with PKCE (rrotor registered itself once as a public client at `POST /oauth/register`, its id
   in `/data/oauth-client.json`; the sign-in in flight in the `rrotor_signin` cookie, signed with a secret in

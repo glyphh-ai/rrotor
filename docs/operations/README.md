@@ -20,7 +20,7 @@ Running a rrotor of your own.
 
 A self-hosted rrotor is the published image in `self` mode on its owner's machine, cluster or cloud, one rrotor per
 volume, on HTTP `:7777` behind whatever ends TLS. It needs `RROTOR_PUBLIC_HOST`, the one exact host it answers at,
-and nothing else: no licence key, no registration and no server. Its callers use runtime keys
+and nothing else: no licence key (one only adds Glyphh's own services, [the licence](../concepts/licence.md)), no registration and no server. Its callers use runtime keys
 (`RROTOR_KEYS_SHA256`), and it is gated as [the API](../reference/rest-api.md) says. The packages (Docker Compose, the Helm chart, the
 Terraform modules), the environment, the container's privileges, the outbound connections, backups and upgrades are
 in [`self-hosting/`](../self-hosting/README.md). A setting missing or malformed stops it at start with `E_CONFIG`,

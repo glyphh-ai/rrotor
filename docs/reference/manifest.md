@@ -41,6 +41,7 @@
 | `connectors` | Accepted and kept; nothing uses them yet ([Not built yet](../not-built-yet.md)) |
 | `contract` | Optional: what the program is and what it reads and makes, for discovery ([below](#contract)). Not for a CLI |
 | `datasets` | Optional: its DuckDB tables, said ([below](#datasets)). Needs `"duck": "write"`. Not for a CLI |
+| `connections` | Outside tool servers its functions call with `ctx.connection(name)`, by snake-case name ([connections](../concepts/connections.md)): `{"mcp": "https://host/path", "tools": [...]}` (the org's own MCP server; its credential is the secret `CONNECTION_<NAME>`, optional; its host joins the egress allowlist) or `{"app": "<app>", "tools": [...]}` (Glyphh-managed: needs a [licence](../concepts/licence.md)). `tools` is the scope, none: nothing. Every call runs on a cluster's head, which keeps the vault. Not for a CLI |
 
 A function may also say `outputs`: a JSON Schema of its Result's data. It is checked to be a JSON Schema at deploy and
 shown by `programs_list`; a Result is not checked against it.

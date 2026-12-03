@@ -53,6 +53,21 @@ has a git tag yet. rrotor is a research project and is before 1.0: a minor versi
 - **Freshness said**: a publication's facts gain `inputs_stale` (inputs older than their own `freshness`), and
   `datasets_find` and `catalog_show` answer `fresh: true|false|null`.
 - **The SDK's harness**: `Harness(calls=...)` and `h.call_calls`; `FakeAda.approvals`.
+- **Connections** ([docs](docs/concepts/connections.md)): a manifest's `connections` names the outside tool servers
+  a program calls with `ctx.connection(name).call(tool, arguments)`, made by rrotord, never from the sandbox.
+  `{"mcp": "https://...", "tools": [...]}` is the org's own MCP server (free; its credential is the secret
+  `CONNECTION_<NAME>`, optional; its host joins the egress allowlist; private addresses only with
+  `RROTOR_CONNECTIONS_PRIVATE=on`); `{"app": "<app>", "tools": [...]}` is a Glyphh-managed one, asked of
+  `RROTOR_SERVER` (`POST /v1/connections/call`, `POST /v1/connections/tools`) with the licence key. `tools` is the
+  scope (`E_CONNECTION_TOOL`); an unnamed connection is `E_CONNECTION_UNDECLARED`. Each call is an audit event
+  `connection.call` (never the arguments) and the run fact `connections_called`. `connections_list`,
+  `connection_test` (MCP; `GET /v1/connections`, `POST /v1/programs/{name}/connections/{connection}/test`);
+  `rrotor.testing.FakeConnection`.
+- **The licence** ([docs](docs/concepts/licence.md)): a Glyphh licence key (`RROTOR_LICENCE` or
+  `GLYPHH_LICENSE_KEY`, `/data/licence.key`, `/etc/rrotor/license.key`, or the link's `welcome`), checked with
+  Glyphh's Ed25519 key, 14 days' grace. It adds only signing in through Glyphh, Glyphh-managed connections and the
+  catalogue review on Glyphh; nothing else is gated. `license_show` (MCP), `GET /v1/licence`, and `licence` in
+  `GET /v1/health` and `GET /v1/cluster`. Audit events `licence.changed`, `licence.bad`.
 - **Publication** ([semantic pipelines](docs/specs/semantic-pipelines.md), phase 2): `ctx.duck.publish(table,
   rows, deleted=, watermark=, uses=, replace=, id=)` publishes one of the manifest's `datasets`: the rows staged a
   batch at a time, then, in one DuckDB transaction of the program's database, checked (`checks` quarantine failing
@@ -82,6 +97,10 @@ has a git tag yet. rrotor is a research project and is before 1.0: a minor versi
 
 ### Changed
 
+- **Signing in through Glyphh needs a licence.** Without one, `/auth/start` and a Glyphh bearer answer
+  `E_LICENSE_REQUIRED`, and the catalogue is not consulted (a deploy is the approval, as with no link); the local
+  token and runtime keys are unchanged. The protected-resource metadata names Glyphh as the authorization server only
+  with a licence. A licence key is read again (0.11.0 read none), and still limits nothing.
 - **One graph.** The data catalog's entries are nodes of the rrotor's graph, of type `dataset`, written by rrotor;
   the access plan keeps its own store. At the first start the entries an earlier release kept beside the plan are
   copied into the graph and left in the old store for one release. A graph write that names rrotor's own types
@@ -200,7 +219,7 @@ was rebuilt with these changes; `0.11.0` is the tag that names them.
 
 - **All licensing.** The licence key (`GLYPHH_LICENSE_KEY`, a key file, the link's `welcome`), the tiers, the node
   and precedent caps, the daily heartbeat and `GET /v1/licence`. A key left in the environment or on `/data` is not
-  read ([docs](docs/concepts/open.md)).
+  read ([docs](docs/concepts/licence.md)).
 - **The built-in program `glyphh_bot`.** A built-in the image no longer carries is removed from a rrotor's volume
   at its next start.
 - `E_ADA_NOT_HERE`: nothing answers 501.

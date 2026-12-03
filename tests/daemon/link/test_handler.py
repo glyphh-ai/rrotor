@@ -14,6 +14,7 @@ import rrotor
 from rrotord.access import Access
 from rrotord.catalogue import Catalogue
 from rrotord.deploy import Deployer, Tools
+from rrotord.licence import Licence
 from rrotord.link import protocol as p
 from rrotord.link.handler import LinkHandler
 from rrotord.programs import Programs
@@ -21,7 +22,18 @@ from rrotord.proxy import EgressProxy
 from rrotord.runner.engine import Runner
 from rrotord.runner.record import Records
 from rrotord.vault import Vault
-from tests.fakes import DONE_PROGRAM, FakeLink, GitRepo, LocalLauncher, install, manifest, ready, token
+from tests.fakes import (
+    DONE_PROGRAM,
+    FakeLink,
+    GitRepo,
+    LocalLauncher,
+    install,
+    keys,
+    licence_key,
+    manifest,
+    ready,
+    token,
+)
 
 WAITS = "from rrotor import Result\n\ndef start(ctx, inputs):\n    return Result.needs_input('day?')\n"
 
@@ -316,6 +328,10 @@ async def test_report_carries_who_published(env):
 async def test_keys_and_the_pause_reach_the_access_store(env, tmp_path):
     await env.handler.on_access(p.Keys(type="keys", hashes=["a" * 64]))  # no store: nothing
     await env.handler.on_welcome(p.Welcome(type="welcome", keys=["a" * 64]))
+    env.handler.licence = Licence(tmp_path / "welcomed", keys=(keys().public_url,), etc=tmp_path / "none")
+    await env.handler.on_welcome(p.Welcome(type="welcome", license_key=licence_key("hosted-small")))
+    assert env.handler.licence.view()["tier"] == "hosted-small"  # the welcome's key, held and kept for a restart
+    assert (tmp_path / "welcomed" / "licence.json").exists()
     env.handler.access = Access(tmp_path / "access")
     await env.handler.on_welcome(p.Welcome(type="welcome", keys=["a" * 64]))
     assert env.handler.access.keys == ["a" * 64]

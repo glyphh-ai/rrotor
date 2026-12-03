@@ -30,6 +30,16 @@ is required, or malformed, stops it at start with `E_CONFIG`, naming the variabl
 | `RROTOR_PLATFORM_ORIGIN` | none | The one web origin whose pages may read this rrotor from a browser (`GET /v1/folders`, `/v1/work`) |
 | `RROTOR_TICKET_PUBLIC_KEYS` | none | The Ed25519 public keys a work ticket may be signed with, comma-separated base64 ([the work routes](work-api.md)) |
 | `RROTOR_RELEASE_PUBLIC_KEY` | none | The key a part's signature is checked with ([parts](../concepts/parts.md)) |
+| `RROTOR_CONNECTIONS_PRIVATE` | `off` | `on`: a program's MCP connections may reach private addresses (a server inside your network). Off, public ones only ([connections](../concepts/connections.md)) |
+
+## The licence (optional)
+
+None is needed: everything that runs is free ([the licence](../concepts/licence.md)).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RROTOR_LICENCE` | none | A Glyphh licence key. It adds signing in through Glyphh, Glyphh-managed connections and the catalogue review on Glyphh. A bad or expired one is logged, never fatal. A key may also be put in `/data/licence.key` or `/etc/rrotor/license.key`, or come with the link's `welcome` |
+| `GLYPHH_LICENSE_KEY` | none | The same, by the name the server's docs use |
 
 ## Calls and triggers
 
@@ -96,8 +106,3 @@ These have working defaults in the image and are rarely changed.
 | `RROTOR_BUILTIN_PARTS` | `/opt/parts-builtin` | The folder of parts installed at boot; the published image carries none |
 | `RROTOR_PUBLIC_DOMAIN` | `glyphh.app` | A hosted machine's domain ([hosted machines](../operations/hosted-machines.md)) |
 | `RROTOR_MACHINE_ID`, `FLY_MACHINE_ID` | none | A hosted machine's id |
-
-## Not read
-
-A licence key (`GLYPHH_LICENSE_KEY`, `RROTOR_LICENCE`) left in the environment by an earlier release is not read:
-[nothing is licensed](../concepts/open.md).
