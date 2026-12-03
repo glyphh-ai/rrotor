@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from rrotord import ada as adas
 from rrotord import apps, clis
 from rrotord import graph as graphs
+from rrotord import licence as licences
 from rrotord import manifest as manifests
 from rrotord import policy as policies
 from rrotord import reason as reasons
@@ -769,7 +770,8 @@ async def secrets_list(s: Services, program: str) -> dict[str, Any]:
     value. A follower asks its head, which keeps them."""
     if forward.follower(s):
         return await forward.relayed(s, "secrets", {"program": program})
-    declared = set(s.programs.get(program).manifest.secrets)
+    manifest = s.programs.get(program).manifest
+    declared = set(manifest.secrets) | set(manifest.connection_secrets())  # with each MCP connection's credential
     held = set(vault(s).names(program))
     listed = [{"name": n, "declared": n in declared, "set": n in held} for n in sorted(declared | held)]
     return {"program": program, "secrets": listed}
@@ -1130,3 +1132,44 @@ def run_id_of(data: dict[str, Any]) -> str:
     if not isinstance(run_id, str) or not run_id:
         raise BadRequest("Send {run_id}.")
     return run_id
+
+
+# Connections (rrotord/connections.py) and the licence (rrotord/licence.py)
+
+
+async def connections_list(s: Services, program: Any = None) -> dict[str, Any]:
+    """Each program's declared connections (or one program's): the kind, the server or app, the tool scope, and
+    whether what it needs is in place (an MCP server's credential, a managed one's licence). Never a secret. The
+    head keeps the vault: a follower refuses."""
+    on_head(s, "Connections are listed")
+    names = [named(program)] if program is not None else s.programs.names()
+    listed: list[dict[str, Any]] = []
+    for name in names:
+        active = s.programs.get(name) if program is not None else s.programs.active(name)
+        if active is not None:
+            listed += s.runner.connections.view(name, active.manifest)
+    return {"connections": listed}
+
+
+async def connection_test(s: Services, program: Any, name: Any) -> dict[str, Any]:
+    """One `tools/list` of a connection's server: the tools it offers, each with whether the scope allows it, so the
+    person can pick the scope. An audit event `connection.test`."""
+    on_head(s, "Connections are tested")
+    program, found = named(program), s.programs.get(named(program)).manifest
+    if not isinstance(name, str) or not name:
+        raise BadRequest("Send {connection}: the connection's name.", code="E_INPUTS")
+    detail = {"program": program, "connection": name}
+    try:
+        tools = await s.runner.connections.offered(program, found, name)
+    except RrotorError as err:
+        if s.audit is not None:
+            s.audit.emit("connection.test", **detail, outcome={"status": "refused", "code": err.code})
+        raise
+    noted(s, "connection.test", **detail, tools=len(tools))
+    connection = found.connections[name]
+    return {**detail, "kind": connection.kind, "scope": list(connection.tools), "tools": tools}
+
+
+async def license_show(s: Services) -> dict[str, Any]:
+    """The licence: none, valid (its tier and expiry), expired or bad. Never the key itself."""
+    return licences.view_of(s.licence)

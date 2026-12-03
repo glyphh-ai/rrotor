@@ -18,6 +18,7 @@ from rrotord.audit import SERVER, Audit, acting
 from rrotord.catalogue import Catalogue
 from rrotord.deploy import Deployer
 from rrotord.errors import RrotorError
+from rrotord.licence import Licence
 from rrotord.link import protocol as p
 from rrotord.link.client import LinkClient
 from rrotord.programs import Programs, Version
@@ -41,6 +42,7 @@ class LinkHandler:
         self.audit = audit
         self.catalogue = catalogue
         self.link: LinkClient | None = None
+        self.licence: Licence | None = None  # the licence the welcome's key is offered to (rrotord/licence.py)
 
     def _audit(self, kind: str, **detail: Any) -> None:
         if self.audit is not None:
@@ -50,7 +52,10 @@ class LinkHandler:
         return self.programs.deployed()
 
     async def on_welcome(self, message: p.Welcome) -> None:
-        """The runtime keys the welcome carries are kept, and its word on the apps."""
+        """The runtime keys the welcome carries are kept, its licence key offered (a bad one is logged, never fatal),
+        and its word on the apps."""
+        if message.license_key is not None and self.licence is not None:
+            self.licence.offer(message.license_key, "welcome")
         if message.keys is not None and self.access is not None:
             self.access.set_keys(message.keys)
         if message.apps is not None and self.catalogue is not None:

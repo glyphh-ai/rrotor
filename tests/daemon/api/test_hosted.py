@@ -16,7 +16,7 @@ from rrotord.access import Access, digest
 from rrotord.api.app import make
 from rrotord.introspect import NOBODY, Identity
 from tests.daemon.api.conftest import Api, services
-from tests.fakes import token
+from tests.fakes import licence, token
 
 MACHINE = "3d8f1a2b3c4d5e"
 HOST = f"{MACHINE}.glyphh.app"
@@ -28,6 +28,7 @@ async def hosted(tmp_path: Path, short_dir: Path) -> AsyncIterator[Api]:
     s = services(tmp_path, short_dir, token())
     s.config = dataclasses.replace(s.config, mode="hosted", machine_id=MACHINE, local_token_sha256=None)
     s.access = Access(s.config.data, (digest(key),))
+    s.licence = licence(s.config.data)  # a Glyphh sign-in needs one
     client: TestClient[web.Request, web.Application] = TestClient(TestServer(make(s)), headers={"Host": HOST})
     await client.start_server()
     yield Api(client, s, key, tmp_path)
@@ -200,6 +201,7 @@ async def self_hosted(tmp_path: Path, short_dir: Path) -> AsyncIterator[Api]:
     s = services(tmp_path, short_dir, token())
     s.config = dataclasses.replace(s.config, mode="self", public_host=SELF_HOST, local_token_sha256=None)
     s.access = Access(s.config.data, (digest(key),))
+    s.licence = licence(s.config.data)
     client: TestClient[web.Request, web.Application] = TestClient(TestServer(make(s)), headers={"Host": SELF_HOST})
     await client.start_server()
     yield Api(client, s, key, tmp_path)

@@ -11,6 +11,8 @@ it is a backup of the rrotor ([backups](../self-hosting/README.md#backups)).
 |---|---|
 | `runtime.json` | The runtime's id and token (0600), when it has them: the link's credentials |
 | `access.json` | The runtime keys' SHA-256s: `RROTOR_KEYS_SHA256` while it holds none, then the link's list |
+| `licence.key` | A Glyphh licence key you put here (optional), read at start and again at most once a minute ([the licence](../concepts/licence.md)) |
+| `licence.json` | The licence key the link's `welcome` sent, kept so a restart without the link keeps it |
 | `link/outbox.json` | The sequence counter and what is not yet acknowledged |
 | `programs/<name>/versions/<commit>/` | A deployed version: `src/` (the checkout), `venv/`, `version.json`; immutable |
 | `programs/<name>/active.json` | Which version is active |

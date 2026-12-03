@@ -191,7 +191,8 @@ DATASET = re.compile(
     r"|file:(?P<file>[a-z][a-z0-9_]{0,62})/(?:files|data)/[A-Za-z0-9._-]{1,128}(?:/[A-Za-z0-9._-]{1,128}){0,15}"
     r"|sqlite:(?P<sqlite>[a-z][a-z0-9_]{0,62})"
     r"|graph:(?P<graph>[a-z][a-z0-9_]{0,62})"
-    r"|ada:(?P<ada>[a-z0-9][a-z0-9_.-]{0,62}))$"
+    r"|ada:(?P<ada>[a-z0-9][a-z0-9_.-]{0,62})"
+    r"|connection:(?P<connection>[a-z][a-z0-9_]{0,52}))$"  # one of the program's own connections, consumed only
 )
 RESERVED_TYPES = frozenset({"program", "dataset", "publication"})  # graph types rrotor alone writes (graph.py)
 DatasetId = Annotated[str, Field(max_length=256)]
@@ -204,7 +205,7 @@ def dataset_kind(name: str) -> tuple[str, str]:
     if found is None or {".", ".."} & set(name.split("/")):
         raise ValueError(
             f"{name!r} is not a dataset's name: duck:<program>/<table>, file:<program>/files/<path>, "
-            "file:<program>/data/<path>, sqlite:<program>, graph:<type> or ada:<model>"
+            "file:<program>/data/<path>, sqlite:<program>, graph:<type>, ada:<model> or connection:<name>"
         )
     kind = next(k for k, v in found.groupdict().items() if v is not None)
     return kind, found[kind] if kind in ("duck", "file", "sqlite") else ""
@@ -551,6 +552,54 @@ class AdaAccess(BaseModel):
         return self
 
 
+# A connection (docs/concepts/connections.md; rrotord/connections.py): an outside tool server rrotor calls for the
+# program, never its sandbox. Its name is snake_case, short enough that CONNECTION_<NAME> is a secret's name.
+CONNECTION = r"^[a-z][a-z0-9_]{0,52}$"
+CONNECTION_SECRET = "CONNECTION_"  # noqa: S105  (a name's prefix, no secret) + the name in capitals: an MCP server's auth header value, in the vault
+TOOL = r"^[A-Za-z0-9_./-]{1,128}$"  # an MCP tool's name
+APP_SLUG = r"^[a-z0-9][a-z0-9_-]{0,99}$"  # a Pipedream app's slug
+MCP_REFUSED = "mcp is the server's https:// address, with no user or password"
+
+
+class Connection(BaseModel):
+    """`{"mcp": "https://host/mcp", "tools": [...]}`, an MCP server the org brings itself, or `{"app": "<slug>",
+    "tools": [...]}`, a Glyphh-managed one; `tools` is what the program may call of it (none: nothing)."""
+
+    model_config = ConfigDict(extra="forbid")
+    mcp: str | None = None
+    app: Annotated[str, Field(pattern=APP_SLUG)] | None = None
+    tools: list[Annotated[str, Field(pattern=TOOL)]] = Field([], max_length=500)
+
+    @model_validator(mode="after")
+    def _kind(self) -> Connection:
+        if (self.mcp is None) == (self.app is None):
+            raise ValueError('a connection is {"mcp": "https://..."} or {"app": "<app>"}, one of them')
+        if self.mcp is not None:
+            parts = urlsplit(self.mcp)
+            try:
+                parts.port  # noqa: B018  (a port that does not read is refused)
+            except ValueError:
+                raise ValueError(MCP_REFUSED) from None
+            host = parts.hostname or ""
+            if parts.scheme != "https" or not HOST.match(host) or host.startswith("*.") or parts.username:
+                raise ValueError(MCP_REFUSED)
+        return self
+
+    @property
+    def kind(self) -> Literal["mcp", "app"]:
+        return "mcp" if self.mcp is not None else "app"
+
+    @property
+    def host(self) -> str | None:
+        """An MCP server's host: added to the program's egress allowlist."""
+        return urlsplit(self.mcp).hostname if self.mcp is not None else None
+
+
+def connection_secret(name: str) -> str:
+    """The secret an MCP connection's credential is kept as: CONNECTION_<NAME>."""
+    return CONNECTION_SECRET + name.upper()
+
+
 class Manifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Annotated[str, Field(pattern=NAME)]
@@ -586,6 +635,16 @@ class Manifest(BaseModel):
     contract: Contract | None = None
     # its DuckDB tables, said: key, columns, and what publication will check (docs/reference/manifest.md, datasets)
     datasets: dict[Annotated[str, Field(pattern=COLUMN)], Dataset] = Field({}, max_length=100)
+    # the outside tool servers rrotor calls for it (rrotord/connections.py), as ctx.connection(name)
+    connections: dict[Annotated[str, Field(pattern=CONNECTION)], Connection] = {}
+
+    def egress(self) -> frozenset[str]:
+        """The hosts its sandbox may reach: its `hosts`, and each MCP connection's."""
+        return frozenset(self.hosts) | {c.host for c in self.connections.values() if c.host is not None}
+
+    def connection_secrets(self) -> dict[str, str]:
+        """Each MCP connection's credential, by the secret it is kept as (optional: none, no auth)."""
+        return {connection_secret(n): n for n, c in self.connections.items() if c.kind == "mcp"}
 
     @field_validator("hosts")
     @classmethod
@@ -663,6 +722,7 @@ class Manifest(BaseModel):
                 ("folders", self.folders),
                 ("contract", self.contract),
                 ("datasets", self.datasets),
+                ("connections", self.connections),
             )
             if value
         ]
@@ -706,6 +766,9 @@ class Manifest(BaseModel):
                     raise ValueError(f"contract.produces: {name} is {owner}'s; a program makes its own stores alone")
                 if side == "produces" and kind == "graph" and name[6:] in RESERVED_TYPES:
                     raise ValueError(f"contract.produces: {name} is rrotor's own type; no program writes it")
+                if kind == "connection":
+                    self._connection_consumed(side, name)
+                    continue
                 reached, fix = {
                     ("produces", "duck"): (self.duck == "write", 'set "duck": "write"'),
                     ("produces", "file"): (True, ""),
@@ -721,6 +784,14 @@ class Manifest(BaseModel):
                 if not reached:
                     raise ValueError(f"contract.{side}: {name} is reached through {kind}: {fix}")
         return self
+
+    def _connection_consumed(self, side: str, name: str) -> None:
+        """`connection:<name>` in a contract: what one of its own connections answers, read, never made; the name is
+        one its `connections` declares (docs/concepts/connections.md)."""
+        if side == "produces":
+            raise ValueError(f"contract.produces: {name} is a connection's; a program consumes it, never produces it")
+        if name.removeprefix("connection:") not in self.connections:
+            raise ValueError(f"contract.consumes: {name} is not among its connections: declare it in connections")
 
     @property
     def ada_access(self) -> Literal["read", "write"] | None:
@@ -748,9 +819,10 @@ class Manifest(BaseModel):
         """A program that keeps state in its data folder (its SQLite database too), which never replicates, or reads
         secrets, which only the head's vault holds, or a CLI (its install, the head's build, and its home never
         replicate), or a program that runs CLIs (which run on the head), or one that names the graph, Ada or
-        DuckDB (the head's alone, as the vault is), or one that calls another program (a call runs on the head):
-        every call to it runs on the head."""
+        DuckDB (the head's alone, as the vault is), or one that calls another program (a call runs on the head), or
+        connections (their credentials in the head's vault): every call to it runs on the head."""
         local = self.graph is not None or self.ada is not None or self.duck is not None or self.calling
+        local = local or bool(self.connections)
         return self.keeps_data or bool(self.secrets) or self.kind == "cli" or bool(self.clis) or local
 
     def writes(self, function: str) -> bool:

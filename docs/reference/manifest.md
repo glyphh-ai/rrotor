@@ -41,6 +41,7 @@
 | `connectors` | Accepted and kept; nothing uses them yet ([Not built yet](../not-built-yet.md)) |
 | `contract` | Optional: what the program is and what it reads and makes, for discovery ([below](#contract)). Not for a CLI |
 | `datasets` | Optional: its DuckDB tables, said ([below](#datasets)). Needs `"duck": "write"`. Not for a CLI |
+| `connections` | Outside tool servers its functions call with `ctx.connection(name)`, by snake-case name ([connections](../concepts/connections.md)): `{"mcp": "https://host/path", "tools": [...]}` (the org's own MCP server; its credential is the secret `CONNECTION_<NAME>`, optional; its host joins the egress allowlist) or `{"app": "<app>", "tools": [...]}` (Glyphh-managed: needs a [licence](../concepts/licence.md)). `tools` is the scope, none: nothing. Every call runs on a cluster's head, which keeps the vault. Not for a CLI |
 
 A function may also say `outputs`: a JSON Schema of its Result's data. It is checked to be a JSON Schema at deploy and
 shown by `programs_list`; a Result is not checked against it.
@@ -92,7 +93,7 @@ define (read from its syntax tree: no program code runs outside the sandbox).
 |---|---|
 | `classifications` | Any of `SOURCE`, `TRANSFORM`, `RESOLVE`, `VALIDATE`, `REASON`, `DECIDE`, `PUBLISH`, `ACT`, `PRESENT`, `COMPOSE`; descriptive, each once |
 | `purpose` | Text, 2,000 characters at most |
-| `consumes`, `produces` | Datasets by their names in [the data catalog](../concepts/data-catalog.md): `duck:<program>/<table>`, `file:<program>/files/<path>`, `file:<program>/data/<path>`, `sqlite:<program>`, `graph:<type>`, `ada:<model>`; 50 each at most |
+| `consumes`, `produces` | Datasets by their names in [the data catalog](../concepts/data-catalog.md): `duck:<program>/<table>`, `file:<program>/files/<path>`, `file:<program>/data/<path>`, `sqlite:<program>`, `graph:<type>`, `ada:<model>`; and in `consumes` only, `connection:<name>`, one of its own `connections` ([connections](../concepts/connections.md#in-a-contract-connectionname)); 50 each at most |
 | `side_effects` | `none`, `internal` or `external`; absent: not said |
 | `idempotent` | `true` or `false`; absent: not said |
 

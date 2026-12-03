@@ -78,7 +78,11 @@ INSTRUCTIONS = (
     'applet: a function whose glyphh.json entry names a page ("ui": "panel.html") is listed as its own tool, '
     "<program>__<function>, and an app's page as <app>__open; calling one runs it and shows its page. In such a "
     "page, window.rrotor.call(function, inputs) runs the program's functions and window.rrotor.result is the "
-    "Result the page is shown for."
+    "Result the page is shown for. A program reaches outside tools through connections rrotor brokers "
+    '(glyphh.json\'s connections, ctx.connection): {"mcp": "https://...", "tools": [...]} is the org\'s own MCP '
+    "server (its credential the secret CONNECTION_<NAME>, set with secrets_form), free; "
+    '{"app": "<app>", "tools": [...]} is Glyphh-managed and needs a licence (license_show). connections_list shows '
+    "them, and connection_test asks a server which tools it offers."
 )
 ADA_READS = ("query", "probabilities", "facts")  # what ada_query reads
 JOB_WAIT = 20.0  # seconds a tool that starts one of Ada's jobs waits for it to end before answering it as it stands
@@ -818,6 +822,49 @@ FILES = {
     "type": "object",
     "additionalProperties": {"anyOf": [{"type": "string"}, _obj({"base64": {"type": "string"}}, ["base64"])]},
 }
+
+
+async def connections_list(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.connections_list(s, args.get("program"))
+
+
+async def connection_test(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.connection_test(s, args.get("program"), args.get("connection"))
+
+
+async def license_show(s: Services, _: dict[str, Any]) -> dict[str, Any]:
+    return await ops.license_show(s)
+
+
+# Connections (rrotord/connections.py) and the licence (rrotord/licence.py)
+CONNECTION_TOOLS = (
+    Tool(
+        "connections_list",
+        "Each program's connections (the outside tool servers it reaches through rrotor, glyphh.json's connections), "
+        "or one program's: the kind (mcp: the org's own MCP server, free; app: Glyphh-managed, needs a licence), the "
+        "server or app, the tools it may call, and whether its credential (secret CONNECTION_<NAME>, set with "
+        "secrets_form, optional) or its licence is in place. Never a secret.",
+        _obj({"program": {"type": "string"}}),
+        connections_list,
+        True,
+    ),
+    Tool(
+        "connection_test",
+        "Ask a connection's server which tools it offers (tools/list): each tool's name, description and whether the "
+        "program's scope allows it, so the person can pick the tools to put in glyphh.json.",
+        _obj({"program": {"type": "string"}, "connection": {"type": "string"}}, ["program", "connection"]),
+        connection_test,
+        True,
+    ),
+    Tool(
+        "license_show",
+        "This runtime's licence: none, valid (its tier and expiry), expired or bad; never the key. Everything local "
+        "is free; a licence adds signing in through Glyphh, Glyphh-managed connections and the catalogue's review.",
+        _obj({}),
+        license_show,
+        True,
+    ),
+)
 TOOLS: tuple[Tool, ...] = (
     Tool(
         "apps_list",
@@ -1176,6 +1223,7 @@ TOOLS: tuple[Tool, ...] = (
     ),
     *GRAPH_TOOLS,
     *ADA_TOOLS,
+    *CONNECTION_TOOLS,
 )
 BY_NAME = {t.name: t for t in TOOLS}
 

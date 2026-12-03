@@ -159,6 +159,28 @@ class CallError(ProgramError):
         self.code = code
 
 
+class ConnectionsError(ProgramError):
+    """`ctx.connection` refused or failed: a connection the manifest does not name (E_CONNECTION_UNDECLARED), a tool
+    outside its scope (E_CONNECTION_TOOL), a Glyphh-managed one on a rrotor with no licence (E_LICENSE_REQUIRED), or
+    a server that could not be reached or refused the call (E_CONNECTION)."""
+
+    def __init__(self, message: str, code: str = "E_CONNECTION") -> None:
+        super().__init__(message)
+        self.code = code
+
+    @classmethod
+    def undeclared(cls, name: str) -> ConnectionsError:
+        return cls(
+            f"The connection {name!r} is not in this program's connections in glyphh.json.", "E_CONNECTION_UNDECLARED"
+        )
+
+    @classmethod
+    def out_of_scope(cls, name: str, tool: str, tools: list[str]) -> ConnectionsError:
+        allowed = ", ".join(tools) or "none"
+        message = f"The connection {name} does not allow the tool {tool!r}: its tools are {allowed}."
+        return cls(message, "E_CONNECTION_TOOL")
+
+
 class NotJson(ProgramError):
     """A checkpoint's value or a Result's data that JSON cannot carry."""
 

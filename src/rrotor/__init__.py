@@ -6,12 +6,14 @@ A program is a module with `load(ctx)`, its functions `fn(ctx, inputs) -> Result
 its sandbox (docs/concepts/programs.md)."""
 
 from rrotor.ada import Ada
+from rrotor.connection import Connection
 from rrotor.ctx import Agent, AgentTurn, CliResult, Ctx, Secrets
 from rrotor.duck import Catalog, Duck
 from rrotor.errors import (
     AdaError,
     CallError,
     CliError,
+    ConnectionsError,
     DatabaseUndeclared,
     DuckError,
     GraphError,
@@ -35,6 +37,8 @@ __all__ = [
     "Catalog",
     "CliError",
     "CliResult",
+    "Connection",
+    "ConnectionsError",
     "Ctx",
     "DatabaseUndeclared",
     "Duck",

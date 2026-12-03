@@ -34,6 +34,7 @@ from rrotord.deploy import Deployer
 from rrotord.drain import Drain
 from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, Unavailable
 from rrotord.introspect import Introspector
+from rrotord.licence import Licence, licensed, require, view_of
 from rrotord.link.credentials import Credentials
 from rrotord.parts import Parts
 from rrotord.programs import Programs, Version
@@ -47,6 +48,7 @@ BODY_MAX = 96 * 1024 * 1024  # a bundle in base64, with room
 ADA_HEADERS = {"Glyphh-Contract": str(adas.CONTRACT), "Glyphh-Ada": adas.VERSION}
 DOWNLOADS = {"zip": "application/zip", "sqlite3": "application/vnd.sqlite3"}  # an export's file, by its ending
 EVENT_HEADER = "Rrotor-Event-Id"  # a hook's event id: the same id twice runs its function once
+SIGN_IN_FREE = "The local token and runtime keys need none."
 
 
 Handler = Callable[[web.Request], Awaitable[web.Response]]
@@ -88,6 +90,7 @@ class Services:
     catalogue: Catalogue | None = None  # the catalogue's word on the apps here (docs/concepts/apps.md)
     browser: Browser | None = None  # public, the link on: a browser's Glyphh sign-in, to open the apps
     reviews: Reviews | None = None  # the changes that wait for the admin (rrotord/reviews.py); opened when asked for
+    licence: Licence | None = None  # the licence held (rrotord/licence.py); none: open-source mode
 
 
 async def body(request: web.Request) -> dict[str, Any]:
@@ -128,8 +131,9 @@ async def audited(s: Services, query: dict[str, Any]) -> dict[str, Any]:
 
 
 def clustered(s: Services) -> dict[str, Any]:
-    """`GET /v1/cluster` and `cluster_status`."""
-    return s.cluster.view() if s.cluster is not None else {"role": "standalone"}
+    """`GET /v1/cluster` and `cluster_status`, with the licence's state."""
+    found = s.cluster.view() if s.cluster is not None else {"role": "standalone"}
+    return {**found, "licence": view_of(s.licence)}
 
 
 def setup(app: web.Application, s: Services) -> None:
@@ -161,6 +165,7 @@ def setup(app: web.Application, s: Services) -> None:
                 **drains.view(s.drain),
                 "approvals": len(s.runner.approvals()),  # this node's
                 "programs": len(s.programs.names()),
+                "licence": view_of(s.licence),
             }
         )
 
@@ -506,10 +511,12 @@ def setup(app: web.Application, s: Services) -> None:
 
     async def auth_start(request: web.Request) -> web.Response:
         assert s.browser is not None  # noqa: S101  (registered only with one)
+        require(s.licence, "Signing in through Glyphh", SIGN_IN_FREE)
         return await s.browser.start(request)
 
     async def auth_callback(request: web.Request) -> web.Response:
         assert s.browser is not None  # noqa: S101
+        require(s.licence, "Signing in through Glyphh", SIGN_IN_FREE)
         return await s.browser.callback(request)
 
     async def auth_logout(request: web.Request) -> web.Response:
@@ -521,7 +528,8 @@ def setup(app: web.Application, s: Services) -> None:
         return web.json_response(
             {
                 "resource": f"{public_url(request, s.config.public_host)}/mcp",
-                "authorization_servers": [s.config.server] if s.config.server else [],
+                # Glyphh signs a client in only with a licence (rrotord/licence.py): none, none is named
+                "authorization_servers": [s.config.server] if s.config.server and licensed(s.licence) else [],
                 "scopes_supported": [SCOPE],
                 "bearer_methods_supported": ["header"],
                 "resource_name": "Glyphh runtime",
@@ -632,3 +640,22 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_get("/v1/audit", audit)
     app.router.add_post("/mcp", mcp.route(s))
     work.setup(app, s)
+    connections(app, s)
+
+
+def connections(app: web.Application, s: Services) -> None:
+    """The connections' routes (rrotord/connections.py) and the licence's (rrotord/licence.py)."""
+
+    async def connections_list(request: web.Request) -> web.Response:
+        return web.json_response(await ops.connections_list(s, request.query.get("program")))
+
+    async def connection_test(request: web.Request) -> web.Response:
+        name, connection = request.match_info["name"], request.match_info["connection"]
+        return web.json_response(await ops.connection_test(s, name, connection))
+
+    async def license_show(_: web.Request) -> web.Response:
+        return web.json_response(await ops.license_show(s))
+
+    app.router.add_get("/v1/connections", connections_list)
+    app.router.add_post("/v1/programs/{name}/connections/{connection}/test", connection_test)
+    app.router.add_get("/v1/licence", license_show)

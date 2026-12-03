@@ -43,6 +43,7 @@ from rrotord.browser import Browser
 from rrotord.config import Config
 from rrotord.errors import Forbidden, RrotorError, Unauthorized
 from rrotord.introspect import NOBODY, Introspector
+from rrotord.licence import HOW
 
 OPEN = frozenset({"/healthz", "/readyz"})
 METADATA = "/.well-known/oauth-protected-resource"
@@ -158,9 +159,13 @@ def gate(
     introspect: Introspector | None = None,
     browser: Browser | None = None,
     runtime_id: Callable[[], str | None] = lambda: None,
+    licensed: Callable[[], bool] = lambda: False,
 ) -> Middleware:
     """The local gate (the local token on loopback) or the hosted one (a runtime key, or a sign-in the Cloud vouches
-    for, at this machine's address), which a self-hosted rrotor uses too. A browser's session (rrotord/browser.py)
+    for, at this machine's address), which a self-hosted rrotor uses too. A sign-in through Glyphh, a browser's
+    session or a bearer the Cloud vouches for, is taken only while a licence is held (`licensed`,
+    rrotord/licence.py); without one a bearer that is no runtime key is refused E_LICENSE_REQUIRED, and the local
+    token and runtime keys work as ever. A browser's session (rrotord/browser.py)
     is taken on the apps' paths only, its access token introspected like a bearer; a page asked for with no
     session is sent to sign in (docs/concepts/apps.md). On the work routes, and only there, both gates also take
     a work ticket signed for this runtime (`runtime_id` says which it is now; rrotord/ticket.py), and a page
@@ -202,7 +207,7 @@ def gate(
 
     async def session_actor(request: web.Request) -> dict[str, Any] | None:
         """The browser's session, introspected: the sign-in's actor, or None (no session, or not live)."""
-        if browser is None or introspect is None:
+        if browser is None or introspect is None or not licensed():
             return None
         session = await browser.session(request)
         if session is None:
@@ -246,7 +251,14 @@ def gate(
             raise challenge(request, False, config.public_host)
         key = next((k for k in map(access.match, spelled(token)) if k is not None), None)
         person = ticketed(request, token) if key is None else None
-        who = NOBODY if key is not None or person is not None or introspect is None else await introspect.who(token)
+        signs_in = key is None and person is None and introspect is not None
+        if signs_in and not licensed():
+            raise Forbidden(
+                "This token is no runtime key, and signing in through Glyphh needs a licence. "
+                f"{HOW} The local token and runtime keys need none.",
+                code="E_LICENSE_REQUIRED",
+            )
+        who = await introspect.who(token) if signs_in and introspect is not None else NOBODY
         if key is None and person is None and not who.active:
             raise challenge(request, True, config.public_host)
         admit(request, {"type": "key", "key_sha256": key} if key is not None else person or who.actor())

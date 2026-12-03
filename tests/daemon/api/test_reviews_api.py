@@ -23,7 +23,7 @@ from tests.daemon.api.conftest import Api, services
 from tests.daemon.api.test_apps import publish_body
 from tests.daemon.api.test_hosted import Vouches
 from tests.daemon.api.test_mcp import rpc, tool
-from tests.fakes import DONE_PROGRAM, GitRepo, install, manifest, token
+from tests.fakes import DONE_PROGRAM, GitRepo, install, licence, manifest, token
 
 HOST = "rrotor.acme.com"
 PIPELINE = """
@@ -66,6 +66,7 @@ async def team(tmp_path: Path, short_dir: Path) -> AsyncIterator[Team]:
     )
     s.access = Access(s.config.data, (digest(admin), digest(member)))
     s.introspect = Vouches(person, sub="dana", role="member")  # type: ignore[assignment]
+    s.licence = licence(s.config.data)  # the member's sign-in through Glyphh needs one
     s.catalogue = Catalogue(s.config.data, linked=False)
     s.audit = Audit(tmp_path / "audit", "n1")
     client: TestClient[web.Request, web.Application] = TestClient(TestServer(make(s)), headers={"Host": HOST})

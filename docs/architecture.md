@@ -179,9 +179,10 @@ titles so that an older link or citation still finds its way. Start at the [inde
 
 [Ada models](concepts/ada.md), and [the Ada SDK against a rrotor](building/ada-sdk.md).
 
-## 9. Nothing is licensed
+## 9. The licence
 
-[Nothing is licensed](concepts/open.md).
+[The licence](concepts/licence.md): nothing that runs is gated; a key adds signing in through Glyphh, Glyphh-managed
+[connections](concepts/connections.md) and the catalogue review on Glyphh.
 
 ## 10. Parts
 

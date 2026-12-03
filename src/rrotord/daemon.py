@@ -29,6 +29,7 @@ from rrotord.browser import Browser
 from rrotord.catalogue import Catalogue
 from rrotord.cluster.node import Cluster
 from rrotord.config import Config
+from rrotord.connections import Connections
 from rrotord.deploy import Deployer
 from rrotord.drain import Drain, warning
 from rrotord.duck import Duck
@@ -38,6 +39,7 @@ from rrotord.graph import Graph
 from rrotord.guard import Guard
 from rrotord.introspect import Introspector
 from rrotord.keys import public_key
+from rrotord.licence import Licence
 from rrotord.link import protocol as p
 from rrotord.link.client import LinkClient
 from rrotord.link.credentials import Credentials
@@ -82,6 +84,7 @@ class Daemon:
     triggers: Triggers = field(init=False)
     catalogue: Catalogue = field(init=False)
     browser: Browser | None = field(init=False)
+    licence: Licence = field(init=False)
     session: aiohttp.ClientSession | None = None
 
     def __post_init__(self) -> None:
@@ -128,7 +131,11 @@ class Daemon:
         self.aggregate = Aggregate(self.audit, self.gathered, self.cluster)
         self.aggregate.drain = self.drain
         self.cluster.on_telemetry = self.aggregate.received
-        self.catalogue = Catalogue(c.data, linked=c.link)
+        self.licence = licence = Licence(c.data, c.licence)  # none, or a key: nothing stops without one
+        licence.on_event = lambda kind, detail: self.audit.emit(kind, who=SERVER, **detail)
+        vault = Vault(c.data)
+        connections = Connections(vault, licence, c.server, private=c.connections_private, version=VERSION)
+        self.catalogue = Catalogue(c.data, linked=c.link, licensed=lambda: licence.licensed)
         self.handler = handler = LinkHandler(
             programs,
             None,  # type: ignore[arg-type]
@@ -156,7 +163,8 @@ class Daemon:
             telemetry=self.drain.telemetry if self.drain is not None else None,
             node=lambda: c.node_id if self.cluster.member else None,
             readonly=lambda: self.cluster.role == "follower",
-            vault=Vault(c.data),
+            vault=vault,
+            connections=connections,
             graph=graph,
             ada=Ada(c.data),
             address=c.address,
@@ -193,6 +201,7 @@ class Daemon:
         )
         self.cluster.deposed = self._deposed
         handler.runner = self.runner
+        handler.licence = licence
         self.link = LinkClient(
             url=c.link_url,
             version=VERSION,
@@ -318,6 +327,7 @@ class Daemon:
             self.scheduler,
             self.catalogue,
             self.browser,
+            licence=self.licence,
         )
 
     def install_builtin(self) -> list[str]:

@@ -24,7 +24,7 @@ from rrotord.link.credentials import digest
 from rrotord.runner.launch import SandboxLauncher
 from rrotord.runner.record import Run
 from rrotord.sandbox.probe import Layers
-from tests.fakes import LocalLauncher, keys, part_archive, ready
+from tests.fakes import LocalLauncher, keys, licence_key, part_archive, ready
 
 
 def config(tmp_path: Path, short_dir: Path, server: str = "http://127.0.0.1:1") -> Config:
@@ -351,7 +351,12 @@ async def test_a_self_hosted_daemon_links_and_introspects_unless_its_link_is_off
     assert on.link.configured and on.link.state == "no_token" and on.services().introspect is not None
     browser, catalogue = on.services().browser, on.services().catalogue
     assert browser is not None and browser.address == "https://rrotor.acme.com"
-    assert catalogue is not None and catalogue.linked
+    assert catalogue is not None and not catalogue.linked  # no licence: the catalogue's review is not in force
+    on.licence.keys = (keys().public_url,)  # the tests' key in place of Glyphh's
+    on.licence.offer(licence_key(), "welcome")
+    assert catalogue.linked and on.services().licence is on.licence and on.handler.licence is on.licence
+    events = [e for e in on.audit.query({})["events"] if e["kind"] == "licence.changed"]
+    assert events and events[0]["tier"] == "team"
     assert browser.redirect_uri == "https://rrotor.acme.com/auth/callback" and on.handler.catalogue is on.catalogue
     assert self_daemon(tmp_path / "off2", short_dir, link=False).services().browser is None
     assert Daemon(config(tmp_path, short_dir), ready()).services().browser is None  # local: no sign-in to make

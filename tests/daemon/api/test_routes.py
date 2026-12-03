@@ -208,5 +208,7 @@ async def test_a_call_carries_clearance_and_refuses_one_out_of_range(api):
 async def test_a_node_with_no_cluster_is_ready_and_standalone(api):
     res = await api.client.get("/readyz")
     assert (res.status, await res.json()) == (200, {"ready": True})
-    assert await send(api, "GET", "/v1/cluster") == (200, {"role": "standalone"})
+    none = {"state": "none", "licensed": False, "refused": []}
+    assert await send(api, "GET", "/v1/cluster") == (200, {"role": "standalone", "licence": none})
+    assert (await send(api, "GET", "/v1/health"))[1]["licence"] == none
     assert (await send(api, "GET", "/v1/health"))[1]["cluster"] == {"role": "standalone"}

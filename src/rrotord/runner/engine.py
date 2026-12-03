@@ -35,6 +35,11 @@ what the access plan refused it, the hosts its sandbox reached for) is checked a
 (rrotord/rules.py): facts that break them are an audit event `rules.broken` and a line in the run's log. The run's
 Result is not changed.
 
+A program whose manifest names connections calls their tools through `ctx.connection` (`connection`, answered
+`connection_result`; rrotord/connections.py): rrotor makes the call, never the sandbox, each one an audit event
+`connection.call` (the program, the connection, the tool and the outcome, never the arguments) and counted among the
+run's facts (`connections_called`). An MCP connection's host is in its sandbox's egress allowlist beside `hosts`.
+
 A CLI (`"kind": "cli"`, rrotord/clis.py) runs the same way, one command per run (`cli_run`): its arguments checked
 against `allow` first (E_CLI_DENIED, never a run), a run that waits for the person's approval when `approvals` names
 them (resumed by a continue like a program's), then the worker runs the command in the sandbox with the CLI's install,
@@ -67,11 +72,12 @@ from rrotord import duck as ducks
 from rrotord import log as logs
 from rrotord.ada import Ada
 from rrotord.audit import Audit, current
+from rrotord.connections import Connections
 from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, RrotorError, Unavailable
 from rrotord.folders import Folders
 from rrotord.graph import WRITES, Graph
 from rrotord.guard import Guard
-from rrotord.manifest import OWN_ADDRESS, check_inputs
+from rrotord.manifest import OWN_ADDRESS, Manifest, check_inputs
 from rrotord.otel import Telemetry
 from rrotord.parts import KNOWN, Parts
 from rrotord.policy import Principal
@@ -172,10 +178,14 @@ class Runner:
         call_depth: int = CALL_DEPTH,
         call_runs: int = CALL_RUNS,
         call_seconds: float = CALL_SECONDS,
+        connections: Connections | None = None,
     ) -> None:
         self.call_depth, self.call_runs, self.call_seconds = call_depth, call_runs, call_seconds
         self.spent: dict[str, int] = {}  # each chain's children so far, by the chain's id (its budget of runs)
         self.triggers: Triggers | None = None  # the queue of events a run's end, a publication or a write adds to
+        # what calls the programs' connections (rrotord/connections.py); none given: MCP ones only, with no licence
+        self.connections = connections or Connections(vault, None)
+        self.connecting: dict[str, set[asyncio.Task[dict[str, Any]]]] = {}  # each run's connection calls in flight
         self.ada = ada  # the Ada models this rrotor keeps (rrotord/ada.py); none: it keeps none
         # the door every access to data passes (rrotord/guard.py): the catalog, the access plan, DuckDB; none: no
         # plan is kept, and no DuckDB
@@ -600,6 +610,7 @@ class Runner:
         worker = self.workers.get(run_id)
         if self.guard is not None and self.guard.ducks is not None:
             self.guard.ducks.interrupt(run_id)  # its DuckDB statement in flight stops, uncommitted (rrotord/duck.py)
+        self._stop_connections(run_id)  # and its connection calls in flight
         if run.status == "running" and worker is not None:
             await worker.send("cancel")  # the call in progress answers `cancelled`, then ends
         async with self._lock(run_id):
@@ -703,7 +714,7 @@ class Runner:
             self.hidden[run.id] = hidden
         if self.guard is not None and "sqlite" in manifest.databases:  # its database, in the catalog as it is now
             self.guard.sqlite(run.program, self.programs.data(run.program) / "db.sqlite3")
-        hosts = frozenset(manifest.hosts)
+        hosts = manifest.egress()  # its hosts, and each MCP connection's
         socket = await self.proxy.open(run.id, hosts, lambda e: self.records.log(run.id, e)) if hosts else None
         given = tuple((g.path, g.write) for g in shared)
         mounts = dataclasses.replace(self._mounts(run.program, found, socket), folders=given)
@@ -726,8 +737,50 @@ class Runner:
             graph=manifest.graph,
             ada=manifest.ada_access,
             duck=manifest.duck,
+            connections={n: {"kind": c.kind, "tools": c.tools} for n, c in manifest.connections.items()},
             **self.launcher.paths(mounts),
         )
+
+    async def program_connection(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.connection: one tool of a connection its manifest names, called by rrotor
+        (rrotord/connections.py). Counted among the run's facts, noted in its log and an audit event `connection.call`
+        with the program, the connection, the tool and the outcome, never the arguments. Answers a Result: `done`
+        with the tool's result."""
+        name, tool = str(ask.get("connection") or ""), ask.get("tool")
+        self._count(run, "connections_called")
+        detail = {"connection": name, "tool": tool if isinstance(tool, str) else None}
+        try:
+            manifest = self.programs.get(run.program, run.version).manifest
+            self._on_head(run, "A connection call")  # its credential is the head's vault's
+            data = await self._connection_call(run, manifest, name, tool, ask.get("arguments"))
+        except RrotorError as err:
+            self._audit("connection.call", **about(run), **detail, outcome={"status": "refused", "code": err.code})
+            self.records.log(run.id, {"event": "connection", **detail, "code": err.code})
+            return failed("connection", err.code, err.message)
+        status = "failed" if data["isError"] else "done"
+        self._audit("connection.call", **about(run), **detail, outcome={"status": status, "code": None})
+        self.records.log(run.id, {"event": "connection", **detail, "is_error": data["isError"]})
+        return {"status": "done", "data": data}
+
+    async def _connection_call(self, run: Run, manifest: Manifest, name: str, tool: Any, arguments: Any) -> Any:
+        """The call itself, kept as the run's while in flight, so a cancel or the run's end stops it: refused
+        E_CANCELLED, its answer never given."""
+        task = asyncio.ensure_future(self.connections.call(run.program, manifest, name, tool, arguments, run.id))
+        self.connecting.setdefault(run.id, set()).add(task)
+        try:
+            return await task
+        except asyncio.CancelledError:
+            me = asyncio.current_task()
+            assert me is not None  # noqa: S101  (a coroutine the runner awaits runs in a task)
+            if me.cancelling():
+                raise  # this coroutine's own cancellation, not the run's
+            raise Conflict("The run was cancelled: this connection call stopped.", code="E_CANCELLED") from None
+        finally:
+            self.connecting.get(run.id, set()).discard(task)
+
+    def _stop_connections(self, run_id: str) -> None:
+        for task in self.connecting.pop(run_id, set()):
+            task.cancel()
 
     def _cli_patterns(self, name: str) -> dict[str, Any] | None:
         """What a program's ctx.cli and ctx.agent check first of a CLI it names: its allow and approval patterns, and
@@ -1115,6 +1168,7 @@ class Runner:
                     lambda ask: self.program_ada(run, ask),
                     lambda ask: self.program_duck(run, ask),
                     lambda ask: self.program_catalog(run, ask),
+                    lambda ask: self.program_connection(run, ask),
                 )
         except OSError as err:
             await self.proxy.close(run.id)
@@ -1189,6 +1243,7 @@ class Runner:
         await self._end_children(run)
         if self.guard is not None and self.guard.ducks is not None:  # what it has in flight, and stages left
             self.guard.ducks.release(run.id)
+        self._stop_connections(run.id)
         self.spent.pop(run.id, None)  # a chain that began here: its budget with it
         if (self.records.folder(run.id) / WORK).is_dir():  # a CLI's run: only it has a working folder
             result = self._cli_ended(run, result, hidden or [])
@@ -1343,6 +1398,7 @@ class Runner:
         for worker in list(self.workers.values()):
             await worker.stop(grace=1)
         self.workers.clear()
+        await self.connections.close()
         if self.graph is not None:
             self.graph.close()
         if self.ada is not None:
