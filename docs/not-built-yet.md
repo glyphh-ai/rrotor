@@ -4,6 +4,9 @@
 
 What is decided but not built. Its build specs are in [`specs/`](specs/), and nowhere else.
 
+- **Semantic pipelines** ([`specs/semantic-pipelines.md`](specs/semantic-pipelines.md)): program contracts,
+  programs and datasets in the one graph, publication with a journal, watermarks, lineage, `ctx.call`, event
+  triggers, and the customer intelligence reference.
 - **Database parts:** Postgres with pgvector, MongoDB and Neo4j for a program's `databases` (a run of a program
   that declares one fails `E_PART_MISSING`; `ctx.db` is SQLite, built).
 - **The graph, further** ([the graph](concepts/graph.md)): search by meaning (embeddings: it is by words, BM25, today); the
