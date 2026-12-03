@@ -868,9 +868,15 @@ class Runner:
                 raise Unavailable("This rrotor keeps no DuckDB.", code="E_DUCK")
             if agent is not None and agent not in manifest.clis:
                 raise Forbidden(f"{run.program} does not name the CLI {agent} in its clis.", code="E_CLI_UNDECLARED")
-            data = await self.guard.duck(self._who(run, agent), run.program, op, ask)
+            data = await self.guard.duck(self._who(run, agent), run.program, op, ask, manifest.datasets, run.id)
         except RrotorError as err:
+            if isinstance(err.detail.get("publication"), dict):
+                self._published(run, err.detail["publication"])
             return self._refused(run, "duck", err)
+        if op == "publish":
+            if ask.get("final"):
+                self._published(run, data)
+            return {"status": "done", "data": data}
         if write:
             detail = {"op": op, **{k: v for k, v in data.items() if k in ("table", "statements", "rows")}}
             self.records.log(run.id, {"event": "duck", **detail})
@@ -882,6 +888,26 @@ class Runner:
             self.records.log(run.id, {"event": "agent_data", "agent": agent, "datasets": fed})
             self._audit("agent.data", **about(run), agent=agent, datasets=fed, outcome={"status": "done", "code": None})
         return {"status": "done", "data": data}
+
+    def _published(self, run: Run, done: dict[str, Any]) -> None:
+        """A publication's end, noted: a line in the run's log, audit events (`duck.publish`, `duck.quarantine` when
+        rows were quarantined, `duck.publish_refused`) with its counts and never its rows, and the run's facts."""
+        said = ("table", "verdict", "rows_in", "merged", "quarantined", "deleted", "repeated")
+        detail = {k: done.get(k) for k in said}  # the run's own version is the program's: the dataset's is apart
+        detail.update(publication=done.get("id"), seq=done.get("seq"), dataset_version=done.get("version"))
+        self.records.log(run.id, {"event": "publish", **detail})
+        if done.get("repeated"):
+            return
+        if done["verdict"] == "refused":
+            self._count(run, "publications_refused")
+            refusal = {"status": "refused", "code": done["refusal"]["code"]}
+            self._audit("duck.publish_refused", **about(run), **detail, refusal=done["refusal"], outcome=refusal)
+            return
+        self._count(run, "publications")
+        self._count(run, "rows_quarantined", done["quarantined"])
+        self._audit("duck.publish", **about(run), **detail, outcome={"status": "done", "code": None})
+        if done["quarantined"]:
+            self._audit("duck.quarantine", **about(run), **detail, outcome={"status": "done", "code": None})
 
     async def program_catalog(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
         """A program's ctx.catalog: the data catalog, read. Answers a Result: `done` with what it holds."""

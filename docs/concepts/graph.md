@@ -71,10 +71,12 @@ rrotor writes some nodes and edges itself, as `source: "rrotor"`, and refuses th
 |---|---|
 | `dataset/<name>` | Each entry of [the data catalog](data-catalog.md), keyed by the dataset's name (`dataset/duck:billing/subscriptions`), the entry in its props. A dataset a contract names before it is made is an empty node |
 | `program/<name>` | Each program, CLI and app with an active version: its `kind`, `description`, `version`, `functions`, `datasets` and `contract` ([the manifest](../reference/manifest.md#contract)) in its props; its description, its contract's purpose and classifications, and its functions' descriptions in its text. Written when a version is made active (a deploy, a review approved, a restore, a built-in at boot, and once at the first start for each program deployed before); gone, with its edges, when its last version is removed |
-| `produces`, `consumes` | From a program node to each dataset node its contract names; replaced whole when a new version is made active |
+| `produces`, `consumes` | From a program node to each dataset node its contract names; replaced whole when a new version is made active. A `produces` a publication wrote (props `{published: true}`) stays whatever the contract says |
+| `publication/<program>/<seq>` | Each [publication](duck.md#publication), refused ones too: the journal's row in its props (`dataset`, `version`, `verdict`, counts, `inputs`, `run`, `at`, …), with a `produces` edge to its dataset when it was not refused |
+| `derives_from` | From a published dataset to each dataset its publications named in `uses`, with the publication and the input's version in its props: [lineage](data-catalog.md#lineage) walks it |
 
-The relations `derives_from`, `calls`, `validates`, `presents` and `supersedes`, and the type `publication`, are
-reserved for what is not built yet ([semantic pipelines](../specs/semantic-pipelines.md)). A write through `ctx.graph`
+The relations `calls`, `validates`, `presents` and `supersedes` are reserved for what is not built yet
+([semantic pipelines](../specs/semantic-pipelines.md)). A write through `ctx.graph`
 or the API (`upsert` or `delete`) that names a reserved type, at a node or an edge's end, or a reserved relation is
 refused whole, 403 `E_GRAPH_RESERVED`.
 

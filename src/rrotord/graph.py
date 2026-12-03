@@ -58,7 +58,7 @@ WRITES = frozenset({"upsert", "delete"})
 OPS = WRITES | {"search", "node", "nodes", "neighbours", "schema", "reason"}
 RULESET = "ruleset"  # the type of a node whose props hold `vars` and `rules` (rrotord/reason.py)
 # What rrotor alone writes (docs/concepts/graph.md, rrotor's own nodes): the programs, the datasets and their links
-PROGRAM, DATASET = "program", "dataset"
+PROGRAM, DATASET, PUBLICATION = "program", "dataset", "publication"
 RESERVED_RELS = frozenset({"produces", "consumes", "derives_from", "calls", "validates", "presents", "supersedes"})
 
 SCHEMA = """

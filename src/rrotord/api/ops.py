@@ -527,6 +527,14 @@ async def datasets_find(s: Services, data: dict[str, Any]) -> dict[str, Any]:
     return await catalog(s, "find", said)
 
 
+async def lineage(s: Services, data: dict[str, Any]) -> dict[str, Any]:
+    """A dataset's lineage (docs/specs/semantic-pipelines.md, D3, D12): `{dataset, direction: up | down, depth}`,
+    the datasets and programs it comes from or that come of it, by `produces`, `consumes` and `derives_from`, each
+    dataset with its version, freshness, quality and last publications. Metadata, as discovery reads it: no row, no
+    grant. Kept in the head's graph: a follower sends the call."""
+    return await catalog(s, "lineage", data)
+
+
 async def app_publish(s: Services, data: dict[str, Any]) -> dict[str, Any]:
     """An app published from Claude (docs/concepts/apps.md): its files and manifest made a version of
     `"kind": "app"`, not activated while an approved version is active (the catalogue activates the one it approves);

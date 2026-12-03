@@ -120,10 +120,13 @@ without one is a failed run's, or is raised inside a cluster or at start.
 | `E_DUCK_FILE` | 403, 400 | A file that is not a plain file inside the program's own `files/` or data folder (a link, a path that leaves it, one not there), or one named by a caller or an agent; 400 for more than 1,000 files in one call |
 | `E_DUCK_TIMEOUT` | 408 | The statement took more than 60 seconds and was stopped |
 | `E_DUCK_UNDECLARED` | in a program, 409 | `ctx.duck` without `"duck"`; over the API, a program that does not name `duck` |
+| `E_PUBLISH` | 400 | A publication that is misshapen: a table the manifest's `datasets` does not say, a stage id, a batch, rows, a key deleted, `uses`, a `watermark`, a column a publication does not make, a declared type or a check that is not one SQL expression ([publication](../concepts/duck.md#publication)) |
+| `E_PUBLISH_REFUSED` | 422 | The publication's facts break its dataset's `rules`, or the rules are not in the graph or do not read: nothing merged, no watermark moved, a row of the journal with verdict `refused`, the publication in `publication` |
+| `E_SCHEMA_INCOMPATIBLE` | 422 | A publication that removes or retypes a column of the last published ones, without a migration (`evolution` not `additive`, and the manifest's declared columns changed): its `refusal` names the columns and the consumers the graph knows |
 | `E_ACCESS_DENIED` | 403 | The access plan refused a read or a write of a dataset, with `decision` (`rule`: `default-deny`, `classification`, or the grant whose `when` did not hold) ([access control](../concepts/access-control.md)) |
 | `E_ACCESS` | 422, 400, 503 | A plan, a grant, a `check` or a description that does not read; no such catalog or access operation; no data catalog is kept here |
 | `E_ACCESS_VERSION` | 404 | No such version of the access plan |
-| `E_DATASET_MISSING` | 404 | The catalog has no dataset of that name ([the data catalog](../concepts/data-catalog.md)) |
+| `E_DATASET_MISSING` | 404 | The catalog has no dataset of that name ([the data catalog](../concepts/data-catalog.md)); `lineage` of a dataset not in the graph |
 
 In a program each is a `DuckError` with the code (`ctx.catalog.show` answers `None` for `E_DATASET_MISSING`); a
 refusal by the plan of `ctx.graph` or `ctx.ada` is that call's own error (`GraphError`, `AdaError`) with

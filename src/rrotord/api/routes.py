@@ -252,6 +252,11 @@ def setup(app: web.Application, s: Services) -> None:
         programs that produce and consume it (docs/concepts/data-catalog.md, discovery)."""
         return web.json_response(await ops.datasets_find(s, dict(request.query)))
 
+    async def lineage(request: web.Request) -> web.Response:
+        """A dataset's lineage: `?direction=up|down`, `?depth=` (docs/concepts/data-catalog.md, lineage)."""
+        said = {**dict(request.query), "dataset": request.match_info["dataset"]}
+        return web.json_response(await ops.lineage(s, said))
+
     async def catalog_show(request: web.Request) -> web.Response:
         return web.json_response(await ops.catalog(s, "show", {"dataset": request.match_info["dataset"]}))
 
@@ -533,6 +538,7 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_post("/v1/duck/{program}/query", duck_query)
     app.router.add_get("/v1/catalog", catalog_list)
     app.router.add_get("/v1/datasets", datasets_find)
+    app.router.add_get("/v1/lineage/{dataset:.+}", lineage)
     app.router.add_get("/v1/catalog/{dataset:.+}", catalog_show)
     app.router.add_patch("/v1/catalog/{dataset:.+}", catalog_describe)
     app.router.add_get("/v1/access", access_show)

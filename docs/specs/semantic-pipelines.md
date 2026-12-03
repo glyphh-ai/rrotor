@@ -1,7 +1,9 @@
 # Semantic pipelines: data as programs, on the one runtime
 
-**Status: Phase 1 built (contracts, the one graph, discovery: D1, D2, D6's fields, D12 but `lineage`); Phases 2
-to 5 planned, not built (2026-12-03).** This is the Phase 0 assessment, the decisions and the build plan for
+**Status: Phases 1 and 2 built (contracts, the one graph, discovery: D1, D2, D12; publication: D3, D4, D5, D6,
+D7, D8 and `lineage`); Phases 3 to 5 planned, not built (2026-12-03).** Phase 2 as built: the watermark is
+`ctx.duck.watermark(source)`; a dataset's `freshness` is kept, not enforced; tombstoned rows stay visible to
+`query`, and a reader filters `_deleted_at is null`; a refused publication's id may publish again. This is the Phase 0 assessment, the decisions and the build plan for
 native data pipelines: ingest, transform, resolve, validate, publish, on the program runtime rrotor already has. No
 second runtime, no second graph, no ETL engine. Every section below names what exists (with its file) before what
 is added.

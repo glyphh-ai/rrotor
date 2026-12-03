@@ -54,15 +54,21 @@ from typing import Any
 
 import duckdb
 
+from rrotord import publication as publications
 from rrotord.errors import BadRequest, Forbidden, RrotorError
 
 VERSION = duckdb.__version__
 TABLE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 READS = frozenset({"SELECT"})  # a statement's type, as DuckDB's parser names it
 CHANGES = READS | {"INSERT", "UPDATE", "DELETE", "MERGE_INTO", "CREATE", "DROP", "ALTER"}
-WRITES = frozenset({"execute", "load"})
-OPS = WRITES | {"query", "tables"}
+WRITES = frozenset({"execute", "load", "publish"})
+OPS = frozenset({"execute", "load", "query", "tables", "watermark"})  # `do`'s: a publication is `stage` and `publish`
 SECONDS = 60.0  # one call's statements, then interrupted
+PUBLISH_SECONDS = 300.0  # a publication's whole transaction, then interrupted
+STAGE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")  # a publication's id: its stage's name
+STAGE_MAX = 1024 * 1024 * 1024  # bytes one stage holds
+STAGE_HOURS = 24  # a stage left this long (its run gone) is let go when rrotor starts
+BATCHES_MAX = 1_000_000
 ROWS, ROWS_MAX = 1000, 10000  # a query's rows: when it names no limit, and at most
 ANSWER_MAX = 4 * 1024 * 1024  # bytes of a query's rows, as JSON: an answer is one message on a run's channel
 SQL_MAX = 256 * 1024  # characters of one call's SQL
@@ -117,6 +123,8 @@ def table(value: Any) -> str:
     """A table's name, quoted: letters, digits and _, starting with a letter or _."""
     if not isinstance(value, str) or not TABLE.match(value):
         raise refused(f"A table's name is letters, digits and _, at most 63, not starting with a digit ({value!r}).")
+    if value.lower().startswith(publications.OWN):
+        raise denied(f"Tables named {publications.OWN}… are rrotor's own: a publication writes them.")
     return f'"{value}"'
 
 
@@ -138,6 +146,8 @@ def statements(db: duckdb.DuckDBPyConnection, sql: Any, write: bool) -> list[Any
             raise denied(f"A {kind} statement is not run here: tables are read and changed, nothing else.")
         if kind not in READS and not write:
             raise denied(f"A {kind} statement writes: this is a read.", "E_DUCK_READONLY")
+    if write and publications.OWN in sql.lower():  # the journal and the watermarks move with a publication alone
+        raise denied(f"Tables named {publications.OWN}… are rrotor's own: a publication writes them.")
     return found
 
 
@@ -186,9 +196,73 @@ class Duck:
         self._guard = threading.Lock()
         for left in (".in", ".tmp"):  # a call that rrotor's stop cut short left its files behind
             shutil.rmtree(self.folder / left, ignore_errors=True)
+        old = dt.datetime.now(dt.UTC).timestamp() - STAGE_HOURS * 3600
+        for stage in self.folder.glob(".stage/*/*"):  # a stage whose run did not publish it, long gone
+            if stage.stat().st_mtime < old:
+                shutil.rmtree(stage, ignore_errors=True)
 
     def path(self, program: str) -> Path:
         return self.folder / f"{program}.duckdb"
+
+    def programs(self) -> list[str]:
+        """The programs that keep a database here."""
+        return sorted(p.stem for p in self.folder.glob("*.duckdb"))
+
+    def _staged(self, program: str, stage: Any) -> Path:
+        if not isinstance(stage, str) or not STAGE.match(stage):
+            raise refused("stage is a publication's id: letters, digits, _ and -, at most 64.", "E_PUBLISH")
+        return self.folder / ".stage" / program / stage
+
+    def stage(self, program: str, stage: Any, batch: Any, rows: Any, deleted: list[dict[str, Any]]) -> dict[str, Any]:
+        """One batch of a publication's rows (each a dict by column) and the keys it deletes, kept in its stage (files
+        of rrotor's, outside the database) until it is published: a batch sent again replaces itself, so a program
+        that sends its batches again doubles nothing. `{stage, batch, rows, deleted}`."""
+        folder = self._staged(program, stage)
+        if not isinstance(batch, int) or isinstance(batch, bool) or not 0 <= batch < BATCHES_MAX:
+            raise refused(f"batch is a whole number from 0 to {BATCHES_MAX - 1}.", "E_PUBLISH")
+        if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows) or len(rows) > LOAD_MAX:
+            raise refused(f"rows is a list of at most {LOAD_MAX} rows, each a dict by column.", "E_PUBLISH")
+        if len(deleted) > LOAD_MAX:
+            raise refused(f"deleted is a list of at most {LOAD_MAX} keys.", "E_PUBLISH")
+        folder.mkdir(parents=True, exist_ok=True)
+        kept = {name: "\n".join(json.dumps(r) for r in given) for name, given in (("r", rows), ("d", deleted)) if given}
+        held = sum(p.stat().st_size for p in folder.iterdir() if p.name[1:] != f"{batch:07d}.jsonl")
+        if held + sum(len(v.encode()) for v in kept.values()) > STAGE_MAX:
+            raise refused(f"A publication stages at most {STAGE_MAX // 1024**2} MB.", "E_PUBLISH")
+        for name, lines in kept.items():
+            (folder / f"{name}{batch:07d}.jsonl").write_text(lines)
+        return {"stage": stage, "batch": batch, "rows": len(rows), "deleted": len(deleted)}
+
+    def publish(self, program: str, stage: Any, asked: publications.Asked, judge: publications.Judge) -> dict[str, Any]:
+        """A stage published (rrotord/publication.py), in one transaction of the program's database, holding its
+        lock: a row of its journal. The stage is let go after, whatever came of it."""
+        folder = self._staged(program, stage)
+        folder.mkdir(parents=True, exist_ok=True)
+        asked.rows = [str(p) for p in sorted(folder.glob("r*.jsonl"))]
+        asked.deleted = [str(p) for p in sorted(folder.glob("d*.jsonl"))]
+        try:
+            with self._lock(program), self._open(program, True, folder) as db:
+                timer = threading.Timer(PUBLISH_SECONDS, db.interrupt)
+                timer.start()
+                try:
+                    with self._asked():
+                        return publications.publish(db, asked, judge)
+                finally:
+                    timer.cancel()
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def unapplied(self, program: str) -> list[dict[str, Any]]:
+        """A program's journal's rows the graph and the catalog do not hold yet."""
+        if not self.path(program).is_file():
+            return []
+        with self._lock(program), self._open(program, False, None) as db:
+            return publications.unapplied(db)
+
+    def applied(self, program: str, seq: int) -> None:
+        """A row of a program's journal, held by the graph and the catalog: not applied again."""
+        with self._lock(program), self._open(program, True, None) as db:
+            publications.applied(db, seq)
 
     def _lock(self, program: str) -> threading.Lock:
         with self._guard:
@@ -357,9 +431,12 @@ class Duck:
         return {"table": name, "rows": len(rows)}
 
     def tables(self, db: duckdb.DuckDBPyConnection) -> dict[str, Any]:
-        """What the database holds: `{tables: [{name, kind, rows, columns: [{name, type}]}]}`."""
+        """What the database holds: `{tables: [{name, kind, rows, columns: [{name, type}]}]}`. rrotor's own (the
+        publications' journal, the watermarks) are not among them."""
         found = db.execute(
-            "select table_name, table_type from information_schema.tables where table_schema = 'main' order by 1"
+            "select table_name, table_type from information_schema.tables where table_schema = 'main' "
+            "and not starts_with(lower(table_name), ?) order by 1",
+            [publications.OWN],
         ).fetchall()
         out = []
         for name, kind in found:
@@ -378,6 +455,13 @@ class Duck:
                 }
             )
         return {"tables": out}
+
+    @staticmethod
+    def watermark(db: duckdb.DuckDBPyConnection, source: Any) -> dict[str, Any]:
+        """A source's watermark, durable: `{source, value}` (None until a publication moves it)."""
+        if not isinstance(source, str) or not source or len(source) > 256:
+            raise refused("source names a watermark: text of 1 to 256 characters.", "E_PUBLISH")
+        return {"source": source, "value": publications.watermark(db, source)}
 
     def columns(self, program: str, name: str) -> list[dict[str, str]]:
         """A kept table's columns, `[{name, type}]`: none when there is no such table."""
@@ -432,6 +516,8 @@ class Duck:
         write, shared = op in WRITES, shared or {}
         if write and (not own or alone):
             raise denied("A program's tables are written by the program alone.", "E_DUCK_READONLY")
+        if op == "watermark" and (not own or alone):
+            raise denied("A program's watermarks are its own to read.")
         into = self.folder / ".in" / program / uuid.uuid4().hex  # this call's own folder
         owners = sorted({program, *(one["owner"] for one in shared.values())})  # in one order: no two calls wait
         with contextlib.ExitStack() as held:
@@ -453,6 +539,8 @@ class Duck:
                             return self.execute(db, a.get("sql"), params)
                         if op == "load":
                             return self.load(db, a.get("table"), a.get("rows"), a.get("replace"), into)
+                        if op == "watermark":
+                            return self.watermark(db, a.get("source"))
                         return self.tables(db)
                     finally:
                         timer.cancel()

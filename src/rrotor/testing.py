@@ -14,7 +14,8 @@ h = Harness(program, tmp_path, approvals={"start": {"write"}}, http=FakeHttp({"h
 # Ada (ctx.ada): ada=FakeAda("write", models={"tickets": spec}) (or "read"); ctx.ada.decide answers what
 #   h.ada.decided says (no kernel runs in tests); h.ada.cases["tickets"] holds what the program recorded
 # DuckDB (ctx.duck): duck=FakeDuck("write") (or "read"), a real DuckDB in memory where duckdb is installed (else
-#   h.duck.answers says what a call answers); h.duck.shared["duck:billing/subs"] = rows is what `use` reads
+#   h.duck.answers says what a call answers); h.duck.shared["duck:billing/subs"] = rows is what `use` reads;
+#   FakeDuck("write", keys={"customers": ["id"]}) publishes (ctx.duck.publish): h.duck.published, h.duck.watermarks
 # the data catalog (ctx.catalog): catalog=FakeCatalog([{"name": "duck:billing/subs", "kind": "duck", ...}])
 # the machine's folders the run is given (ctx.folders): folders=[{"path": str(tmp_path / "docs"), "access": "read"}]
 r = h.call("start", {"day": "2026-10-14"})   # Result needs_approval
@@ -424,13 +425,28 @@ class FakeDuck:
     The kinds of statement rrotor runs are held to here; its limits, and the access plan (an agent here still reads
     the program's own tables), are not. Where `duckdb` is not installed, each call answers what `answers` says of
     it (`{"duck": <operation>, ...}`), and fails E_DUCK when the test set none. `access` is the manifest's `duck`:
-    "write", "read" or None."""
+    "write", "read" or None.
 
-    def __init__(self, access: str | None = "write", files: Path | None = None, data: Path | None = None) -> None:
+    A publication (`ctx.duck.publish`) needs the table's key in `keys` ({table: [columns]}, as glyphh.json's
+    `datasets` says it): its rows are merged by it (a key's last row wins), its deleted keys marked `_deleted_at`,
+    its watermarks kept (`watermarks`), each one listed in `published`, and an id published again answers the same
+    publication. rrotor's checks, rules, quarantine and schema comparison are not run here."""
+
+    def __init__(
+        self,
+        access: str | None = "write",
+        files: Path | None = None,
+        data: Path | None = None,
+        keys: Mapping[str, list[str]] | None = None,
+    ) -> None:
         self.access, self.files, self.data = access, files, data
+        self.keys: dict[str, list[str]] = {k: list(v) for k, v in (keys or {}).items()}
         self.shared: dict[str, list[dict[str, Any]]] = {}
         self.asked_as: list[tuple[str, str]] = []
         self.answers: Callable[[dict[str, Any]], Any] | None = None
+        self.watermarks: dict[str, Any] = {}
+        self.published: list[dict[str, Any]] = []
+        self._stages: dict[str, dict[int, dict[str, list[Any]]]] = {}
         self._db: Any = None  # opened on first use
 
     def ask(self, ask: dict[str, Any]) -> dict[str, Any]:
@@ -549,6 +565,69 @@ class FakeDuck:
                 }
             )
         return {"tables": out}
+
+    def _watermark(self, ask: dict[str, Any]) -> dict[str, Any]:
+        return {"source": ask["source"], "value": self.watermarks.get(ask["source"])}
+
+    def _publish(self, ask: dict[str, Any]) -> dict[str, Any]:
+        """A publication as rrotor's is, merged by the key `keys` says: a batch staged, then, with `final`, all."""
+        table, stage = str(ask["table"]), str(ask["stage"])
+        key = self.keys.get(table)
+        if key is None:
+            raise _Refused(
+                "E_PUBLISH", f"{table} is not one of this program's datasets: say its key in FakeDuck(keys=)."
+            )
+        if not ask.get("final"):
+            batch = {"rows": list(ask.get("rows") or []), "deleted": list(ask.get("deleted") or [])}
+            self._stages.setdefault(stage, {})[int(ask["batch"])] = batch
+            return {"stage": stage, "batch": ask["batch"], "rows": len(batch["rows"]), "deleted": len(batch["deleted"])}
+        staged = self._stages.pop(stage, {})
+        seen = next((p for p in self.published if (p["id"], p["table"]) == (stage, table)), None)
+        if seen is not None:
+            return {**seen, "repeated": True}
+        rows = {tuple(r.get(k) for k in key): r for n in sorted(staged) for r in staged[n]["rows"]}
+        gone = [g for n in sorted(staged) for g in staged[n]["deleted"]]
+        held = "select 1 from information_schema.tables where table_schema = 'main' and table_name = ?"
+        there, quoted = self._db.execute(held, [table]).fetchone(), _quoted(table)
+        if rows:
+            self._rows("create or replace temp table _rrotor_staged as", list(rows.values()))
+            if not there:
+                made = f"create table {quoted} as select *, null::timestamptz as _deleted_at from _rrotor_staged"  # noqa: S608
+                self._db.execute(made)
+            else:
+                matched = " and ".join(f"s.{_quoted(k)} = {quoted}.{_quoted(k)}" for k in key)
+                kept = f"exists (select 1 from _rrotor_staged s where {matched})"  # noqa: S608
+                self._db.execute(f"delete from {quoted} where {'true' if ask.get('replace') else kept}")  # noqa: S608
+                self._db.execute(f"insert into {quoted} by name select * from _rrotor_staged")  # noqa: S608
+        deleted = 0
+        for one in gone if rows or there else []:
+            values = (
+                one if isinstance(one, dict) else dict(zip(key, one if isinstance(one, list) else [one], strict=False))
+            )
+            where = " and ".join(f"{_quoted(k)} = ?" for k in key)
+            marked = self._db.execute(
+                f"update {quoted} set _deleted_at = now() where _deleted_at is null and {where}",  # noqa: S608
+                [values.get(k) for k in key],
+            ).fetchone()
+            deleted += int(marked[0])
+        self.watermarks.update(ask.get("watermark") or {})
+        version = 1 + sum(p["table"] == table for p in self.published)
+        done = {
+            "seq": len(self.published) + 1,
+            "id": stage,
+            "table": table,
+            "version": version,
+            "verdict": "passed",
+            "rows_in": sum(len(staged[n]["rows"]) for n in staged),
+            "merged": len(rows),
+            "quarantined": 0,
+            "deleted": deleted,
+            "inputs": [{"dataset": d} for d in ask.get("uses") or []],
+            "watermark": dict(ask.get("watermark") or {}),
+            "repeated": False,
+        }
+        self.published.append(done)
+        return done
 
 
 class FakeCatalog:

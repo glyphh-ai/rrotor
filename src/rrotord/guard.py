@@ -10,6 +10,7 @@ left out of what a search or a walk answers."""
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -17,9 +18,12 @@ from typing import Any
 from rrotord import ada as adas
 from rrotord import duck as ducks
 from rrotord import graph as graphs
+from rrotord import publication as publications
+from rrotord import reason as reasons
 from rrotord.audit import Audit
 from rrotord.duck import Duck, Shared
-from rrotord.errors import BadRequest, Forbidden, RrotorError, Unavailable
+from rrotord.errors import BadRequest, Forbidden, NotFound, RrotorError, Unavailable
+from rrotord.manifest import Dataset, dataset_kind
 from rrotord.policy import Policy, Principal, dataset
 
 
@@ -66,7 +70,9 @@ class Guard:
         if op == "find":
             said = (a.get(k) for k in ("q", "kind", "owner", "tag", "classification"))
             return {"datasets": self.access.find(*said)}
-        raise BadRequest(f"There is no catalog operation {op!r}: list, show, find.", code="E_ACCESS")
+        if op == "lineage":
+            return self.access.lineage(a.get("dataset"), a.get("direction"), a.get("depth"))
+        raise BadRequest(f"There is no catalog operation {op!r}: list, show, find, lineage.", code="E_ACCESS")
 
     def sqlite(self, program: str, path: Path) -> None:
         """A program's SQLite database in the catalog, with its tables' columns as they are now."""
@@ -162,12 +168,23 @@ class Guard:
                 continue
             self.access.register(name, program, [{"name": r[0], "type": r[1]} for r in said["rows"]])
 
-    async def duck(self, who: Principal, program: str, op: str, a: dict[str, Any]) -> dict[str, Any]:
+    async def duck(
+        self,
+        who: Principal,
+        program: str,
+        op: str,
+        a: dict[str, Any],
+        datasets: dict[str, Dataset] | None = None,
+        run: str = "",
+    ) -> dict[str, Any]:
         """One operation of a program's DuckDB for `who`: the program itself (its own tables and files, and what
         `use` names beside), an agent it asks for (what `use` names, as the agent is granted, and nothing else), or
-        a caller of the API (the program's tables it is granted)."""
+        a caller of the API (the program's tables it is granted). A `publish` is the program's own, of a table its
+        manifest's `datasets` says (`publish`)."""
         if self.ducks is None:
             raise Unavailable("This rrotor keeps no DuckDB.", code="E_DUCK")
+        if op == "publish":
+            return await self.publish(who, program, a, datasets or {}, run)
         own = who.kind == "program" and who.name == program
         write = op in ducks.WRITES
         if write and not own:
@@ -179,6 +196,170 @@ class Guard:
             await self._kept(program, op, a)
         if own and not alone:
             await self._files(program, a.get("params"))
+        return done
+
+    # publication (rrotord/publication.py; docs/concepts/duck.md, publication)
+
+    async def publish(
+        self, who: Principal, program: str, a: dict[str, Any], datasets: dict[str, Dataset], run: str
+    ) -> dict[str, Any]:
+        """A program's publication of one of its `datasets`: a batch staged (`{stage, batch, rows, deleted}`), or,
+        with `final`, the stage published in one transaction of its database and then applied to the graph and the
+        catalog. A refused one is answered `E_PUBLISH_REFUSED` or `E_SCHEMA_INCOMPATIBLE` (422), with the
+        publication, once it is on the journal and in the graph."""
+        assert self.ducks is not None  # noqa: S101  (duck checked it)
+        if who.kind != "program" or who.name != program:
+            raise Forbidden("A program's tables are published by the program alone.", code="E_DUCK_READONLY")
+        name = a.get("table")
+        ducks.table(name)
+        spec = datasets.get(str(name))
+        if spec is None:
+            raise BadRequest(
+                f"{name} is not one of {program}'s datasets: a table is published when glyphh.json's datasets says "
+                "it, with its key and its columns.",
+                code="E_PUBLISH",
+            )
+        if len(str(name)) > publications.TABLE_MAX:
+            raise BadRequest(f"A published table's name is at most {publications.TABLE_MAX}.", code="E_PUBLISH")
+        if who.clearance < 1:
+            self._classified(who, program, True, {})
+        if not a.get("final"):
+            deleted = [self._key(spec.key, one) for one in self._listed(a.get("deleted"), "deleted")]
+            return await asyncio.to_thread(
+                self.ducks.stage, program, a.get("stage"), a.get("batch"), a.get("rows", []), deleted
+            )
+        target = dataset("duck", program, str(name))
+        inputs, facts = self._inputs(a.get("uses"))
+        marks = a.get("watermark") or {}
+        if not isinstance(marks, dict) or not all(isinstance(k, str) and 0 < len(k) <= 256 for k in marks):
+            raise BadRequest("watermark is {source: value}, each source text of 1 to 256.", code="E_PUBLISH")
+        asked = publications.Asked(
+            table=str(name),
+            id=str(a.get("stage")),
+            key=list(spec.key),
+            declared=dict(spec.columns),
+            checks=list(spec.checks),
+            evolution=spec.evolution,
+            replace=bool(a.get("replace")),
+            watermark=marks,
+            inputs=inputs,
+            facts=facts,
+            consumers=self._consumers(target),
+            run=run,
+            at=self.access.now().astimezone(dt.UTC).isoformat(timespec="seconds"),
+        )
+        done = await asyncio.to_thread(
+            self.ducks.publish, program, a.get("stage"), asked, lambda f: self._judge(spec, f)
+        )
+        if not done["repeated"]:
+            self.apply(program, done)
+            await self._kept(program, "execute", {})
+        if done["verdict"] == publications.REFUSED:
+            refusal = done["refusal"]
+            if refusal["code"] == "E_SCHEMA_INCOMPATIBLE":
+                changed = [
+                    *refusal["removed"],
+                    *(f"{r['column']} ({r['was']} to {r['now']})" for r in refusal["retyped"]),
+                ]
+                consumers = ", ".join(refusal["consumers"]) or "none the graph knows"
+                said = f"its columns changed: {', '.join(changed)}; its consumers: {consumers}"
+            else:
+                said = refusal["reason"]
+            raise RrotorError(
+                f"The publication of {target} is refused: {said}.", code=refusal["code"], status=422, publication=done
+            )
+        return done
+
+    @staticmethod
+    def _listed(value: Any, what: str) -> list[Any]:
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise BadRequest(f"{what} is a list.", code="E_PUBLISH")
+        return value
+
+    @staticmethod
+    def _key(key: list[str], given: Any) -> dict[str, Any]:
+        """A key deleted, as the dataset's key names its columns: a value (a key of one column), a list of them in
+        the key's order, or a dict by column."""
+        if isinstance(given, dict):
+            found = given
+        elif isinstance(given, list):
+            found = dict(zip(key, given, strict=False)) if len(given) == len(key) else {}
+        else:
+            found = {key[0]: given} if len(key) == 1 else {}
+        if set(found) != set(key):
+            raise BadRequest(f"A key deleted names {', '.join(key)}: a value, a list or a dict.", code="E_PUBLISH")
+        return found
+
+    def _inputs(self, uses: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """The datasets a publication derives from, each with its version and freshness as the catalog holds them
+        now; and the facts its rules may bind of them: how many, how many never published, the oldest's age."""
+        named = self._listed(uses, "uses")
+        if len(named) > 50:
+            raise BadRequest("uses names at most 50 datasets.", code="E_PUBLISH")
+        inputs, now, ages = [], self.access.now(), [0.0]
+        for name in dict.fromkeys(named):
+            try:
+                dataset_kind(name if isinstance(name, str) else "")
+            except ValueError as err:
+                raise BadRequest(f"uses: {err}", code="E_PUBLISH") from None
+            held: dict[str, Any] = {"version": 0, "published_at": None}
+            if self.access.known(name):
+                held = self.access.entry(name)
+            inputs.append({"dataset": name, "version": held["version"], "published_at": held["published_at"]})
+            if held["published_at"] is not None:
+                ages.append((now - dt.datetime.fromisoformat(held["published_at"])).total_seconds())
+        unpublished = sum(one["published_at"] is None for one in inputs)
+        return inputs, {"inputs": len(inputs), "inputs_unpublished": unpublished, "inputs_oldest_seconds": max(ages)}
+
+    def _consumers(self, name: str) -> list[str]:
+        """The programs whose contracts say they consume a dataset, as the graph holds them."""
+        try:
+            linked = self.access.graph.node(graphs.DATASET, name)["in"]
+        except NotFound:
+            return []
+        return sorted(n["key"] for n in linked if n["rel"] == "consumes" and n["type"] == graphs.PROGRAM)
+
+    def _judge(self, spec: Dataset, facts: dict[str, Any]) -> dict[str, Any] | None:
+        """A publication's facts proved against its dataset's `rules` (a ruleset node, rrotord/reason.py): None when
+        they hold (or it names none), else the refusal: the rules broken, or why they could not be read."""
+        if spec.rules is None:
+            return None
+        ruleset = spec.rules.split("/", 1)[1]
+        refusal: dict[str, Any] = {"code": "E_PUBLISH_REFUSED", "ruleset": spec.rules, "facts": facts}
+        try:
+            held = self.access.graph.node(graphs.RULESET, ruleset)["props"]
+        except NotFound:
+            return {**refusal, "reason": f"its rules, {spec.rules}, are not in the graph"}
+        variables = {k: "real" if isinstance(v, float) else "int" for k, v in facts.items()}
+        try:
+            variables.update(reasons.named(held.get("vars"), "vars"))
+            verdict = reasons.check(variables, held.get("rules"), facts)
+        except RrotorError as err:
+            return {**refusal, "reason": f"its rules, {spec.rules}, do not read: {err.message}"}
+        if verdict["verdict"] == "consistent":
+            return None
+        broken = "; ".join(verdict.get("rules", [])) or verdict["verdict"]
+        return {**refusal, "verdict": verdict, "reason": f"its facts break its rules, {spec.rules}: {broken}"}
+
+    def apply(self, program: str, done: dict[str, Any]) -> None:
+        """A row of a program's journal applied to the graph and the catalog (the same however often), then marked
+        applied: a crash between the two applies it again at the next start."""
+        assert self.ducks is not None  # noqa: S101  (a journal is a database's)
+        self.access.published(program, done)
+        self.ducks.applied(program, done["seq"])
+
+    def replay(self) -> int:
+        """At the start: each publication the journals hold that the graph and the catalog do not, applied. Answers
+        how many."""
+        if self.ducks is None:
+            return 0
+        done = 0
+        for program in self.ducks.programs():
+            for row in self.ducks.unapplied(program):
+                self.apply(program, row)
+                done += 1
         return done
 
     # the graph

@@ -31,7 +31,7 @@ ctx.cli(name, args, stdin=None) -> CliResult   # a command of a CLI the manifest
 ctx.agent(name, approve=False) -> Agent        # a session with a CLI that is an agent (ACP): .prompt(text), .end() (agents)
 ctx.graph                     # the rrotor's graph ("graph": "read" or "write"): rows, upsert, search, node, … (the graph)
 ctx.ada                       # the rrotor's Ada models ("ada": "read" or "write"): decide, record, models, … (Ada models)
-ctx.duck                      # its own DuckDB database ("duck": "read" or "write"): query, execute, load, tables, file, data (DuckDB)
+ctx.duck                      # its own DuckDB database ("duck": "read" or "write"): query, execute, load, tables, file, data, publish, watermark (DuckDB)
 ctx.catalog                   # the rrotor's data catalog, read: list, search, show (the data catalog)
 ctx.folders                   # the machine's folders this run was given: ({"path", "access": "read" | "write"}, …) (folders)
 rrotor.files.Files(ctx.folders, before=None)   # their files, every path checked: list, read, search, write, move (folders)
@@ -73,9 +73,17 @@ Ada with `ctx.ada`, not with the SDK: the sandbox has no route to a local rrotor
   statement's parameter, the only way a file is named. `use={"alias": "<dataset>"}` reads a dataset of the catalog
   that is not the program's own, as [the access plan](../concepts/access-control.md) grants it; `as_agent="<cli>"`
   runs the query as an agent the program calls (a CLI its `clis` names), with that agent's grants and none of the
-  program's own tables or files. A refusal raises `DuckError` with its `code`: `E_DUCK_UNDECLARED` (no `"duck"`),
-  `E_DUCK_READONLY` (a write with `"duck": "read"`), `E_DUCK`, `E_DUCK_DENIED`, `E_DUCK_FILE`, `E_DUCK_TIMEOUT`,
-  `E_ACCESS_DENIED` ([error codes](errors.md)).
+  program's own tables or files. `publish(table, rows=(), deleted=None, watermark=None, uses=None, replace=False,
+  id=None)` publishes one of the manifest's `datasets` ([publication](../concepts/duck.md#publication)): the rows
+  and the keys `deleted` (a value, a list in the key's order, or a dict by column) sent a batch at a time (5,000, or
+  4 MB) to a stage, then all of it checked, merged by the key and journaled in one transaction, the watermarks
+  `{source: value}` moved with it and `uses` (the datasets it derives from) kept as its lineage; `id` makes it
+  effectively once (the same id answers the same publication, `repeated: true`). It answers the publication
+  (`{seq, id, table, version, verdict, rows_in, merged, quarantined, deleted, inputs, columns, watermark, run, at,
+  repeated, …}`). `watermark(source)` reads what the last publication left for a source (`None` before). A refusal
+  raises `DuckError` with its `code`: `E_DUCK_UNDECLARED` (no `"duck"`), `E_DUCK_READONLY` (a write with
+  `"duck": "read"`), `E_DUCK`, `E_DUCK_DENIED`, `E_DUCK_FILE`, `E_DUCK_TIMEOUT`, `E_ACCESS_DENIED`, `E_PUBLISH`,
+  `E_PUBLISH_REFUSED`, `E_SCHEMA_INCOMPATIBLE` ([error codes](errors.md)).
 - **`ctx.catalog`** ([the data catalog](../concepts/data-catalog.md)) reads the rrotor's data catalog, whatever the
   manifest names: `list(kind=None, owner=None, tag=None)`, `search(query)` and `show(name)` (`None` when there is
   no such dataset). Reading an entry is not reading its data. A failure raises `DuckError`.
@@ -90,7 +98,9 @@ Ada with `ctx.ada`, not with the SDK: the sandbox has no route to a local rrotor
   real DuckDB kept in memory for as long as the fake is, where `duckdb` is installed beside the tests (the SDK
   itself imports none), with `ctx.duck.file` and `ctx.duck.data` naming the Harness's own folders;
   `h.duck.shared["duck:billing/subscriptions"] = rows` is what `use` reads (a dataset not there is refused,
-  `E_ACCESS_DENIED`), and `h.duck.asked_as` lists each query made `as_agent` (the agent, its SQL). It holds a call
+  `E_ACCESS_DENIED`), and `h.duck.asked_as` lists each query made `as_agent` (the agent, its SQL);
+  `FakeDuck("write", keys={"customers": ["id"]})` publishes a table by the key it says (merged, deleted keys marked
+  `_deleted_at`, `h.duck.watermarks` and `h.duck.published` kept; no checks, rules or quarantine). It holds a call
   to the kinds of statement rrotor runs, not to rrotor's limits or the access plan (an agent there still reads the
   program's own tables); where `duckdb` is not installed, each call answers what `h.duck.answers` says, and fails
   `E_DUCK` when the test set none. `catalog=FakeCatalog([{"name": "duck:billing/subscriptions", "kind": "duck",

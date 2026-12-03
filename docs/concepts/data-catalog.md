@@ -52,7 +52,7 @@ It is not the apps' catalogue (`rrotord/catalogue.py`, the review of what is pub
 | `classification` | 0 to 1: the clearance reading it takes ([access control](access-control.md#classification-and-clearance)). 0 until an operator says |
 | `created_at`, `updated_at` | When it was registered and last changed, UTC |
 | `last_access` | `{at, by, action}`: the last access the plan let through, noted at most once a minute for the same principal |
-| `version`, `published_at`, `quality` | For publication, which is not built yet ([semantic pipelines](../specs/semantic-pipelines.md), D6): `0`, `null` and `null` on every entry for now |
+| `version`, `published_at`, `quality` | A published table's publications counted, the last one's moment and its verdict (`passed`, or `quarantined` when its checks quarantined rows) ([publication](duck.md#publication); [semantic pipelines](../specs/semantic-pipelines.md), D6). `0`, `null` and `null` until its first publication, and for every dataset not published |
 | `trusted_engines` | The engines trusted to keep a grant on it: rrotor's DuckDB for `duck` and `file`, the graph for `graph`, Ada for `ada`, none for `sqlite` |
 | `raw_access` | Who may read it raw: its owner alone for `duck`, `file` and `sqlite`; nobody for `graph` and `ada`, which are rrotor's |
 
@@ -83,6 +83,26 @@ the programs whose [contracts](../reference/manifest.md#contract) say they make 
 finds programs the same way ([the graph](graph.md#rrotors-own-nodes)).
 
 Discovery grants nothing. What it finds is described; reading the data still takes a grant of the access plan.
+
+## Lineage
+
+`GET /v1/lineage/{dataset}?direction=up|down&depth=` and `lineage` `{dataset, direction?, depth?}` walk the graph
+from a dataset, `depth` datasets away (3 when not said, 10 at most):
+
+- **`up`** (the default): where it comes from. The datasets it `derives_from` (the `uses` of its
+  [publications](duck.md#publication)), the programs that `produce` it (by their contracts, or by publishing it),
+  and the datasets those programs `consume`; and so on from each dataset reached.
+- **`down`**: what comes of it. The datasets that derive from it, the programs that consume it, and the datasets
+  those programs produce.
+
+The answer is `{dataset, direction, depth, nodes, edges}`. Each node is a dataset (`kind`, `owner`,
+`classification`, `version`, `published_at`, `quality`, its last 5 `publications`: each one's key, `seq`,
+`version`, `verdict`, counts, `inputs`, `run` and `at`) or a program (its `classifications`), with its `distance`;
+each edge is `{from, rel, to}`. A dataset not in the graph is 404 `E_DATASET_MISSING`; a `direction` or `depth`
+that is not one, 400 `E_INPUTS`.
+
+Lineage is discovery: metadata the catalog and the graph hold, never a row of any dataset, and it grants nothing.
+On a cluster a follower sends it to its head.
 
 ## Describing a dataset
 

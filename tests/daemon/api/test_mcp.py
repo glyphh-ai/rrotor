@@ -89,6 +89,7 @@ async def test_initialize_discover_ping_and_the_tools_listed(api):
         "catalog_list",
         "catalog_show",
         "datasets_find",
+        "lineage",
         "catalog_describe",
         "access_show",
         "access_set",

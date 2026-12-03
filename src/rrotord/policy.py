@@ -53,7 +53,7 @@ from typing import TYPE_CHECKING, Any
 
 from rrotord import reason as reasons
 from rrotord.errors import BadRequest, Forbidden, NotFound, RrotorError
-from rrotord.graph import DATASET, LIMIT_MAX, PROGRAM, Graph
+from rrotord.graph import DATASET, LIMIT_MAX, PROGRAM, PUBLICATION, Graph
 from rrotord.graph import TEXT_MAX as NODE_TEXT_MAX
 
 if TYPE_CHECKING:
@@ -65,7 +65,8 @@ UNPUBLISHED: dict[str, Any] = {
     "version": 0,
     "published_at": None,
     "quality": None,
-}  # a dataset's, until publication is built
+}  # a dataset's until its first publication: its publications' count, the last one's moment and verdict
+LINEAGE_DEPTH, LINEAGE_MAX, LINEAGE_PUBLICATIONS = 3, 10, 5  # a lineage's default and most steps; publications shown
 KINDS = ("duck", "file", "sqlite", "graph", "ada")
 OWNED = KINDS[:3]  # a program's own stores: the owner is in the dataset's name
 DEFAULTS = {"duck": "deny", "file": "deny", "sqlite": "deny", "graph": "allow", "ada": "allow"}
@@ -289,19 +290,146 @@ class Policy:
             held, at = self._held(name), self._stamp()
             if held is not None and (columns is None or columns == held.get("columns")):
                 return held
-            kind = name.split(":", 1)[0]
-            fresh: dict[str, Any] = {
-                "kind": kind,
-                "owner": owner,
-                "description": "",
-                "classification": 0.0,
-                "tags": [],
-                **UNPUBLISHED,
-            }
-            props = {**fresh, "created_at": at, **(held or {}), "updated_at": at}
+            props = {**self._fresh(name, owner, at), **(held or {}), "updated_at": at}
             if columns is not None:
                 props["columns"] = columns[:COLUMNS_MAX]
             return self._put(name, props)
+
+    @staticmethod
+    def _fresh(name: str, owner: str, at: str) -> dict[str, Any]:
+        """A dataset's entry as it is first registered."""
+        return {
+            "kind": name.split(":", 1)[0],
+            "owner": owner,
+            "description": "",
+            "classification": 0.0,
+            "tags": [],
+            **UNPUBLISHED,
+            "created_at": at,
+        }
+
+    def published(self, program: str, done: dict[str, Any]) -> None:
+        """A publication of a program's table (rrotord/publication.py, a row of its journal) held by the graph and
+        the catalog, the same however often it is applied: the node `publication/<program>/<seq>` with the row in
+        its props; and, for one not refused, the dataset's `version`, `published_at`, `quality` (its verdict:
+        passed or quarantined) and columns, the edges `produces` from the publication and from the program to the
+        dataset, and `derives_from` from the dataset to each of its inputs (docs/specs/semantic-pipelines.md, D3,
+        D6)."""
+        name = dataset("duck", program, done["table"])
+        here = {"type": PUBLICATION, "key": f"{program}/{done['seq']}"}
+        target = {"type": DATASET, "key": name}
+        props = {**{k: v for k, v in done.items() if k != "repeated"}, "dataset": name, "program": program}
+        title = f"{name} v{done['version']}: {done['verdict']}"
+        edges: list[dict[str, Any]] = []
+        accepted = done["verdict"] != "refused"
+        if accepted:
+            edges += [
+                {"from": here, "rel": "produces", "to": target},
+                {
+                    "from": {"type": PROGRAM, "key": program},
+                    "rel": "produces",
+                    "to": target,
+                    "props": {"published": True},
+                },
+            ]
+            edges += [
+                {
+                    "from": target,
+                    "rel": "derives_from",
+                    "to": {"type": DATASET, "key": one["dataset"]},
+                    "props": {"publication": here["key"], "version": one["version"]},
+                }
+                for one in done["inputs"]
+            ]
+        with self._lock:
+            held = self._held(name)
+            if accepted and (held is None or held.get("version", 0) <= done["version"]):
+                columns = [{"name": c, "type": t} for c, t in done["columns"].items()]
+                self._put(
+                    name,
+                    {
+                        **self._fresh(name, program, done["at"]),
+                        **(held or {}),
+                        "version": done["version"],
+                        "published_at": done["at"],
+                        "quality": done["verdict"],
+                        "columns": [*columns, {"name": "_deleted_at", "type": "TIMESTAMP WITH TIME ZONE"}],
+                        "updated_at": self._stamp(),
+                    },
+                )
+            self.graph.upsert([{**here, "title": title, "props": props}], edges, source="rrotor")
+
+    def lineage(self, name: Any, direction: Any = None, depth: Any = None) -> dict[str, Any]:
+        """Where a dataset comes from (`up`) or what comes of it (`down`), `depth` datasets away (3, at most 10):
+        `up`, the datasets it `derives_from` and the programs that `produce` it, with the datasets those `consume`;
+        `down`, the datasets that derive from it and the programs that consume it, with what those produce. Each
+        dataset with its version, freshness, quality and its last publications. What it answers is metadata, for
+        discovery: no row of any dataset, and no grant (docs/specs/semantic-pipelines.md, D12)."""
+        if direction not in (None, "up", "down"):
+            raise BadRequest("direction is up or down.", code="E_INPUTS")
+        if isinstance(depth, str) and depth.isdigit():
+            depth = int(depth)
+        if depth is not None and (
+            isinstance(depth, bool) or not isinstance(depth, int) or not 0 < depth <= LINEAGE_MAX
+        ):
+            raise BadRequest(f"depth is a whole number from 1 to {LINEAGE_MAX}.", code="E_INPUTS")
+        up, depth = direction != "down", depth or LINEAGE_DEPTH
+        try:
+            self.graph.node(DATASET, name)
+        except NotFound:
+            raise NotFound(f"The catalog has no dataset {name!r}.", code="E_DATASET_MISSING") from None
+        datasets: dict[str, int] = {name: 0}
+        programs: dict[str, int] = {}
+        edges: dict[tuple[str, str, str, str, str], None] = {}
+        frontier = [name]
+        # up: what it derives_from, and the programs that produce it and what they consume; down: what derives from
+        # it, and the programs that consume it and what they produce (a program's edges point at its datasets)
+        derived, linked, fed = ("out", "produces", "consumes") if up else ("in", "consumes", "produces")
+        for step in range(1, depth + 1):
+            found: list[str] = []
+            for key in frontier:
+                node = self.graph.node(DATASET, key)
+                for other in node[derived]:
+                    if other["rel"] == "derives_from" and other["type"] == DATASET:
+                        ends = (key, other["key"]) if up else (other["key"], key)
+                        edges[(DATASET, ends[0], "derives_from", DATASET, ends[1])] = None
+                        found.append(other["key"])
+                for other in node["in"]:
+                    if other["rel"] != linked or other["type"] != PROGRAM:
+                        continue
+                    edges[(PROGRAM, other["key"], other["rel"], DATASET, key)] = None
+                    programs.setdefault(other["key"], step)
+                    for then in self.graph.node(PROGRAM, other["key"])["out"]:
+                        if then["rel"] == fed and then["type"] == DATASET:
+                            edges[(PROGRAM, other["key"], fed, DATASET, then["key"])] = None
+                            found.append(then["key"])
+            frontier = [key for key in dict.fromkeys(found) if key not in datasets]
+            datasets.update(dict.fromkeys(frontier, step))
+        nodes = [self._lineage_dataset(key, at) for key, at in datasets.items()]
+        nodes += [self._lineage_program(key, at) for key, at in programs.items()]
+        shown = [{"from": {"type": a, "key": b}, "rel": r, "to": {"type": c, "key": d}} for a, b, r, c, d in edges]
+        return {"dataset": name, "direction": "up" if up else "down", "depth": depth, "nodes": nodes, "edges": shown}
+
+    def _lineage_dataset(self, key: str, distance: int) -> dict[str, Any]:
+        props = self.graph.node(DATASET, key)["props"]
+        found = self.graph.nodes(PUBLICATION, {"dataset": key}, LINEAGE_PUBLICATIONS)["nodes"]
+        said = ("seq", "version", "verdict", "rows_in", "merged", "quarantined", "deleted", "inputs", "run", "at")
+        return {
+            "type": DATASET,
+            "key": key,
+            "distance": distance,
+            **{k: props.get(k) for k in ("kind", "owner", "classification", "version", "published_at", "quality")},
+            "publications": [{"key": n["key"], **{k: n["props"].get(k) for k in said}} for n in found],
+        }
+
+    def _lineage_program(self, key: str, distance: int) -> dict[str, Any]:
+        contract = self.graph.node(PROGRAM, key)["props"].get("contract") or {}
+        return {
+            "type": PROGRAM,
+            "key": key,
+            "distance": distance,
+            "classifications": contract.get("classifications", []),
+        }
 
     def forget(self, name: str) -> bool:
         """A dataset gone with its data: out of the catalog. Its node goes too, unless a program's contract still
@@ -417,12 +545,15 @@ class Policy:
             if active is not None:
                 self.put_program(active)
 
-    def _linked(self, name: str) -> list[str]:
-        """The datasets a program's node has an edge to (what its contract named when it was written)."""
+    def _linked(self, name: str, published: bool = False) -> list[str]:
+        """The datasets a program's node has an edge to (what its contract named when it was written); `published`,
+        those of its `produces` edges a publication wrote."""
         try:
             out = self.graph.node(PROGRAM, name)["out"]
         except NotFound:
             return []
+        if published:
+            return [n["key"] for n in out if n["rel"] == "produces" and n["edge"].get("published")]
         return [n["key"] for n in out if n["rel"] in LINKS and n["type"] == DATASET]
 
     def put_program(self, version: Version) -> None:
@@ -446,12 +577,18 @@ class Policy:
         words += [f"{function}: {f.description}" for function, f in said.functions.items()]
         node = {"type": PROGRAM, "key": name, "title": name, "props": props, "text": "\n\n".join(words)[:NODE_TEXT_MAX]}
         here = {"type": PROGRAM, "key": name}
-        edges = [
+        edges: list[dict[str, Any]] = [
             {"from": here, "rel": rel, "to": {"type": DATASET, "key": dataset}}
             for rel, datasets in zip(
                 LINKS, (contract.produces, contract.consumes) if contract else ([], []), strict=True
             )
             for dataset in datasets
+        ]
+        published = self._linked(name, published=True)  # what it published it produces, whatever its contract says
+        edges = [e for e in edges if e["rel"] != "produces" or e["to"]["key"] not in published]
+        edges += [
+            {"from": here, "rel": "produces", "to": {"type": DATASET, "key": key}, "props": {"published": True}}
+            for key in published
         ]
         before = self._linked(name)
         self.graph.rewire(node, edges, LINKS, "rrotor")

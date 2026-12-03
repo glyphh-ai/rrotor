@@ -486,6 +486,24 @@ GRAPH_TOOLS: tuple[Tool, ...] = (
         True,
     ),
     Tool(
+        "lineage",
+        "A dataset's lineage: up, where it comes from (the datasets it derives from, the programs that produce it "
+        "and what those consume); down, what comes of it (the datasets that derive from it, the programs that "
+        "consume it and what those produce); depth datasets away (3 when not said, at most 10). Each dataset with "
+        "its version (its publications), published_at, quality (its last publication's verdict) and its last "
+        "publications. Metadata only: no rows, and finding grants nothing.",
+        _obj(
+            {
+                "dataset": {"type": "string"},
+                "direction": {"type": "string", "enum": ["up", "down"]},
+                "depth": {"type": "integer", "minimum": 1, "maximum": 10},
+            },
+            ["dataset"],
+        ),
+        lambda s, a: ops.lineage(s, a),
+        True,
+    ),
+    Tool(
         "catalog_describe",
         "Say what a dataset is: its description, its tags, its classification (0 to 1: reading it takes that "
         "clearance, from the grant and from the run) and its owner. What the runtime found itself (its columns, "

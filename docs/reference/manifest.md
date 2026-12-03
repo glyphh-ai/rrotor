@@ -105,5 +105,8 @@ nothing. Access stays with [the access plan](../concepts/access-control.md). rro
 Each key is one of its DuckDB tables (`^[A-Za-z_][A-Za-z0-9_]{0,62}$`, 100 at most): `key` (1 to 16 of its
 columns), `columns` (`{name: type}`, at least one), `checks` (SQL predicates, 100 at most), `rules` (a ruleset
 node, `ruleset/<name>`), `freshness` (an ISO 8601 duration) and `evolution` (`additive`, the default, or a
-migration's name). A deploy checks their shape and keeps them; nothing checks a table against them yet: they are
-for publication, which is not built ([semantic pipelines](../specs/semantic-pipelines.md)).
+migration's name). A deploy checks their shape and keeps them. A table is published by them with
+`ctx.duck.publish` ([publication](../concepts/duck.md#publication)): merged by its `key`, its rows typed to its
+`columns` and held to its `checks` (a failing row quarantined), its facts proved against its `rules` (a broken one
+refuses the publication), its columns compared with the last published ones as its `evolution` allows. `freshness`
+is kept, not enforced.

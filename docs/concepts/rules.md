@@ -10,7 +10,8 @@ rrotor observed of it (never what the program says of itself) is checked against
 | `status`, `seconds`, `limit_seconds` | How the run ended (`done` or `failed`), the seconds it ran, the seconds its manifest allows |
 | `graph_access`, `graph_reads`, `graph_writes` | Its manifest's `graph` (`none`, `read`, `write`), and what it asked of the graph, refused asks too |
 | `ada_access`, `ada_reads`, `ada_writes` | Its manifest's `ada` (`none`, `read`, `write`), and what it asked of the Ada models, refused asks too |
-| `duck_access`, `duck_reads`, `duck_writes` | Its manifest's `duck` (`none`, `read`, `write`), the queries it asked of DuckDB and the writes (an `execute`, a `load`), refused ones too |
+| `duck_access`, `duck_reads`, `duck_writes` | Its manifest's `duck` (`none`, `read`, `write`), the queries it asked of DuckDB and the writes (an `execute`, a `load`, a publication's batch), refused ones too |
+| `publications`, `publications_refused`, `rows_quarantined` | Its [publications](duck.md#publication) published (not repeated), those refused, and the rows they quarantined |
 | `access_denied` | The accesses to data the access plan refused it ([access control](access-control.md)) |
 | `agent_datasets`, `agent_classified` | The datasets it read as an agent it calls (what fed that agent), and of those, the ones with a classification above 0 |
 | `hosts_allowed`, `hosts_refused` | The connections its sandbox made to declared hosts, and those it tried to any other |
@@ -45,7 +46,8 @@ of it against rules kept outside it, by the same proof. The facts are `status` (
 graph, refused asks too), `ada_access` (`none`, `read`, `write`), `ada_reads` and `ada_writes` (what it asked of
 the Ada models, refused asks too: a write is what needs `"ada": "write"`, [Ada models](ada.md)), `duck_access`
 (`none`, `read`, `write`), `duck_reads` and `duck_writes` (what it asked of DuckDB, refused asks too,
-[DuckDB](duck.md)), `access_denied` (each `E_ACCESS_DENIED` the access plan answered its `ctx.graph`, `ctx.ada` or
+[DuckDB](duck.md)), `publications`, `publications_refused` and `rows_quarantined` (its publications,
+[publication](duck.md#publication)), `access_denied` (each `E_ACCESS_DENIED` the access plan answered its `ctx.graph`, `ctx.ada` or
 `ctx.duck`), `agent_datasets` and `agent_classified` (the datasets its queries run `as_agent` read, and those of
 them classified above 0, [access control](access-control.md#agents)), `hosts_allowed` and
 `hosts_refused` (the egress proxy's lines in its log), `clis_declared` and `cli_calls`. The rules are the node

@@ -16,15 +16,30 @@ was rebuilt with these changes; `0.11.0` is the tag that names them.
 
 ### Added
 
+- **Publication** ([semantic pipelines](docs/specs/semantic-pipelines.md), phase 2): `ctx.duck.publish(table,
+  rows, deleted=, watermark=, uses=, replace=, id=)` publishes one of the manifest's `datasets`: the rows staged a
+  batch at a time, then, in one DuckDB transaction of the program's database, checked (`checks` quarantine failing
+  rows to `<table>__quarantine`), proved against the dataset's `rules` (a broken one refuses the whole publication,
+  `E_PUBLISH_REFUSED`), compared with the last published columns (a removed or retyped column without a migration
+  is `E_SCHEMA_INCOMPATIBLE`, naming its consumers), merged by the key, keys soft-deleted (`_deleted_at`),
+  watermarks moved and a row appended to `_rrotor_publications`. The graph and the catalog follow the journal after
+  the commit (each dataset's `version`, `published_at`, `quality`; `publication` nodes; `derives_from` and
+  `produces` edges), replayed at the start for a row not applied. The same `id` twice is one version.
+  `ctx.duck.watermark(source)` reads a watermark. Audit events `duck.publish`, `duck.quarantine`,
+  `duck.publish_refused`; run facts `publications`, `publications_refused`, `rows_quarantined`
+  ([docs](docs/concepts/duck.md#publication)).
+- **Lineage** (`GET /v1/lineage/{dataset}`, MCP `lineage`): where a dataset comes from and what comes of it, by
+  `produces`, `consumes` and `derives_from`, with each dataset's publications. Metadata only
+  ([docs](docs/concepts/data-catalog.md#lineage)).
 - **Contracts and discovery** ([semantic pipelines](docs/specs/semantic-pipelines.md), phase 1): the manifest's
   optional `contract` (classifications, purpose, the datasets it consumes and produces, side effects, idempotent),
-  `datasets` (a table's key, columns, checks, rules, freshness, evolution; kept, not enforced) and a function's
+  `datasets` (a table's key, columns, checks, rules, freshness, evolution; enforced by publication, above) and a function's
   `outputs` ([docs](docs/reference/manifest.md#contract)), each checked at deploy (`E_MANIFEST`). Each program
   is a node of the graph, `program/<name>`, with `produces` and `consumes` edges to the datasets its contract names
   ([docs](docs/concepts/graph.md#rrotors-own-nodes)). `programs_list` narrows by `classification`, `consumes`,
   `produces` and `q`; `datasets_find` (`GET /v1/datasets`) finds datasets with who produces and consumes them.
   Discovery grants nothing. Every entry of the catalog says `version`, `published_at` and `quality` (0, null and
-  null until publication is built).
+  null until its first publication).
 - **Applets** ([docs](docs/concepts/applets.md)): a function's `"ui": "<page>"` and an app's page are shown inside
   Claude as MCP Apps, each its own tool (`<program>__<function>`, `<app>__open`), the page made whole (its shell, its
   files inlined) with `window.rrotor` to call the program's functions through the host.

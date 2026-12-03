@@ -140,6 +140,10 @@ class Daemon:
         catalog = Policy(Graph(c.data / "catalog"), graph=graph)
         catalog.migrate()
         catalog.follow(programs)
+        guard = Guard(catalog, Duck(c.data, programs.files, programs.data), self.audit, graph)
+        # the publications committed to a program's database that the graph and the catalog do not hold yet: a stop
+        # came between the two (docs/concepts/duck.md, publication)
+        guard.replay()
         self.runner = Runner(
             programs=programs,
             records=Records(c.data),
@@ -159,7 +163,7 @@ class Daemon:
             address=c.address,
             folders=Folders(c.folders),
             rules=Rules(graph),
-            guard=Guard(catalog, Duck(c.data, programs.files, programs.data), self.audit, graph),
+            guard=guard,
         )
         self.scheduler = Scheduler(
             programs,
