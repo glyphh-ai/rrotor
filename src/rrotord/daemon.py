@@ -49,6 +49,7 @@ from rrotord.parts import Parts
 from rrotord.policy import Policy
 from rrotord.programs import Programs
 from rrotord.proxy import EgressProxy
+from rrotord.route import Router, routes
 from rrotord.rules import Rules
 from rrotord.runner.engine import Runner
 from rrotord.runner.launch import Launcher, SandboxLauncher
@@ -328,6 +329,7 @@ class Daemon:
             self.catalogue,
             self.browser,
             licence=self.licence,
+            router=Router(self.config.server, self.link.credentials, self._post) if routes(self.config) else None,
         )
 
     def install_builtin(self) -> list[str]:

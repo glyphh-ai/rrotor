@@ -242,6 +242,49 @@ async def test_a_self_hosted_rrotor_names_its_public_host_as_the_resource_and_is
         await client.close()
 
 
+class Hosts:
+    """The Cloud's word on which machine serves a host (rrotord/route.py), asked through a Router's place."""
+
+    def __init__(self, **machines: str) -> None:
+        self.machines = machines
+        self.asked: list[str] = []
+
+    async def machine(self, host: str) -> str | None:
+        self.asked.append(host)
+        return self.machines.get(host)
+
+
+async def test_a_rrotor_glyphh_hosts_on_fly_replays_another_rrotors_host_to_its_machine(self_hosted):
+    s = self_hosted.services
+    s.config = dataclasses.replace(s.config, public_host="acme.glyphh.app", machine_id=MACHINE)
+    hosts = Hosts(**{"beta.glyphh.app": "a1b2c3d4e5f6a7", "acme2.glyphh.app": MACHINE})
+    s.router = hosts
+    client: TestClient[web.Request, web.Application] = TestClient(TestServer(make(s)))
+    await client.start_server()
+    try:
+        own = await client.get("/v1/health", headers=self_hosted.auth(Host="ACME.glyphh.app:443"))
+        assert own.status == 200 and hosts.asked == []
+        for method in ("GET", "POST"):  # a call, an upgrade or a stream alike: the request is replayed, not answered
+            res = await client.request(method, "/mcp", headers={"Host": "Beta.glyphh.app:443"})
+            assert res.status == 200 and res.headers["fly-replay"] == "instance=a1b2c3d4e5f6a7"
+            assert res.headers["fly-replay-cache"] == "beta.glyphh.app/*"
+            assert res.headers["fly-replay-cache-ttl-secs"] == "60"
+        assert hosts.asked == ["beta.glyphh.app", "beta.glyphh.app"]
+        for host, headers in (
+            ("gone.glyphh.app", {}),  # the Cloud knows no such rrotor
+            ("acme2.glyphh.app", {}),  # it names this very machine: never replayed to itself
+            ("beta.glyphh.app", {"fly-replay-src": "instance=x"}),  # replayed once already: never again
+            ("a.b.glyphh.app", {}),  # not one label under the domain
+            ("other.acme.com", {}),
+        ):
+            res = await client.get("/v1/health", headers={**self_hosted.auth(Host=host), **headers})
+            assert res.status == 421 and "fly-replay" not in res.headers, host
+        assert hosts.asked[2:] == ["gone.glyphh.app", "acme2.glyphh.app"]
+        assert (await client.get("/healthz", headers={"Host": "beta.glyphh.app"})).status == 200
+    finally:
+        await client.close()
+
+
 CHANGES = [
     ("PUT", "/v1/runtime/token", {"runtime_id": "8f8f8f8f-8f8f-4f8f-8f8f-8f8f8f8f8f8f", "token": "t" * 32}),
     ("POST", "/v1/parts", {"name": "tools", "version": "0.1.0", "sha256": "0" * 64, "signature": "x", "url": "u"}),

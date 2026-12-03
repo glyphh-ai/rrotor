@@ -5,11 +5,24 @@ What changed in rrotor, newest first. The format follows [Keep a Changelog](http
 The version is `pyproject.toml`'s, and CI tags the published image with it
 (`ghcr.io/glyphh-ai/rrotor:<version>`). This file was reconstructed from the git history on 2026-12-02: each
 version below is the commit where `pyproject.toml` first carried that number, with that commit's date. No version
-has a git tag yet. rrotor is a research project and is before 1.0: a minor version may change or remove behaviour.
+has a git tag yet. Before 1.0 a minor version could change or remove behaviour; from 1.1.0 on, a breaking change
+is named under **Migration** in its version, and the [release notes](docs/releases/README.md) say what to do.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-03
+
+Everything merged since 0.11.0, released as 1.1.0 for the server's hosted rrotors and the glyphh plugin's local
+install. There was no 1.0.0: the version went from 0.11.0 to 1.1.0.
 
 ### Added
+
+- **Several hosted rrotors in one Fly app** ([hosted machines](docs/operations/hosted-machines.md#several-rrotors-in-one-fly-app)).
+  The server's hosted rrotors are self-hosted rrotors (`RROTOR_MODE=self`) at `<slug>.glyphh.app`, all machines of
+  one Fly app, and Fly's proxy lands a request on any of them. A self-hosted rrotor on Fly (`FLY_MACHINE_ID`),
+  linked, at a host under `RROTOR_PUBLIC_DOMAIN`, now answers another rrotor's host under that domain with
+  `fly-replay: instance=<machine>`, the machine the server's `POST /v1/runtime/route` names for that host (asked
+  with its runtime token, kept a minute, a miss ten seconds), and has Fly's proxy cache the replay for the host for
+  60 seconds (`fly-replay-cache`). Calls, WebSocket upgrades and SSE streams alike. A request Fly replayed already
+  is never replayed again; no answer, or this machine named, is 421 `E_HOST` as before (`rrotord/route.py`).
 
 - **Pipelines hardened** ([semantic pipelines](docs/specs/semantic-pipelines.md), phase 5;
   [operations](docs/operations/pipelines.md)). A program's DuckDB database holds at most `RROTOR_DUCK_MAX` (10 GB):
@@ -127,6 +140,8 @@ has a git tag yet. rrotor is a research project and is before 1.0: a minor versi
   at the first start and the old store keeps only the access plan. A program whose DuckDB database is past 10 GB
   can still read and delete, but its writes that grow it are refused: raise `RROTOR_DUCK_MAX` before upgrading if
   it needs more. A function whose completion triggers others should say `"writes": true`, so it runs on the head.
+- Hosted rrotors: the server must answer `POST /v1/runtime/route` for more than one of them to work in one Fly app;
+  until it does, a host not this machine's is 421 `E_HOST`, as in 0.11.0.
 
 ## [0.11.0] - 2026-12-03
 
@@ -338,7 +353,6 @@ listed here, in the order it landed.
 - The first Ada integration (the Ada part, its SDK module, the precedent cap and store replication), 2026-10-31.
   Ada models returned, native, after 0.10.0.
 
-[Unreleased]: https://github.com/glyphh-ai/rrotor/compare/b05e399...HEAD
 [0.10.0]: https://github.com/glyphh-ai/rrotor/commit/b05e399
 [0.8.0]: https://github.com/glyphh-ai/rrotor/commit/af5903d
 [0.7.0]: https://github.com/glyphh-ai/rrotor/commit/f6fda84

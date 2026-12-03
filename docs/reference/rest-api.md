@@ -22,6 +22,9 @@ The same operations are MCP tools: [the MCP tools](mcp-tools.md). Every stable c
   the server's `POST /v1/runtime/introspect` with its runtime token, `rrotord/introspect.py`, and keeps the answer a
   minute, good or bad). With no link (no server, or `RROTOR_LINK=off`), only a runtime key. A hosted rrotor answers only its own address
   ([hosted machines](../operations/hosted-machines.md)); a self-hosted one only `RROTOR_PUBLIC_HOST`; any other `Host` is 421 `E_HOST`.
+  A self-hosted rrotor Glyphh runs in its one Fly app replays another rrotor's host under the same domain to the
+  machine the server's `POST /v1/runtime/route` names (`rrotord/route.py`,
+  [several rrotors in one Fly app](../operations/hosted-machines.md#several-rrotors-in-one-fly-app)).
 - **Open:** `GET /healthz`, `GET /readyz`, and `GET /.well-known/oauth-protected-resource` (and `…/mcp`): `{resource:
   https://<address>/mcp, authorization_servers: [RROTOR_SERVER], scopes_supported: [account]}` (with no server,
   `authorization_servers` is empty). A refusal is 401

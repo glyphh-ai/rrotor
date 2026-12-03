@@ -94,6 +94,7 @@ def make(services: Services) -> web.Application:
                 services.browser,
                 lambda: services.credentials.runtime_id or services.config.runtime_id,
                 lambda: licensed(services.licence),
+                services.router,
             ),
             once(),
         ],
