@@ -34,6 +34,8 @@ over REST and MCP. Every access to data passes one access plan. It is a research
 | [Rules on every run](concepts/rules.md) | What rrotor observed of a run, checked against rules it keeps itself |
 | [Audit](concepts/audit.md) | Every act an event, kept on disk |
 | [Apps](concepts/apps.md) | Pages published to a rrotor and served to an org's people |
+| [Applets](concepts/applets.md) | A program's or an app's page shown inside Claude, as an MCP App |
+| [Reviews](concepts/reviews.md) | Changes that wait for the admin; revoking a program; pulling what it wrote |
 | [The machine's folders](concepts/folders.md) | Folders of the machine a run may be given |
 | [The built-in program: projects](concepts/projects.md) | `glyphh_swarm`, for a server that speaks the link |
 | [Parts](concepts/parts.md) | What a program needs beside the base |

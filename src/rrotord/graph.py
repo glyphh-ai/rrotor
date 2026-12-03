@@ -18,7 +18,12 @@ replaces what the write names (title, props, text) and keeps the rest, so a pipe
 to a node not written yet makes that node, empty, to be filled when its own pipeline runs.
 
 The graph is node-local, as the vault is: it is not in a cluster's replicated log, so a cluster keeps it on its head
-(every call of a program that names the graph runs there, and a follower sends the API's graph calls to it)."""
+(every call of a program that names the graph runs there, and a follower sends the API's graph calls to it).
+
+**Who wrote what** (`written`, `purge`): every write is kept by its writer, the program that made it (the API's and
+Claude's own writes under no name), for each node and each edge, beside `source`, which names the last one. So what a
+program wrote can be counted and pulled out again when the program is revoked or removed (docs/concepts/reviews.md):
+the nodes and edges it alone wrote are deleted; one another writer wrote too is kept, without its name."""
 
 from __future__ import annotations
 
@@ -73,7 +78,26 @@ create trigger if not exists chunks_ai after insert on chunks begin
   insert into chunks_fts (rowid, text) values (new.id, new.text); end;
 create trigger if not exists chunks_ad after delete on chunks begin
   insert into chunks_fts (chunks_fts, rowid, text) values ('delete', old.id, old.text); end;
+create table if not exists node_writers (
+  node integer not null references nodes(id) on delete cascade, source text not null,
+  primary key (node, source)) without rowid;
+create index if not exists node_writers_source on node_writers (source);
+create table if not exists edge_writers (
+  src integer not null, rel text not null, dst integer not null, source text not null,
+  primary key (src, rel, dst, source),
+  foreign key (src, rel, dst) references edges (src, rel, dst) on delete cascade) without rowid;
+create index if not exists edge_writers_source on edge_writers (source);
+insert or ignore into node_writers (node, source) select id, source from nodes;
+insert or ignore into edge_writers (src, rel, dst, source) select src, rel, dst, source from edges;
 """
+# A program's own nodes and edges: those no other writer wrote (`?` twice: the program)
+OWN_NODES = (
+    "select node from node_writers where source = ? and node not in (select node from node_writers where source != ?)"
+)
+OWN_EDGES = (
+    "select src, rel, dst from edge_writers w where source = ? and not exists (select 1 from edge_writers o "
+    "where o.src = w.src and o.rel = w.rel and o.dst = w.dst and o.source != ?)"
+)
 
 
 def refused(message: str) -> BadRequest:
@@ -229,6 +253,7 @@ class Graph:
             "insert into nodes (type, key, source, updated_at) values (?, ?, ?, ?)", (*node, source, at)
         ).lastrowid
         assert made is not None  # noqa: S101  (an insert has a row id)
+        db.execute("insert into node_writers (node, source) values (?, ?)", (made, source))
         return made
 
     def _put(self, db: sqlite3.Connection, given: dict[str, Any], source: str, at: str) -> None:
@@ -245,6 +270,7 @@ class Graph:
             "update nodes set title = ?, props = ?, text = ?, source = ?, updated_at = ? where id = ?",
             (title, props, text, source, at, node_id),
         )
+        db.execute("insert or ignore into node_writers (node, source) values (?, ?)", (node_id, source))
         db.execute("delete from chunks where node = ?", (node_id,))
         passages = chunks(words(title, json.loads(props), text))
         db.executemany(
@@ -263,6 +289,9 @@ class Graph:
             "on conflict (src, rel, dst) do update set props = excluded.props, source = excluded.source, "
             "updated_at = excluded.updated_at",
             (src, rel, dst, props, source, at),
+        )
+        db.execute(
+            "insert or ignore into edge_writers (src, rel, dst, source) values (?, ?, ?, ?)", (src, rel, dst, source)
         )
 
     def upsert(self, nodes: Any = None, edges: Any = None, source: str = "") -> dict[str, Any]:
@@ -294,6 +323,49 @@ class Graph:
         return gone
 
     @staticmethod
+    def _written(db: sqlite3.Connection, program: str) -> dict[str, int]:
+        """What a program wrote: the nodes and edges it alone wrote, and those another writer wrote too."""
+        own = (program, program)
+        nodes = db.execute(f"select count(*) from ({OWN_NODES})", own).fetchone()[0]  # noqa: S608
+        edges = db.execute(f"select count(*) from ({OWN_EDGES})", own).fetchone()[0]  # noqa: S608
+        every = [
+            db.execute(f"select count(*) from {table} where source = ?", (program,)).fetchone()[0]  # noqa: S608
+            for table in ("node_writers", "edge_writers")
+        ]
+        return {"nodes": nodes, "edges": edges, "shared_nodes": every[0] - nodes, "shared_edges": every[1] - edges}
+
+    def written(self, program: Any) -> dict[str, int]:
+        """What a program wrote to the graph, counted: `nodes` and `edges` it alone wrote (what `purge` deletes),
+        `shared_nodes` and `shared_edges` another writer wrote too (what `purge` keeps)."""
+        program = kind(program, "program")
+        with self._read() as db:
+            return self._written(db, program)
+
+    def purge(self, program: Any) -> dict[str, int]:
+        """What a program wrote pulled out of the graph, all of it or none: the nodes it alone wrote deleted (with
+        their edges and chunks) and the edges it alone wrote; a node or an edge another writer wrote too is kept,
+        no longer under the program's name. Answers what `written` counted before."""
+        program = kind(program, "program")
+        own = (program, program)
+        with self._write() as db:
+            found = self._written(db, program)
+            db.execute(f"delete from edges where (src, rel, dst) in ({OWN_EDGES})", own)  # noqa: S608
+            db.execute(f"delete from nodes where id in ({OWN_NODES})", own)  # noqa: S608
+            db.execute("delete from node_writers where source = ?", (program,))
+            db.execute("delete from edge_writers where source = ?", (program,))
+            db.execute(
+                "update nodes set source = (select min(source) from node_writers where node = nodes.id) "
+                "where source = ?",
+                (program,),
+            )
+            db.execute(
+                "update edges set source = (select min(source) from edge_writers w where w.src = edges.src "
+                "and w.rel = edges.rel and w.dst = edges.dst) where source = ?",
+                (program,),
+            )
+        return found
+
+    @staticmethod
     def _short(row: sqlite3.Row) -> dict[str, Any]:
         return {"type": row["type"], "key": row["key"], "title": row["title"], "props": json.loads(row["props"])}
 
@@ -312,7 +384,8 @@ class Graph:
         return sides
 
     def node(self, type: Any, key: Any) -> dict[str, Any]:
-        """One node, whole: its title, props, text, who wrote it and when, and its edges each way."""
+        """One node, whole: its title, props, text, who wrote it last (`source`) and every program that wrote it
+        (`writers`), when, and its edges each way."""
         named = ref({"type": type, "key": key})
         with self._read() as db:
             row = db.execute("select * from nodes where type = ? and key = ?", named).fetchone()
@@ -322,6 +395,12 @@ class Graph:
                 **self._short(row),
                 "text": row["text"],
                 "source": row["source"],
+                "writers": [
+                    w["source"]
+                    for w in db.execute(
+                        "select source from node_writers where node = ? and source != '' order by source", (row["id"],)
+                    )
+                ],
                 "updated_at": row["updated_at"],
                 **self._links(db, row["id"], LIMIT_MAX),
             }

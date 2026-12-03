@@ -14,6 +14,16 @@ with these changes.
 
 ### Added
 
+- **Applets** ([docs](docs/concepts/applets.md)): a function's `"ui": "<page>"` and an app's page are shown inside
+  Claude as MCP Apps, each its own tool (`<program>__<function>`, `<app>__open`), the page made whole (its shell, its
+  files inlined) with `window.rrotor` to call the program's functions through the host.
+- **Reviews** ([docs](docs/concepts/reviews.md)): `RROTOR_REVIEW` (`create`, `update`, `remove`, `all`) has a
+  non-admin's deploy, publish or removal wait as a request the admin approves or rejects (`reviews`,
+  `program_approve`, `program_reject`; `/v1/reviews`); `RROTOR_ADMIN_KEYS_SHA256` names the admin's keys; the admin
+  revokes and restores a program (`program_revoke`, `program_restore`). Programs list their `state`.
+- **Data traced to its program**: every graph write is kept by its writer, so `program_data` counts what a program
+  wrote and `program_purge` (or `purge` on a revoke or a removal) pulls what it alone wrote, after it is gone too.
+
 - **Open source.** rrotor is licensed under Apache-2.0, with `LICENSE` and `NOTICE` (2026-11-25).
 - **Reasoning by proof.** A claim is checked against rules and facts with a solver (Z3), with no model:
   `ctx.graph.reason`, `POST /v1/graph/reason`, MCP `reason_check`. A program's rules are kept in the graph as a

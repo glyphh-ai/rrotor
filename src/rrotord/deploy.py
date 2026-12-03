@@ -91,7 +91,11 @@ class Deployer:
             raise DeployError(f"git {args[0]} failed: {done.why()}", code="E_GIT")
         return done.stdout.strip()
 
-    async def from_bundle(self, bundle: Path, commit: str, version: int | None = None) -> Version:
+    async def from_bundle(
+        self, bundle: Path, commit: str, version: int | None = None, activate: bool = True
+    ) -> Version:
+        """A version from a git bundle of the commit; `activate` False leaves it deployed but not active (it waits
+        for the rrotor's admin, docs/concepts/reviews.md)."""
         check_sha(commit)
         work = Path(tempfile.mkdtemp(dir=self._scratch()))
         try:
@@ -99,7 +103,7 @@ class Deployer:
             src = work / "src"
             await self._git(env, "init", "-q", str(src))
             await self._git(env, "fetch", "-q", str(bundle), commit, cwd=src)
-            return await self._install(env, src, commit, version)
+            return await self._install(env, src, commit, version, activate)
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
@@ -138,7 +142,9 @@ class Deployer:
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
-    async def from_repo(self, repo: str, commit: str, token: str | None, version: int | None = None) -> Version:
+    async def from_repo(
+        self, repo: str, commit: str, token: str | None, version: int | None = None, activate: bool = True
+    ) -> Version:
         check_sha(commit)
         if not REPO.match(repo):
             raise BadRequest("A repo is owner/name on GitHub.", code="E_REPO")
@@ -148,12 +154,13 @@ class Deployer:
             src = work / "src"
             await self._git(env, "init", "-q", str(src))
             await self._git(env, "fetch", "-q", "--depth", "1", f"{self.tools.github}/{repo}.git", commit, cwd=src)
-            return await self._install(env, src, commit, version)
+            return await self._install(env, src, commit, version, activate)
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
-    async def held(self, program: str, commit: str, version: int | None = None) -> Version:
-        """A commit this rrotor already holds (a deploy without a repo): made active, renumbered to the Cloud's."""
+    async def held(self, program: str, commit: str, version: int | None = None, activate: bool = True) -> Version:
+        """A commit this rrotor already holds (a deploy without a repo): made active (unless told otherwise),
+        renumbered to the Cloud's."""
         found = self.programs.by_sha(program, check_sha(commit))
         if found is None:
             raise DeployError(
@@ -162,7 +169,8 @@ class Deployer:
             )
         if version is not None and version != found.version:
             found = self.programs.renumber(found, version)
-        self.programs.activate(found)
+        if activate:
+            self.programs.activate(found)
         return found
 
     async def builtin(self, folder: Path) -> Version | None:
@@ -228,7 +236,9 @@ class Deployer:
         self.scratch.mkdir(parents=True, exist_ok=True)
         return self.scratch
 
-    async def _install(self, env: dict[str, str], src: Path, commit: str, version: int | None) -> Version:
+    async def _install(
+        self, env: dict[str, str], src: Path, commit: str, version: int | None, activate: bool = True
+    ) -> Version:
         await self._git(env, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", "FETCH_HEAD", cwd=src)
         head = await self._git(env, "rev-parse", "HEAD", cwd=src)
         if head != commit:
@@ -236,8 +246,8 @@ class Deployer:
         found = manifests.read(src)
         existing = self.programs.by_sha(found.name, commit)
         if existing is not None:
-            return await self.held(found.name, commit, version)
-        return await self._place(src, commit, found, version)
+            return await self.held(found.name, commit, version, activate)
+        return await self._place(src, commit, found, version, activate)
 
     async def _place(
         self, src: Path, commit: str, found: manifests.Manifest, version: int | None, activate: bool = True

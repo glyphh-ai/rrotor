@@ -10,7 +10,12 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 |---|---|
 | `programs_list` | The programs, their versions, the active one, its functions |
 | `program_deploy` `{repo, commit, token?}` | A commit of a GitHub repo as the program's next version |
-| `program_remove` `{name, version?}` | `DELETE /v1/programs/{name}` (the tool's call is the confirmation), with `version` `DELETE …/versions/{n}`: a program removed, and a CLI or an app the same way (there is no `cli_remove` or `app_remove`: each is a program) |
+| `program_remove` `{name, version?, purge?}` | `DELETE /v1/programs/{name}` (the tool's call is the confirmation), with `version` `DELETE …/versions/{n}`: a program removed, and a CLI or an app the same way (there is no `cli_remove` or `app_remove`: each is a program); `purge` (the admin's) pulls what it wrote to the graph; where removals are reviewed, a non-admin's waits |
+| `reviews` `{state?}` | `GET /v1/reviews`: what waits for the admin ([reviews](../concepts/reviews.md)) |
+| `program_approve` `{request, note?, purge?}`, `program_reject` `{request, note?}` | `POST /v1/reviews/{id}/approve`, `/reject`: the admin decides a request |
+| `program_revoke` `{program, purge?, note?}`, `program_restore` `{program, version?}` | `POST /v1/programs/{name}/revoke`, `/restore`: the admin takes a program out of use and brings it back |
+| `program_data` `{program}`, `program_purge` `{program}` | `GET /v1/programs/{name}/data`, `POST …/purge`: what a program keeps here, and pulling what it wrote |
+| `<program>__<function>`, `<app>__open` | A program's or an app's page shown in the conversation ([applets](../concepts/applets.md)) |
 | `program_call` `{program, function?, inputs?, version?, clearance?}` | Opens a run: the first `Result`, with its data |
 | `program_continue` `{run_id, answer}` | The next `Result` |
 | `program_cancel` `{run_id}` | Stops a run |

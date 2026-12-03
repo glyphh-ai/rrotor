@@ -1,0 +1,323 @@
+"""Reviews over the API (docs/concepts/reviews.md): a deploy, a publish and a removal by a caller who is not the admin
+wait as requests where the rrotor reviews them, and the admin approves or rejects them; the admin revokes a program
+and restores it; what a program wrote is counted and pulled when it is revoked or removed, over REST and MCP."""
+
+from __future__ import annotations
+
+import base64
+import dataclasses
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+
+from rrotord.access import Access, digest
+from rrotord.api import ops
+from rrotord.api.app import make
+from rrotord.audit import Audit
+from rrotord.catalogue import Catalogue
+from tests.daemon.api.conftest import Api, services
+from tests.daemon.api.test_apps import publish_body
+from tests.daemon.api.test_hosted import Vouches
+from tests.daemon.api.test_mcp import rpc, tool
+from tests.fakes import DONE_PROGRAM, GitRepo, install, manifest, token
+
+HOST = "rrotor.acme.com"
+PIPELINE = """
+from rrotor import Result
+
+ACME, DEAL = {"type": "account", "key": "acme"}, {"type": "deal", "key": "d1"}
+
+def start(ctx, inputs):
+    ctx.graph.upsert(nodes=[{**ACME, "title": "Acme"}, DEAL], edges=[{"from": DEAL, "rel": "of", "to": ACME}])
+    return Result.done({"wrote": True})
+"""
+
+
+@dataclasses.dataclass
+class Team:
+    """A self-hosted rrotor that reviews every change: the admin's key, a member's key and a member's sign-in."""
+
+    api: Api
+    admin: str
+    member: str
+    person: str
+
+    async def send(self, who: str, method: str, path: str, **kw: Any) -> tuple[int, Any]:
+        res = await self.api.client.request(method, path, headers={"Authorization": f"Bearer {who}"}, **kw)
+        return res.status, await res.json()
+
+
+@pytest.fixture
+async def team(tmp_path: Path, short_dir: Path) -> AsyncIterator[Team]:
+    admin, member, person = token(), token(), token()
+    s = services(tmp_path, short_dir, token())
+    s.config = dataclasses.replace(
+        s.config,
+        mode="self",
+        public_host=HOST,
+        local_token_sha256=None,
+        link=False,
+        review=("create", "update", "remove"),
+        admin_keys_sha256=(digest(admin),),
+    )
+    s.access = Access(s.config.data, (digest(admin), digest(member)))
+    s.introspect = Vouches(person, sub="dana", role="member")  # type: ignore[assignment]
+    s.catalogue = Catalogue(s.config.data, linked=False)
+    s.audit = Audit(tmp_path / "audit", "n1")
+    client: TestClient[web.Request, web.Application] = TestClient(TestServer(make(s)), headers={"Host": HOST})
+    await client.start_server()
+    yield Team(Api(client, s, admin, tmp_path), admin, member, person)
+    await s.runner.shutdown()
+    await client.close()
+
+
+def bundled(
+    tmp_path: Path, name: str, repo: GitRepo | None = None, text: str = "one"
+) -> tuple[GitRepo, dict[str, str]]:
+    repo = repo or GitRepo(tmp_path / f"src-{name}")
+    sha = repo.program(manifest(name, description=text))
+    raw = repo.bundle(tmp_path / f"{name}-{sha[:6]}.bundle").read_bytes()
+    return repo, {"bundle": base64.b64encode(raw).decode(), "commit": sha}
+
+
+async def removed(api: Api, **arguments: Any) -> dict[str, Any]:
+    """program_remove over MCP (its `name` argument is the tool helper's own)."""
+    _, body = await rpc(api, "tools/call", {"name": "program_remove", "arguments": arguments})
+    answer: dict[str, Any] = body["result"]["structuredContent"]
+    return answer
+
+
+async def by_mcp(team: Team, who: str, name: str, **arguments: Any) -> dict[str, Any]:
+    """One of the tools as this caller: its structured answer (a refusal's error too)."""
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+    res = await team.api.client.post("/mcp", json=body, headers={"Authorization": f"Bearer {who}"})
+    answer: dict[str, Any] = (await res.json())["result"]["structuredContent"]
+    return answer
+
+
+def kinds(team: Team) -> list[str]:
+    audit = team.api.services.audit
+    assert audit is not None
+    return [e["kind"] for e in reversed(audit.query({"limit": "200"})["events"]) if e["kind"].startswith("review.")]
+
+
+async def test_a_members_changes_wait_for_the_admin(team: Team, tmp_path: Path):
+    repo, one = bundled(tmp_path, "sample")
+    status, made = await team.send(team.member, "POST", "/v1/programs/deploy", json=one)
+    request = made["review"]
+    assert (status, made["version"], made["state"], request["op"], request["by"]) == (
+        201,
+        1,
+        "pending",
+        "create",
+        f"key:{digest(team.member)[:12]}",
+    )
+    status, listed = await team.send(team.member, "GET", "/v1/programs")
+    assert [(p["name"], p["state"], p["active"]) for p in listed["programs"]] == [("sample", "pending", None)]
+    status, body = await team.send(team.member, "POST", "/v1/runs", json={"program": "sample", "inputs": {}})
+    assert (status, body["error"]["code"]) == (404, "E_VERSION_MISSING")  # nothing of it runs yet
+    status, seen = await team.send(team.member, "GET", "/v1/reviews")
+    assert (seen["review"], seen["admin"], [r["id"] for r in seen["requests"]]) == (
+        ["create", "update", "remove"],
+        False,
+        [request["id"]],
+    )
+    status, body = await team.send(team.member, "POST", f"/v1/reviews/{request['id']}/approve")
+    assert (status, body["error"]["code"]) == (403, "E_ADMIN")
+    status, body = await team.send(team.person, "POST", f"/v1/reviews/{request['id']}/approve")
+    assert (status, body["error"]["code"]) == (403, "E_ADMIN")  # a member's sign-in is no admin either
+    status, done = await team.send(team.admin, "POST", f"/v1/reviews/{request['id']}/approve", json={"note": "ok"})
+    assert (status, done["request"]["state"], done["request"]["note"], done["active"]) == (200, "approved", "ok", True)
+    status, body = await team.send(team.admin, "POST", f"/v1/reviews/{request['id']}/reject")
+    assert (status, body["error"]["code"]) == (409, "E_REVIEW_DECIDED")
+    status, ran = await team.send(team.member, "POST", "/v1/runs", json={"program": "sample", "inputs": {}})
+    assert (status, ran["status"]) == (200, "done")
+    # the same commit again is no change at all
+    status, again = await team.send(team.member, "POST", "/v1/programs/deploy", json=one)
+    assert (status, "review" in again) == (201, False)
+    # an update waits too, the version running meanwhile; rejected, its version is gone
+    _, two = bundled(tmp_path, "sample", repo, "two")
+    status, made = await team.send(team.member, "POST", "/v1/programs/deploy", json=two)
+    assert (made["version"], made["review"]["op"]) == (2, "update")
+    assert team.api.services.programs.get("sample").version == 1
+    status, done = await team.send(team.admin, "POST", f"/v1/reviews/{made['review']['id']}/reject")
+    assert (status, done["request"]["state"]) == (200, "rejected")
+    assert [v.version for v in team.api.services.programs.versions("sample")] == [1]
+    # the admin's own deploy is active at once
+    _, three = bundled(tmp_path, "sample", repo, "three")
+    status, made = await team.send(team.admin, "POST", "/v1/programs/deploy", json=three)
+    assert (status, "review" in made, team.api.services.programs.get("sample").version) == (201, False, 2)
+    # a removal waits, and is done once approved
+    status, asked = await team.send(team.member, "DELETE", "/v1/programs/sample?confirm=sample")
+    assert (status, asked["removed"], asked["review"]["op"]) == (200, False, "remove")
+    assert team.api.services.programs.names() == ["sample"]
+    status, done = await team.send(team.admin, "POST", f"/v1/reviews/{asked['review']['id']}/approve")
+    assert (status, done["removal"]["removed"], team.api.services.programs.names()) == (200, True, [])
+    status, seen = await team.send(team.admin, "GET", "/v1/reviews?state=all")
+    assert [r["state"] for r in seen["requests"]] == ["approved", "rejected", "approved"]
+    asked, approved, rejected = "review.asked", "review.approved", "review.rejected"
+    assert kinds(team) == [asked, approved, asked, rejected, asked, approved]
+    status, body = await team.send(team.admin, "GET", "/v1/reviews?state=later")
+    assert (status, body["error"]["code"]) == (400, "E_INPUTS")
+
+
+async def test_a_rejected_create_leaves_nothing_and_a_stale_request_is_refused(team: Team, tmp_path: Path):
+    _, one = bundled(tmp_path, "sample")
+    _, made = await team.send(team.member, "POST", "/v1/programs/deploy", json=one)
+    await team.send(team.admin, "POST", f"/v1/reviews/{made['review']['id']}/reject")
+    assert team.api.services.programs.names() == []
+    _, made = await team.send(team.member, "POST", "/v1/programs/deploy", json=one)
+    team.api.services.programs.drop("sample")  # gone meanwhile
+    status, body = await team.send(team.admin, "POST", f"/v1/reviews/{made['review']['id']}/approve")
+    assert (status, body["error"]["code"]) == (409, "E_REVIEW_STALE")
+    status, done = await team.send(team.admin, "POST", f"/v1/reviews/{made['review']['id']}/reject")
+    assert (status, done["request"]["state"]) == (200, "rejected")
+    status, body = await team.send(team.admin, "POST", "/v1/reviews/nope/approve")
+    assert (status, body["error"]["code"]) == (404, "E_REVIEW_MISSING")
+    status, body = await team.send(team.admin, "POST", "/v1/reviews/nope/approve", json={"note": 3})
+    assert (status, body["error"]["code"]) == (400, "E_INPUTS")
+
+
+async def test_a_publish_by_a_member_waits_and_an_approved_app_keeps_serving(team: Team):
+    res = await team.api.client.post(
+        "/v1/apps", json=publish_body(), headers={"Authorization": f"Bearer {team.person}"}
+    )
+    made = await res.json()
+    assert (res.status, made["active"], made["review"]["op"], made["review"]["by"]) == (201, False, "create", "dana")
+    _, done = await team.send(team.admin, "POST", f"/v1/reviews/{made['review']['id']}/approve")
+    assert done["active"] is True
+    catalogue = team.api.services.catalogue
+    assert catalogue is not None
+    catalogue.linked = True
+    catalogue.set_one("board", 1, "approved", [])
+    res = await team.api.client.post(
+        "/v1/apps",
+        json=publish_body(files={"index.html": "<p>two</p>"}),
+        headers={"Authorization": f"Bearer {team.person}"},
+    )
+    two = await res.json()
+    _, done = await team.send(team.admin, "POST", f"/v1/reviews/{two['review']['id']}/approve")
+    assert (done["active"], team.api.services.programs.get("board").version) == (False, 1)  # left for the catalogue
+
+
+async def test_the_admin_revokes_restores_and_pulls_a_programs_data(api: Api):
+    s = api.services
+    install(s.programs, manifest("pipe", graph="write", data=True), PIPELINE)
+    install(s.programs, manifest("other", graph="write"), PIPELINE, sha="c" * 40)
+    for name in ("pipe", "other"):
+        res = await api.client.post("/v1/runs", json={"program": name, "inputs": {}}, headers=api.auth())
+        assert (await res.json())["status"] == "done"
+    await api.client.post("/v1/graph/upsert", json={"nodes": [{"type": "note", "key": "n"}]}, headers=api.auth())
+    install(s.programs, manifest("solo", graph="write"), PIPELINE.replace("acme", "solo"), sha="d" * 40)
+    await api.client.post("/v1/runs", json={"program": "solo", "inputs": {}}, headers=api.auth())
+    s.programs.data("solo").mkdir()
+    (s.programs.data("solo") / "rows.sqlite3").write_text("rows")
+    counted = await tool(api, "program_data", program="solo")
+    assert counted["structuredContent"] == {
+        "program": "solo",
+        "state": "active",
+        "files": 0,
+        "data": 1,
+        "graph": {"nodes": 1, "edges": 1, "shared_nodes": 1, "shared_edges": 0},  # the deal "d1" pipe wrote too
+    }
+    revoked = (await tool(api, "program_revoke", program="solo", purge=True, note="Bad data."))["structuredContent"]
+    assert (revoked["revoked"], revoked["version"], revoked["graph"]["nodes"], revoked["data"]) == (True, 1, 1, 1)
+    assert s.programs.active("solo") is None and not s.programs.data("solo").exists()
+    assert {p["name"]: p["state"] for p in (await tool(api, "programs_list"))["structuredContent"]["programs"]} == {
+        "other": "active",
+        "pipe": "active",
+        "solo": "revoked",
+    }
+    called = await tool(api, "program_call", program="solo")
+    assert called["structuredContent"]["error"]["code"] == "E_VERSION_MISSING"
+    again = (await tool(api, "program_revoke", program="solo"))["structuredContent"]
+    assert (again["version"], again["graph"]["nodes"]) == (1, 0)  # revoked already: the version it had
+    restored = (await tool(api, "program_restore", program="solo"))["structuredContent"]
+    assert (restored["restored"], restored["version"], s.programs.get("solo").version) == (True, 1, 1)
+    refused = await tool(api, "program_restore", program="solo")
+    assert refused["structuredContent"]["error"]["code"] == "E_NOT_REVOKED"
+    # removed with its data pulled; what it shared with another program stays
+    gone = await removed(api, name="pipe", purge=True)
+    assert (gone["purged"], gone["graph"], gone["kept"]) == (
+        True,
+        {"nodes": 0, "edges": 0, "shared_nodes": 2, "shared_edges": 1},
+        ops.KEPT_PURGED,
+    )
+    assert (
+        await api.client.post("/v1/graph/node", json={"type": "account", "key": "acme"}, headers=api.auth())
+    ).status == 200
+    # removed without a purge: counted, and pulled later
+    left = await removed(api, name="other")
+    assert (left["purged"], left["graph"]["nodes"]) == (False, 2)
+    status = await api.client.get("/v1/programs/other/data", headers=api.auth())
+    assert (await status.json())["state"] == "removed"
+    pulled = await (await api.client.post("/v1/programs/other/purge", headers=api.auth())).json()
+    assert (pulled["purged"], pulled["graph"]["nodes"], pulled["data"]) == (True, 2, 0)
+    schema = await (await api.client.get("/v1/graph", headers=api.auth())).json()
+    assert sorted(t["type"] for t in schema["types"]) == ["note"]  # the API's own write is no program's
+
+
+async def test_revoke_and_restore_over_rest_and_their_refusals(api: Api):
+    s = api.services
+    install(s.programs, manifest("sample"), DONE_PROGRAM)
+    res = await api.client.post("/v1/programs/sample/revoke", json={"note": 3}, headers=api.auth())
+    assert (res.status, (await res.json())["error"]["code"]) == (400, "E_INPUTS")
+    res = await api.client.post("/v1/programs/nope/revoke", headers=api.auth())
+    assert (res.status, (await res.json())["error"]["code"]) == (404, "E_PROGRAM_MISSING")
+    res = await api.client.post("/v1/programs/sample/revoke", headers=api.auth())
+    assert (await res.json())["revoked"] is True
+    ops.reviews(s).revoked["sample"]["version"] = None  # one revoked with none active
+    res = await api.client.post("/v1/programs/sample/restore", headers=api.auth())
+    assert (res.status, (await res.json())["error"]["code"]) == (400, "E_INPUTS")
+    res = await api.client.post("/v1/programs/sample/restore", json={"version": 1}, headers=api.auth())
+    assert (res.status, (await res.json())["version"]) == (200, 1)
+    res = await api.client.get("/v1/programs/Bad%20Name/data", headers=api.auth())
+    assert (res.status, (await res.json())["error"]["code"]) == (400, "E_INPUTS")
+    s.runner.graph = None  # a rrotor with no graph: nothing written there
+    res = await api.client.get("/v1/programs/sample/data", headers=api.auth())
+    assert (await res.json())["graph"] == ops.NOTHING
+    res = await api.client.post("/v1/programs/sample/purge", headers=api.auth())
+    assert (await res.json())["graph"] == ops.NOTHING
+
+
+async def test_a_deploy_of_a_revoked_program_waits_and_only_the_admin_pulls_data(team: Team, tmp_path: Path):
+    repo, one = bundled(tmp_path, "sample")
+    await team.send(team.admin, "POST", "/v1/programs/deploy", json=one)
+    status, done = await team.send(team.member, "POST", "/v1/programs/sample/revoke")
+    assert (status, done["error"]["code"]) == (403, "E_ADMIN")
+    await team.send(team.admin, "POST", "/v1/programs/sample/revoke")
+    _, two = bundled(tmp_path, "sample", repo, "two")
+    status, made = await team.send(team.member, "POST", "/v1/programs/deploy", json=two)
+    assert (made["review"]["op"], team.api.services.programs.active("sample")) == ("create", None)
+    status, body = await team.send(team.member, "DELETE", "/v1/programs/sample?confirm=sample&purge=true")
+    assert (status, body["error"]["code"]) == (403, "E_ADMIN")
+    status, body = await team.send(team.member, "POST", "/v1/programs/sample/purge")
+    assert (status, body["error"]["code"]) == (403, "E_ADMIN")
+    status, done = await team.send(team.admin, "POST", f"/v1/reviews/{made['review']['id']}/approve")
+    assert (done["active"], ops.reviews(team.api.services).revoked) == (True, {})
+    status, asked = await team.send(team.member, "DELETE", "/v1/programs/sample/versions/1")
+    assert asked["review"]["version"] == 1
+    status, done = await team.send(
+        team.admin, "POST", f"/v1/reviews/{asked['review']['id']}/approve", json={"purge": True}
+    )
+    assert (done["removal"]["version"], [v.version for v in team.api.services.programs.versions("sample")]) == (1, [2])
+    status, body = await team.send(team.member, "DELETE", "/v1/programs/nope?confirm=nope")
+    assert (status, body["error"]["code"]) == (404, "E_PROGRAM_MISSING")
+    # a removal rejected is not done; one the program's going withdraws (over MCP: the admin's tools too)
+    status, asked = await team.send(team.member, "DELETE", "/v1/programs/sample?confirm=sample")
+    said = await by_mcp(team, team.member, "reviews")
+    assert (said["admin"], [r["op"] for r in said["requests"]]) == (False, ["remove"])
+    done = await by_mcp(team, team.admin, "program_reject", request=asked["review"]["id"], note="Keep it.")
+    assert (done["request"]["state"], team.api.services.programs.names()) == ("rejected", ["sample"])
+    status, asked = await team.send(team.member, "DELETE", "/v1/programs/sample?confirm=sample")
+    refused = await by_mcp(team, team.member, "program_approve", request=asked["review"]["id"])
+    assert refused["error"]["code"] == "E_ADMIN"
+    assert (await by_mcp(team, team.admin, "program_purge", program="sample"))["purged"] is True
+    status, done = await team.send(team.admin, "DELETE", "/v1/programs/sample?confirm=sample")
+    assert done["removed"] is True
+    status, seen = await team.send(team.admin, "GET", "/v1/reviews?state=withdrawn")
+    assert [r["id"] for r in seen["requests"]] == [asked["review"]["id"]]  # the program went first

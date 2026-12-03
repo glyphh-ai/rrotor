@@ -37,6 +37,7 @@ from rrotord.introspect import Introspector
 from rrotord.link.credentials import Credentials
 from rrotord.parts import Parts
 from rrotord.programs import Programs, Version
+from rrotord.reviews import Reviews
 from rrotord.runner.engine import Runner
 from rrotord.sandbox.probe import Layers
 from rrotord.scheduler import Scheduler
@@ -85,6 +86,7 @@ class Services:
     scheduler: Scheduler | None = None  # the programs' schedules: fired by the daemon, listed and paused here
     catalogue: Catalogue | None = None  # the catalogue's word on the apps here (docs/concepts/apps.md)
     browser: Browser | None = None  # public, the link on: a browser's Glyphh sign-in, to open the apps
+    reviews: Reviews | None = None  # the changes that wait for the admin (rrotord/reviews.py); opened when asked for
 
 
 async def body(request: web.Request) -> dict[str, Any]:
@@ -167,7 +169,7 @@ def setup(app: web.Application, s: Services) -> None:
         return web.json_response({"runtime_id": s.credentials.runtime_id, "link": "connecting"})
 
     async def programs(_: web.Request) -> web.Response:
-        return web.json_response({"programs": s.programs.describe()})
+        return web.json_response({"programs": ops.programs(s)})
 
     async def deploy(request: web.Request) -> web.Response:
         return web.json_response(await ops.deploy(s, await body(request)), status=201)
@@ -183,7 +185,35 @@ def setup(app: web.Application, s: Services) -> None:
                 reason="confirm",
                 program=name,
             )
-        return web.json_response(await ops.program_remove(s, name, version))
+        return web.json_response(await ops.program_remove(s, name, version, request.query.get("purge") == "true"))
+
+    async def reviews_list(request: web.Request) -> web.Response:
+        return web.json_response(await ops.reviews_list(s, request.query.get("state")))
+
+    def deciding(approve: bool) -> Handler:
+        """A review request approved or rejected by the admin (docs/concepts/reviews.md): `{note?, purge?}`."""
+
+        async def handler(request: web.Request) -> web.Response:
+            data = await body(request) if request.body_exists else {}
+            asked, purge = request.match_info["request"], approve and data.get("purge") is True
+            return web.json_response(await ops.review_decide(s, asked, approve, data.get("note"), purge))
+
+        return handler
+
+    async def program_revoke(request: web.Request) -> web.Response:
+        data = await body(request) if request.body_exists else {}
+        name, purge = request.match_info["name"], data.get("purge") is True
+        return web.json_response(await ops.program_revoke(s, name, purge, data.get("note")))
+
+    async def program_restore(request: web.Request) -> web.Response:
+        data = await body(request) if request.body_exists else {}
+        return web.json_response(await ops.program_restore(s, request.match_info["name"], data.get("version")))
+
+    async def program_data(request: web.Request) -> web.Response:
+        return web.json_response(await ops.program_data(s, request.match_info["name"]))
+
+    async def program_purge(request: web.Request) -> web.Response:
+        return web.json_response(await ops.program_purge(s, request.match_info["name"]))
 
     async def secrets_list(request: web.Request) -> web.Response:
         return web.json_response(await ops.secrets_list(s, request.match_info["name"]))
@@ -481,6 +511,13 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_post("/v1/programs/deploy", deploy)
     app.router.add_delete("/v1/programs/{name}", program_remove)
     app.router.add_delete("/v1/programs/{name}/versions/{version}", program_remove)
+    app.router.add_post("/v1/programs/{name}/revoke", program_revoke)
+    app.router.add_post("/v1/programs/{name}/restore", program_restore)
+    app.router.add_get("/v1/programs/{name}/data", program_data)
+    app.router.add_post("/v1/programs/{name}/purge", program_purge)
+    app.router.add_get("/v1/reviews", reviews_list)
+    app.router.add_post("/v1/reviews/{request}/approve", deciding(True))
+    app.router.add_post("/v1/reviews/{request}/reject", deciding(False))
     app.router.add_get("/v1/programs/{name}/secrets", secrets_list)
     app.router.add_put("/v1/programs/{name}/secrets/{secret}", secret_set)
     app.router.add_delete("/v1/programs/{name}/secrets/{secret}", secret_delete)

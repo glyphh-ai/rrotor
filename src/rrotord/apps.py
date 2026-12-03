@@ -319,13 +319,13 @@ def mounted(source: str) -> str:
     return out + tail + TRAILER
 
 
-def shell(app: manifests.App, relative: str, data: bytes) -> tuple[bytes, str] | None:
-    """The file inside the shell its kind has (None: served as it is), as a page."""
+def shell(title: str, relative: str, data: bytes) -> tuple[bytes, str] | None:
+    """The file inside the shell its kind has (None: served as it is), as a page with this title."""
     suffix = PurePosixPath(relative).suffix.lower()
     kind = SHELLS.get(suffix)
     if kind is None:
         return None
-    title = html.escape(app.title)
+    title = html.escape(title)
     if kind == "image":
         page = IMAGE_SHELL.format(title=title, src=html.escape(quote(relative)))
     else:
@@ -439,7 +439,7 @@ class Apps:
         except (ValueError, OSError):
             raise AppError("No such file in this app.", code="E_APP_MISSING", status=404) from None
         if not path.strip("/") or relative.lower().endswith(".md"):
-            shelled = shell(app, relative, data)
+            shelled = shell(app.title, relative, data)
             if shelled is not None:
                 return shelled
         return data, content_type(relative)

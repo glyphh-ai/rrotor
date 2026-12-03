@@ -137,7 +137,8 @@ async def _serve(s: Services, op: Any, args: dict[str, Any]) -> dict[str, Any]:
         case "app_publish":
             return await ops.app_publish(s, dict(args.get("data") or {}))
         case "program_remove":
-            return await ops.program_remove(s, str(args.get("program") or ""), args.get("version"))
+            name, version = str(args.get("program") or ""), args.get("version")
+            return await ops.program_remove(s, name, version, bool(args.get("purge")))
         case "resume":
             return await ops.resume(s, run_id, args.get("answer"))
         case "cancel":

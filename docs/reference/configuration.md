@@ -24,6 +24,8 @@ is required, or malformed, stops it at start with `E_CONFIG`, naming the variabl
 | Variable | Default | Meaning |
 |---|---|---|
 | `RROTOR_AGENT_SESSIONS` | `off` | `on`: a caller may open a session with an agent itself (`agent_start`, `POST /v1/clis/{name}/agent`). Off, only a program runs one ([agents](../concepts/acp-agents.md)) |
+| `RROTOR_REVIEW` | `off` | The changes to programs that wait for the admin: `all`, or any of `create`, `update`, `remove`, comma-separated ([reviews](../concepts/reviews.md)) |
+| `RROTOR_ADMIN_KEYS_SHA256` | none | The runtime keys that are the admin's, by their SHA-256, comma-separated; none: every runtime key is |
 | `RROTOR_FOLDERS` | none | The folders of this machine a run may be given, absolute paths joined by `:` ([the machine's folders](../concepts/folders.md)) |
 | `RROTOR_PLATFORM_ORIGIN` | none | The one web origin whose pages may read this rrotor from a browser (`GET /v1/folders`, `/v1/work`) |
 | `RROTOR_TICKET_PUBLIC_KEYS` | none | The Ed25519 public keys a work ticket may be signed with, comma-separated base64 ([the work routes](work-api.md)) |

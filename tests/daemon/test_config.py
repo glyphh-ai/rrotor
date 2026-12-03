@@ -203,6 +203,20 @@ def test_an_agent_is_run_by_a_program_unless_the_owner_opens_sessions_to_callers
         config.load(SELF | {"RROTOR_AGENT_SESSIONS": "yes"})
 
 
+def test_the_changes_that_wait_for_the_admin_and_the_admins_keys_are_read():
+    assert (config.load(SELF).review, config.load(SELF).admin_keys_sha256) == ((), ())
+    assert config.load(SELF | {"RROTOR_REVIEW": "off"}).review == ()
+    assert config.load(SELF | {"RROTOR_REVIEW": "ALL"}).review == ("create", "update", "remove")
+    assert config.load(SELF | {"RROTOR_REVIEW": "create, remove,create"}).review == ("create", "remove")
+    keys = config.load(SELF | {"RROTOR_ADMIN_KEYS_SHA256": f"{'A' * 64}, {'b' * 64}"}).admin_keys_sha256
+    assert keys == ("a" * 64, "b" * 64)
+    for bad in ("delete", "all,create"):
+        with pytest.raises(RrotorError, match="RROTOR_REVIEW is off, all"):
+            config.load(SELF | {"RROTOR_REVIEW": bad})
+    with pytest.raises(RrotorError, match="RROTOR_ADMIN_KEYS_SHA256 is a comma-separated"):
+        config.load(SELF | {"RROTOR_ADMIN_KEYS_SHA256": "zz"})
+
+
 def test_logging_audit_and_drain_settings_are_read():
     c = config.load(
         {
