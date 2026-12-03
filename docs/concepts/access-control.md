@@ -76,7 +76,7 @@ Who an access is for is set by rrotor, from the run or the request, never by wha
 |---|---|
 | `id` | The grant's own name, at most 64 characters, one per plan. Not `owner`, `default-deny` or `classification`: those are the plan's own rules |
 | `to` | A principal: `program:`, `agent:`, `person:`, `role:` or `key:` and a name, `operator`, or `*` |
-| `action` | `read` or `write` |
+| `action` | `read` or `write`, or `call` (a program's call of another program's function, [below](#calls)) |
 | `on` | The datasets: `{dataset}` by its name, or any of `{kind, owner, tag}` together (all that are named must fit) |
 | `columns` | Optional: the columns granted, 500 at most. A read through rrotor's DuckDB shows these alone. None named: all of them |
 | `when` | Optional: a condition in the rules' own language ([reasoning](reasoning.md)). The grant holds when the moment's facts prove it |
@@ -130,6 +130,33 @@ is the clearance reading or writing it takes. Two clearances must both reach it:
 
 A program's own run called with less clearance does not reach its own classified tables: a read sees its other
 tables alone (the classified one is not there), and a write is refused, `classification`.
+
+A run nobody called (a schedule's, a trigger's) reads with the operator's `RROTOR_UNATTENDED_CLEARANCE` (1 unless
+set, [configuration](../reference/configuration.md)). A triggered run never reads with more than the run that caused
+its event, and a child run of `ctx.call` with no more than its caller: the clearance of a chain is the least along
+it.
+
+## Calls
+
+A program's call of another program's function (`ctx.call`, [calls](runs.md#calls)) is granted by the plan too, with
+the action `call`:
+
+```json
+{"id": "front-asks", "to": "program:front", "action": "call", "on": {"program": "asker", "function": "start"}}
+```
+
+- **`to`** is `program:<name>` or `*`: a call is a program's.
+- **`on`** is `{program, function?}`: the program it may call, and one function of it (none: any of its functions).
+  A grant of call has no `columns`. `when` and `note` read as in any grant; `clearance` is kept and reaches nothing,
+  since a call reads no dataset itself.
+- **Default deny, and no owner rule.** The first grant of call that names the caller and the callee and whose `when`
+  is proved decides. With none, the call is refused 403 `E_CALL_DENIED`, rule `default-deny` (or the `id` of the
+  grant whose `when` was refuted). A program calling its own function needs a grant too.
+- **The calling function must declare it** in its `calls` as well (`E_CALL_UNDECLARED`): the grant is the
+  operator's say, the manifest the program's.
+- **The child runs as the callee**, with the callee's own grants, and the caller's clearance.
+- **Seen:** each decision is an audit event `access.allow` or `access.deny` with `callee`. `access_check` (`POST
+  /v1/access/check`) asks `{principal, action: "call", callee: "<program>.<function>", at?}` without calling.
 
 ## How it is enforced
 

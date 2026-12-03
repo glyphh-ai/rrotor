@@ -1072,6 +1072,21 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool("schedule_resume", "Resume a paused schedule.", SCHEDULE_ARGS, schedule_resume),
     Tool(
+        "runs_dead",
+        "The dead letter: events (a dataset published, a function done, a graph type written, a hook) whose "
+        "triggered runs failed past their function's retries, or that their chain refused (E_CALL_DEPTH, "
+        "E_CALL_CYCLE): each with its id, event, function, attempts, last run and code; newest first.",
+        _obj({"program": {"type": "string"}}),
+        lambda s, a: ops.runs_dead(s, a),
+        True,
+    ),
+    Tool(
+        "run_replay",
+        "Run a dead event again (its id, as runs_dead lists it), from the queue, as a fresh chain. The admin's alone.",
+        _obj({"id": {"type": "integer"}}, ["id"]),
+        lambda s, a: ops.run_replay(s, a),
+    ),
+    Tool(
         "clis_list",
         "The command-line tools here: each one's version, command, install, allowed argument patterns, the "
         "patterns that need the person's approval, and signed_in: whether it is signed in for you (each signed-in "

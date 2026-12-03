@@ -46,6 +46,7 @@ BODY_MAX = 96 * 1024 * 1024  # a bundle in base64, with room
 # Ada's API (docs/concepts/ada.md): every answer says the contract it keeps and the Ada version here
 ADA_HEADERS = {"Glyphh-Contract": str(adas.CONTRACT), "Glyphh-Ada": adas.VERSION}
 DOWNLOADS = {"zip": "application/zip", "sqlite3": "application/vnd.sqlite3"}  # an export's file, by its ending
+EVENT_HEADER = "Rrotor-Event-Id"  # a hook's event id: the same id twice runs its function once
 
 
 Handler = Callable[[web.Request], Awaitable[web.Response]]
@@ -399,6 +400,22 @@ def setup(app: web.Application, s: Services) -> None:
     async def approvals(_: web.Request) -> web.Response:
         return web.json_response({"approvals": await ops.approvals(s)})
 
+    async def hook(request: web.Request) -> web.Response:
+        """A hook (docs/concepts/runs.md, triggers): its event id in `Rrotor-Event-Id`, its body any JSON (none: {})."""
+        raw = await request.read()
+        try:
+            sent = json.loads(raw) if raw.strip() else None
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise BadRequest("A hook's body is JSON.", code="E_HOOK") from None
+        m, event = request.match_info, request.headers.get(EVENT_HEADER)
+        return web.json_response(await ops.hook(s, m["program"], m["function"], event, sent), status=202)
+
+    async def runs_dead(request: web.Request) -> web.Response:
+        return web.json_response(await ops.runs_dead(s, dict(request.query)))
+
+    async def run_replay(request: web.Request) -> web.Response:
+        return web.json_response(await ops.run_replay(s, {"id": request.match_info["id"]}))
+
     async def parts_list(_: web.Request) -> web.Response:
         return web.json_response({"parts": Parts.view(s.parts.installed())})
 
@@ -606,6 +623,9 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_get("/v1/runs/{run_id}", run_status)
     app.router.add_get("/v1/runs/{run_id}/log", run_log)
     app.router.add_get("/v1/approvals", approvals)
+    app.router.add_post("/v1/hooks/{program}/{function}", hook)
+    app.router.add_get("/v1/dead", runs_dead)
+    app.router.add_post("/v1/dead/{id}/replay", run_replay)
     app.router.add_get("/v1/parts", parts_list)
     app.router.add_post("/v1/parts", local_only(s.config.mode, part_install))
     app.router.add_delete("/v1/parts/{name}", local_only(s.config.mode, part_remove))

@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -314,3 +315,53 @@ def test_a_cli_has_no_contract_and_no_datasets():
     for extra in extras:
         with pytest.raises(ValueError, match="a cli runs its command, so it has no"):
             m.Manifest.model_validate({**cli, **extra})
+
+
+def test_a_functions_calls_triggers_and_retry_are_read_and_checked():
+    """docs/reference/manifest.md: `calls`, `on` and `retry`; a program that calls runs on the head."""
+    fn = {
+        "calls": ["asker.start", "asker.start", "billing.check"],
+        "on": [{"published": "duck:crm/customers"}, {"completed": "crm.start"}, {"graph": "deal"}, {"hook": True}],
+        "retry": {"max": 3, "backoff": "PT1M"},
+    }
+    made = m.Manifest.model_validate({"name": "p", "functions": {"start": fn}})
+    start = made.functions["start"]
+    assert start.calls == ["asker.start", "billing.check"] and made.calling and made.head_only
+    assert [(t.kind, t.subject) for t in start.on] == [
+        ("published", "duck:crm/customers"),
+        ("completed", "crm.start"),
+        ("graph", "deal"),
+        ("hook", ""),
+    ]
+    assert start.retry is not None and [start.retry.wait(n) for n in (1, 2, 3)] == [60.0, 120.0, 240.0]
+    assert m.Retry(max=1).backoff == "PT30S" and m.seconds_of("P1DT1H30M0.5S") == 91800.5
+    assert m.seconds_of("P1Y2M3W") == (365 + 60 + 21) * 86400
+    with pytest.raises(ValueError, match="not an ISO 8601 duration"):
+        m.seconds_of("1h")
+    refused: list[tuple[dict[str, Any], str]] = [
+        ({"calls": ["asker"]}, "String should match pattern"),
+        ({"on": [{}]}, "an event is one of"),
+        ({"on": [{"graph": "deal", "hook": True}]}, "an event is one of"),
+        ({"on": [{"published": "s3:x"}]}, "s3"),
+        ({"on": [{"hook": False}]}, "Input should be True"),
+        ({"retry": {"max": 21}}, "less than or equal to 20"),
+        ({"retry": {"max": 1, "backoff": "PT25H"}}, "a day at most"),
+        ({"retry": {"max": 1, "backoff": "30s"}}, "a day at most"),
+    ]
+    for bad, why in refused:
+        with pytest.raises(ValueError, match=why):
+            m.Manifest.model_validate({"name": "p", "functions": {"start": bad}})
+
+
+def test_ada_may_learn_from_approved_outcomes_alone():
+    plain = m.Manifest.model_validate({"name": "p", "functions": {"start": {}}, "ada": "write"})
+    assert (plain.ada_access, plain.ada_learn) == ("write", "any")
+    approved = {"access": "write", "learn": "approved"}
+    learns = m.Manifest.model_validate({"name": "p", "functions": {"start": {}}, "ada": approved})
+    assert (learns.ada_access, learns.ada_learn, learns.head_only) == ("write", "approved", True)
+    none = m.Manifest.model_validate({"name": "p", "functions": {"start": {}}})
+    assert (none.ada_access, none.ada_learn) == (None, "any")
+    with pytest.raises(ValueError, match='set access to "write"'):
+        m.Manifest.model_validate(
+            {"name": "p", "functions": {"start": {}}, "ada": {"access": "read", "learn": "approved"}}
+        )

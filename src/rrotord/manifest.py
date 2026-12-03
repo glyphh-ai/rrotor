@@ -53,6 +53,70 @@ APPLETS = frozenset(
     {".html", ".htm", ".jsx", ".tsx", ".md", ".mmd", ".mermaid", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif"}
 )
 APPLET_REFUSED = "ui is a file inside src/: a page (.html, .jsx, .tsx), a .md document, a diagram or an image"
+CALLEE = r"^[a-z][a-z0-9_]{0,62}\.[a-z][a-z0-9_]{0,62}$"  # a function of a program: <program>.<function>
+DURATION = re.compile(r"^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?$")
+SPANS = (365 * 86400, 30 * 86400, 7 * 86400, 86400, 0, 3600, 60, 1)  # each group of DURATION in seconds (0: the T)
+EVENTS = ("published", "completed", "graph", "hook")  # what a function's `on` names
+
+
+def seconds_of(duration: str) -> float:
+    """An ISO 8601 duration (PT26H, P1D) in seconds, a year 365 days and a month 30; ValueError when it is none."""
+    found = DURATION.match(duration)
+    if found is None:
+        raise ValueError(f"{duration!r} is not an ISO 8601 duration: PT26H, P1D")
+    groups = (found.group(i) for i in (1, 2, 3, 4, 5, 6, 7, 8))
+    return sum(float(part[:-1]) * span for part, span in zip(groups, SPANS, strict=True) if part and span)
+
+
+class Trigger(BaseModel):
+    """One event a function runs on (`on`, docs/concepts/runs.md, triggers): one of a dataset published, a function
+    of a program done, a graph type written, or a hook posted to the function."""
+
+    model_config = ConfigDict(extra="forbid")
+    published: Annotated[str, Field(max_length=256)] | None = None
+    completed: Annotated[str, Field(pattern=CALLEE)] | None = None
+    graph: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")] | None = None
+    hook: Literal[True] | None = None
+
+    @model_validator(mode="after")
+    def _one(self) -> Trigger:
+        given = [k for k in EVENTS if getattr(self, k) is not None]
+        if len(given) != 1:
+            raise ValueError(
+                "an event is one of {published: dataset}, {completed: program.function}, {graph: type}, {hook: true}"
+            )
+        if self.published is not None:
+            dataset_kind(self.published)
+        return self
+
+    @property
+    def kind(self) -> str:
+        return next(k for k in EVENTS if getattr(self, k) is not None)
+
+    @property
+    def subject(self) -> str:
+        """What the event names: the dataset, the function, the type; a hook's is empty (it names its function)."""
+        return "" if self.hook else str(getattr(self, self.kind))
+
+
+class Retry(BaseModel):
+    """A triggered run that failed, run again (`retry`): at most `max` more times, `backoff` (an ISO 8601 duration,
+    a day at most) before the first, twice as long before each next one; then its event is dead letter."""
+
+    model_config = ConfigDict(extra="forbid")
+    max: int = Field(ge=0, le=20)
+    backoff: str = "PT30S"
+
+    @field_validator("backoff")
+    @classmethod
+    def _backoff(cls, value: str) -> str:
+        if not DURATION.match(value) or seconds_of(value) > 86400:
+            raise ValueError("backoff is an ISO 8601 duration of a day at most: PT30S, PT5M")
+        return value
+
+    def wait(self, attempt: int) -> float:
+        """The seconds before retry `attempt` (1, the first): the backoff, doubled each time."""
+        return seconds_of(self.backoff) * float(2 ** (attempt - 1))
 
 
 class Function(BaseModel):
@@ -89,6 +153,19 @@ class Function(BaseModel):
             raise ValueError(f"{info.field_name} is not a JSON Schema: {err.message}") from None
         return value
 
+    # the functions of other programs it calls with ctx.call, `<program>.<function>` (docs/concepts/runs.md, calls):
+    # a call needs one named here and a grant of `call` in the access plan
+    calls: list[Annotated[str, Field(pattern=CALLEE)]] = Field([], max_length=50)
+    # the events it runs on (docs/concepts/runs.md, triggers): a dataset published, a function done, a graph type
+    # written, a hook posted to it
+    on: list[Trigger] = Field([], max_length=50)
+    retry: Retry | None = None  # a triggered run that failed, run again: at most `max` times, `backoff` doubling
+
+    @field_validator("calls")
+    @classmethod
+    def _calls(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(value))
+
 
 # A program's contract (docs/reference/manifest.md, contract; docs/specs/semantic-pipelines.md, D1): what it is,
 # what it reads and what it makes, said for discovery. Descriptive: rrotor checks its shape, not the program's code.
@@ -117,7 +194,6 @@ DATASET = re.compile(
     r"|ada:(?P<ada>[a-z0-9][a-z0-9_.-]{0,62}))$"
 )
 RESERVED_TYPES = frozenset({"program", "dataset", "publication"})  # graph types rrotor alone writes (graph.py)
-DURATION = re.compile(r"^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?$")
 DatasetId = Annotated[str, Field(max_length=256)]
 
 
@@ -459,6 +535,22 @@ class App(BaseModel):
         return not self.roles or bool(set(self.roles) & {r.lower() for r in roles})
 
 
+class AdaAccess(BaseModel):
+    """`"ada": {"access": "write", "learn": "approved"}` (docs/concepts/ada.md, approved learning): what `"ada":
+    "<access>"` says, and whether an outcome it gives a case (a grade, a record with its outcome) needs an approval
+    the run holds."""
+
+    model_config = ConfigDict(extra="forbid")
+    access: Literal["read", "write"]
+    learn: Literal["any", "approved"] = "any"
+
+    @model_validator(mode="after")
+    def _learns(self) -> AdaAccess:
+        if self.learn == "approved" and self.access != "write":
+            raise ValueError('learn: "approved" is about the outcomes it records: set access to "write"')
+        return self
+
+
 class Manifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Annotated[str, Field(pattern=NAME)]
@@ -483,8 +575,9 @@ class Manifest(BaseModel):
     clis: list[Annotated[str, Field(pattern=NAME)]] = []  # the CLIs on this rrotor its functions run (ctx.cli)
     # the rrotor's graph (rrotord/graph.py), as ctx.graph: read it, or write it too (a pipeline); unset: neither
     graph: Literal["read", "write"] | None = None
-    # the rrotor's Ada models (rrotord/ada.py), as ctx.ada: decide and describe, or record, make and delete too
-    ada: Literal["read", "write"] | None = None
+    # the rrotor's Ada models (rrotord/ada.py), as ctx.ada: decide and describe, or record, make and delete too; or
+    # {access, learn}: with learn "approved", an outcome is given only with a person's approval (docs/concepts/ada.md)
+    ada: Literal["read", "write"] | AdaAccess | None = None
     # its own DuckDB database (rrotord/duck.py), as ctx.duck: query (its files, what it is granted), or keep tables too
     duck: Literal["read", "write"] | None = None
     # its calls may carry folders of this machine (rrotord/folders.py), mounted for the run and told as ctx.folders
@@ -618,7 +711,7 @@ class Manifest(BaseModel):
                     ("produces", "file"): (True, ""),
                     ("produces", "sqlite"): (sqlite, 'add "sqlite" to databases'),
                     ("produces", "graph"): (self.graph == "write", 'set "graph": "write"'),
-                    ("produces", "ada"): (self.ada == "write", 'set "ada": "write"'),
+                    ("produces", "ada"): (self.ada_access == "write", 'set "ada": "write"'),
                     ("consumes", "duck"): (self.duck is not None, 'set "duck"'),
                     ("consumes", "file"): (own or self.duck is not None, 'set "duck"'),
                     ("consumes", "sqlite"): (own and sqlite, "only its owner reads it, with sqlite in databases"),
@@ -628,6 +721,21 @@ class Manifest(BaseModel):
                 if not reached:
                     raise ValueError(f"contract.{side}: {name} is reached through {kind}: {fix}")
         return self
+
+    @property
+    def ada_access(self) -> Literal["read", "write"] | None:
+        """What `ada` lets ctx.ada do: read, write, or nothing (None), whichever form says it."""
+        return self.ada.access if isinstance(self.ada, AdaAccess) else self.ada
+
+    @property
+    def ada_learn(self) -> str:
+        """Whether an outcome it gives a case needs an approval the run holds (`approved`) or not (`any`)."""
+        return self.ada.learn if isinstance(self.ada, AdaAccess) else "any"
+
+    @property
+    def calling(self) -> bool:
+        """Whether a function of it calls another program's (ctx.call)."""
+        return any(f.calls for f in self.functions.values())
 
     @property
     def keeps_data(self) -> bool:
@@ -640,8 +748,9 @@ class Manifest(BaseModel):
         """A program that keeps state in its data folder (its SQLite database too), which never replicates, or reads
         secrets, which only the head's vault holds, or a CLI (its install, the head's build, and its home never
         replicate), or a program that runs CLIs (which run on the head), or one that names the graph, Ada or
-        DuckDB (the head's alone, as the vault is): every call to it runs on the head."""
-        local = self.graph is not None or self.ada is not None or self.duck is not None
+        DuckDB (the head's alone, as the vault is), or one that calls another program (a call runs on the head):
+        every call to it runs on the head."""
+        local = self.graph is not None or self.ada is not None or self.duck is not None or self.calling
         return self.keeps_data or bool(self.secrets) or self.kind == "cli" or bool(self.clis) or local
 
     def writes(self, function: str) -> bool:

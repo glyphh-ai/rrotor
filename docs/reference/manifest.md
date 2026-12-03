@@ -35,7 +35,7 @@
 | `schedules` | Functions the runtime calls by itself: each `{function, cron, tz?, input?, name?}` ([schedules](../concepts/schedules.md)) |
 | `clis` | The CLIs on this rrotor its functions run with `ctx.cli` (built in or deployed, [CLIs](../concepts/clis.md)): a deploy naming one this rrotor does not hold is refused (`E_MANIFEST`); every call runs on a cluster's head, where CLIs run |
 | `graph` | `read` or `write`: the rrotor's graph as `ctx.graph` ([the graph](../concepts/graph.md)), to search and walk it, or to write it too (a pipeline). Unset, `ctx.graph` refuses (`E_GRAPH_UNDECLARED`). Every call runs on a cluster's head, which keeps the graph. Not for a CLI |
-| `ada` | `read` or `write`: the rrotor's Ada models as `ctx.ada` ([Ada models](../concepts/ada.md)), to ask and describe them, or to record, make and delete too. Unset, `ctx.ada` refuses (`E_ADA_UNDECLARED`). Every call runs on a cluster's head, which keeps the models. Not for a CLI |
+| `ada` | `read` or `write`: the rrotor's Ada models as `ctx.ada` ([Ada models](../concepts/ada.md)), to ask and describe them, or to record, make and delete too. Or `{"access": "write", "learn": "approved"}`: a grade, or a record with an outcome, needs an approval the run holds ([approved learning](../concepts/ada.md#approved-learning)); `learn` is `any` (the default) or `approved`, and `approved` needs `access: write`. Unset, `ctx.ada` refuses (`E_ADA_UNDECLARED`). Every call runs on a cluster's head, which keeps the models. Not for a CLI |
 | `duck` | `read` or `write`: the program's own DuckDB database as `ctx.duck` ([DuckDB](../concepts/duck.md)), to query (its own files, and what [the access plan](../concepts/access-control.md) grants it), or to keep tables too (`load`, `execute`). Unset, `ctx.duck` refuses (`E_DUCK_UNDECLARED`). Every call runs on a cluster's head, which keeps the databases. Not for a CLI |
 | `folders` | `true`: a call of it may carry folders of the machine, mounted for the run and told as `ctx.folders` ([the machine's folders](../concepts/folders.md)). Unset, a call that carries any is refused (`E_FOLDERS_UNDECLARED`). Not for a CLI |
 | `connectors` | Accepted and kept; nothing uses them yet ([Not built yet](../not-built-yet.md)) |
@@ -44,6 +44,28 @@
 
 A function may also say `outputs`: a JSON Schema of its Result's data. It is checked to be a JSON Schema at deploy and
 shown by `programs_list`; a Result is not checked against it.
+
+## calls, on and retry
+
+A function may also say what it calls, what it runs on, and how a triggered run that failed goes again:
+
+```json
+"functions": {
+  "start": {
+    "calls": ["enrich.start", "billing.check"],
+    "on": [{ "published": "duck:crm/customers" }, { "hook": true }],
+    "retry": { "max": 3, "backoff": "PT30S" }
+  }
+}
+```
+
+| Key | What |
+|---|---|
+| `calls` | The functions of other programs it calls with `ctx.call`, each `<program>.<function>` (at most 50, repeats dropped). A call also needs a grant of `call` in [the access plan](../concepts/access-control.md#calls). A program with any `calls` runs on a cluster's head ([calls](../concepts/runs.md#calls)) |
+| `on` | The events it runs on, each exactly one of `{"published": "<dataset>"}`, `{"completed": "<program>.<function>"}`, `{"graph": "<type>"}` or `{"hook": true}` (at most 50) ([triggers](../concepts/runs.md#triggers)) |
+| `retry` | For a triggered run that ends other than `done`: `max` more runs (0 to 20) and `backoff`, an ISO 8601 duration of a day at most (default `PT30S`), doubled before each next one. Then its event is dead letter. Unset: no retry |
+
+Activation writes an edge `calls` from the program's node in the graph to each program it calls, with the functions.
 
 A deploy refuses (`E_MANIFEST`) a manifest with an unknown key, a bad value, or a function `program.py` does not
 define (read from its syntax tree: no program code runs outside the sandbox).
@@ -109,4 +131,5 @@ migration's name). A deploy checks their shape and keeps them. A table is publis
 `ctx.duck.publish` ([publication](../concepts/duck.md#publication)): merged by its `key`, its rows typed to its
 `columns` and held to its `checks` (a failing row quarantined), its facts proved against its `rules` (a broken one
 refuses the publication), its columns compared with the last published ones as its `evolution` allows. `freshness`
-is kept, not enforced.
+says how old its last publication may be: the catalog says `fresh: true` or `false` of it (`null` with none said),
+and a publication that uses it counts it in the fact `inputs_stale` when it is older, which its rules may refuse.

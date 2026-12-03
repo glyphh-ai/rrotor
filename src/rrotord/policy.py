@@ -46,6 +46,7 @@ is refused, `E_ACCESS_DENIED`, naming the rule that decided: `default-deny`, `cl
 from __future__ import annotations
 
 import datetime as dt
+import re
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -55,12 +56,14 @@ from rrotord import reason as reasons
 from rrotord.errors import BadRequest, Forbidden, NotFound, RrotorError
 from rrotord.graph import DATASET, LIMIT_MAX, PROGRAM, PUBLICATION, Graph
 from rrotord.graph import TEXT_MAX as NODE_TEXT_MAX
+from rrotord.manifest import NAME, seconds_of
 
 if TYPE_CHECKING:
     from rrotord.programs import Programs, Version
 
 PLAN, MOVED = "access_plan", "migration"  # the access plan's store: the plan, and the mark of the datasets' move
 LINKS = ("produces", "consumes")  # a program's edges to the datasets its contract names
+CALLS = "calls"  # a program's edge to each program a function of it calls (ctx.call)
 UNPUBLISHED: dict[str, Any] = {
     "version": 0,
     "published_at": None,
@@ -70,7 +73,8 @@ LINEAGE_DEPTH, LINEAGE_MAX, LINEAGE_PUBLICATIONS = 3, 10, 5  # a lineage's defau
 KINDS = ("duck", "file", "sqlite", "graph", "ada")
 OWNED = KINDS[:3]  # a program's own stores: the owner is in the dataset's name
 DEFAULTS = {"duck": "deny", "file": "deny", "sqlite": "deny", "graph": "allow", "ada": "allow"}
-ACTIONS = ("read", "write")
+ACTIONS = ("read", "write")  # on a dataset; a program's call of another is its own action, CALL
+CALL = "call"
 GRANTS_MAX, COLUMNS_MAX, TAGS_MAX, TEXT_MAX = 500, 500, 32, 2000
 WHEN = {  # the facts of a moment a grant's `when` may name
     "hour": "int",
@@ -201,8 +205,10 @@ def grant(given: Any, at: int) -> dict[str, Any]:
     kinds = ("program:", "agent:", "person:", "role:", "key:")
     if not isinstance(to, str) or not (to in ("*", "operator") or (to.startswith(kinds) and to.split(":", 1)[1])):
         raise refused(f"{where}.to is program:, agent:, person:, role: or key: and a name, operator or *.")
+    if given.get("action") == CALL:
+        return call_grant(given, where, name, to, on)
     if given.get("action") not in ACTIONS:
-        raise refused(f"{where}.action is read or write.")
+        raise refused(f"{where}.action is read, write or call.")
     if not isinstance(on, dict) or not on or set(on) - {"dataset", "kind", "owner", "tag"}:
         raise refused(f"{where}.on names the datasets: {{dataset}}, or any of {{kind, owner, tag}}.")
     if not all(isinstance(v, str) and v for v in on.values()) or on.get("kind", KINDS[0]) not in KINDS:
@@ -210,6 +216,11 @@ def grant(given: Any, at: int) -> dict[str, Any]:
     out: dict[str, Any] = {"id": name, "to": to, "action": given["action"], "on": dict(on)}
     if given.get("columns") is not None:
         out["columns"] = words(given["columns"], f"{where}.columns", COLUMNS_MAX)
+    return finished(out, given, where)
+
+
+def finished(out: dict[str, Any], given: dict[str, Any], where: str) -> dict[str, Any]:
+    """A grant's `when`, `clearance` and `note`, checked."""
     if given.get("when") is not None:
         try:
             reasons.check(WHEN, [], moment(dt.datetime.now(dt.UTC), 0.0, 0.0), given["when"])
@@ -222,6 +233,20 @@ def grant(given: Any, at: int) -> dict[str, Any]:
     return out
 
 
+def call_grant(given: dict[str, Any], where: str, name: str, to: str, on: Any) -> dict[str, Any]:
+    """A grant of `call` (docs/concepts/access-control.md, calls): `to` a program (or a role, or *), `on` the program
+    it may call, `{program, function?}` (no function: any of its functions); no columns."""
+    if not to.startswith("program:") and to != "*":
+        raise refused(f"{where}.to: a call is a program's, so a grant of call is to program:<name> or *.")
+    if not isinstance(on, dict) or "program" not in on or set(on) - {"program", "function"}:
+        raise refused(f"{where}.on names what may be called: {{program, function?}}.")
+    if not all(isinstance(v, str) and re.match(NAME, v) for v in on.values()):
+        raise refused(f"{where}.on names a program and a function by their names.")
+    if given.get("columns") is not None:
+        raise refused(f"{where}.columns are a read's: a call has none.")
+    return finished({"id": name, "to": to, "action": CALL, "on": dict(on)}, given, where)
+
+
 class Policy:
     def __init__(self, store: Graph, now: Callable[[], dt.datetime] | None = None, graph: Graph | None = None) -> None:
         self.store = store  # the access plan's own
@@ -231,6 +256,7 @@ class Policy:
         self._plan: dict[str, Any] | None = None
         self._known: dict[str, dict[str, Any]] = {}  # the entries read or written here, by name
         self._touched: dict[str, tuple[str, str]] = {}  # each entry's last access as last written: (minute, by)
+        self._programs: Programs | None = None  # the programs it follows (`follow`): what their manifests say
 
     def _stamp(self) -> str:
         return self.now().astimezone(dt.UTC).isoformat(timespec="seconds")
@@ -463,10 +489,31 @@ class Policy:
             self._touched[name] = (at[:16], by)
             self._put(name, {**held, "last_access": {"at": at, "by": by, "action": action}})
 
-    @staticmethod
-    def shown(name: str, props: dict[str, Any]) -> dict[str, Any]:
+    def shown(self, name: str, props: dict[str, Any]) -> dict[str, Any]:
         engines, raw = PATHS[props["kind"]]
-        return {"name": name, **props, "trusted_engines": engines, "raw_access": raw}
+        said = {"name": name, **props, "fresh": self.fresh(name, props.get("published_at"))}
+        return {**said, "trusted_engines": engines, "raw_access": raw}
+
+    def freshness(self, name: str) -> str | None:
+        """A dataset's `freshness` (an ISO 8601 duration), as the active version of the program that keeps it says
+        in its `datasets`; None for one that says none, or a dataset that is not a program's DuckDB table."""
+        if self._programs is None or not name.startswith("duck:"):
+            return None
+        owner, _, table = name[5:].partition("/")
+        active = self._programs.active(owner)
+        spec = active.manifest.datasets.get(table) if active is not None else None
+        return spec.freshness if spec is not None else None
+
+    def fresh(self, name: str, published_at: Any) -> bool | None:
+        """Whether a dataset is as fresh as its `freshness` says (docs/concepts/data-catalog.md, freshness): its last
+        publication within that long of now (never published: false); None when it says no freshness."""
+        freshness = self.freshness(name)
+        if freshness is None:
+            return None
+        if not isinstance(published_at, str):
+            return False
+        age = (self.now() - dt.datetime.fromisoformat(published_at)).total_seconds()
+        return age <= seconds_of(freshness)
 
     def entry(self, name: Any) -> dict[str, Any]:
         """One entry, whole; 404 `E_DATASET_MISSING`."""
@@ -539,6 +586,7 @@ class Policy:
             elif not programs.versions(found.program):
                 self.drop_program(found.program)
 
+        self._programs = programs
         programs.watchers.append(changed)
         for name in programs.names():
             active = programs.active(name)
@@ -590,15 +638,44 @@ class Policy:
             {"from": here, "rel": "produces", "to": {"type": DATASET, "key": key}, "props": {"published": True}}
             for key in published
         ]
-        before = self._linked(name)
-        self.graph.rewire(node, edges, LINKS, "rrotor")
+        # an edge `calls` to each program a function of it calls (docs/concepts/runs.md, calls), with the functions
+        callees: dict[str, list[str]] = {}
+        for function in said.functions.values():
+            for callee in function.calls:
+                program, _, called = callee.partition(".")
+                callees.setdefault(program, []).append(called)
+        edges += [
+            {"from": here, "rel": CALLS, "to": {"type": PROGRAM, "key": key}, "props": {"functions": sorted(set(fns))}}
+            for key, fns in sorted(callees.items())
+        ]
+        before, called_before = self._linked(name), self._called(name)
+        self.graph.rewire(node, edges, (*LINKS, CALLS), "rrotor")
         self.graph.prune(DATASET, before)
+        self.graph.prune(PROGRAM, called_before)
+
+    def _called(self, name: str) -> list[str]:
+        """The programs a program's node has an edge `calls` to."""
+        try:
+            out = self.graph.node(PROGRAM, name)["out"]
+        except NotFound:
+            return []
+        return [n["key"] for n in out if n["rel"] == CALLS and n["type"] == PROGRAM]
 
     def drop_program(self, name: str) -> None:
-        """A program gone: its node and its edges, and an empty dataset node left with no edge."""
-        before = self._linked(name)
-        self.graph.delete([{"type": PROGRAM, "key": name}])
+        """A program gone: its node and its edges, and an empty dataset or program node left with no edge. A program
+        another still calls stays an empty node, with that edge `calls`, as a dataset a contract names does."""
+        before, called = self._linked(name), self._called(name)
+        try:
+            callers = [n for n in self.graph.node(PROGRAM, name)["in"] if n["rel"] == CALLS]
+        except NotFound:
+            callers = []
+        if callers:
+            empty = {"type": PROGRAM, "key": name, "title": "", "props": {}, "text": ""}
+            self.graph.rewire(empty, [], (*LINKS, CALLS), "rrotor")
+        else:
+            self.graph.delete([{"type": PROGRAM, "key": name}])
         self.graph.prune(DATASET, before)
+        self.graph.prune(PROGRAM, called)
 
     def programs(self, query: str) -> list[str]:
         """The programs whose node's words answer `query` (BM25 over the graph's program nodes), the best first."""
@@ -704,5 +781,46 @@ class Policy:
         raise Forbidden(
             f"{who.id} may not {action} {name}: {why}. Access to data is by the access plan.",
             code="E_ACCESS_DENIED",
+            decision=decided,
+        )
+
+    def decide_call(self, who: Principal, program: str, function: str, at: dt.datetime | None = None) -> dict[str, Any]:
+        """Whether `who` (a program's run) may call `program.function` (docs/concepts/access-control.md, calls): the
+        first grant of `call` that names it and the callee, whose `when` is proved, decides; else it is refused,
+        `default-deny`. No owner rule (a program's call of itself needs a grant too), no default allow."""
+        at = at or self.now()
+        stamp = at.astimezone(dt.UTC).isoformat(timespec="seconds")
+        callee = f"{program}.{function}"
+        said = {"principal": who.id, "action": CALL, "dataset": None, "callee": callee, "at": stamp}
+        missed: dict[str, Any] = {"rule": "default-deny", "verdict": None}
+        for one in self.plan()["grants"]:
+            on = one["on"]
+            if one["action"] != CALL or not who.named(one["to"]):
+                continue
+            if on["program"] != program or on.get("function", function) != function:
+                continue
+            verdict = "proved"
+            if "when" in one:
+                facts = moment(at, min(who.clearance, one["clearance"]), 0.0)
+                verdict = reasons.check(WHEN, [], facts, one["when"])["verdict"]
+            if verdict == "proved":
+                return {**said, "allowed": True, "rule": one["id"], "verdict": verdict, "columns": None}
+            missed = {"rule": one["id"], "verdict": verdict}
+        return {**said, "allowed": False, **missed, "columns": None}
+
+    def require_call(self, who: Principal, program: str, function: str) -> dict[str, Any]:
+        """The decision that lets a program's run call `program.function`; refused, 403 `E_CALL_DENIED` with the rule
+        that decided."""
+        decided = self.decide_call(who, program, function)
+        if decided["allowed"]:
+            return decided
+        why = (
+            "no grant of call names it"
+            if decided["rule"] == "default-deny"
+            else f"the grant {decided['rule']} does not hold now"
+        )
+        raise Forbidden(
+            f"{who.id} may not call {program}.{function}: {why}. A call is granted by the access plan.",
+            code="E_CALL_DENIED",
             decision=decided,
         )

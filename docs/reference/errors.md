@@ -68,6 +68,27 @@ without one is a failed run's, or is raised inside a cluster or at start.
 | `E_DATABASE_UNDECLARED` | failed run | `ctx.db` without `"databases": ["sqlite"]` |
 | `E_PART_MISSING` | failed run | A part the manifest needs is not installed |
 
+## Calls and triggers
+
+| Code | Status | When |
+|---|---|---|
+| `E_CALL_UNDECLARED` | in a program | `ctx.call` of a function the calling function's `calls` does not name ([calls](../concepts/runs.md#calls)) |
+| `E_CALL_DENIED` | in a program, 403 | No grant of `call` in the access plan lets this program call it (or no plan is kept), with `decision` |
+| `E_CALL_DEPTH` | in a program, dead letter | The call, or a triggered run, would go past the chain's depth (`RROTOR_CALL_DEPTH`, 4) |
+| `E_CALL_CYCLE` | in a program, dead letter | The function is in the chain's path already: A calls B calls A, or a run triggered by its own event |
+| `E_BUDGET` | in a program | The chain's runs (`RROTOR_CALL_RUNS`) or seconds (`RROTOR_CALL_SECONDS`) are spent |
+| `E_CALL` | in a program | A child that ended other than `done` with no code of its own (cancelled, expired) |
+| `E_HOOK` | 400 | A hook with no event id, one longer than 200 characters or with control characters, a body over 64 KB or not JSON ([triggers](../concepts/runs.md#triggers)) |
+| `E_HOOK_MISSING` | 404 | The function's `on` has no `{hook: true}` |
+| `E_QUEUE_FULL` | 503 | The trigger queue holds `RROTOR_TRIGGER_QUEUE` events: send the hook again later (`Retry-After`) |
+| `E_TRIGGERS` | 503 | No trigger queue is kept here |
+| `E_TRIGGER` | dead letter | An event whose run could not be started for a reason of rrotor's own (logged) |
+| `E_EVENT_MISSING` | 404 | `run_replay` of an id the queue does not hold |
+| `E_EVENT_STATE` | 409 | `run_replay` of an event that is not dead letter |
+
+In a program each refused call is a `CallError` with the code. A dead event keeps the code its last run failed with
+(a failed run's own, or `E_RUN_<STATUS>` for one that ended with none).
+
 ## Secrets, schedules, folders
 
 | Code | Status | When |
@@ -151,6 +172,7 @@ These are the contract's codes, so the `glyphh` SDK raises its typed errors ([Ad
 | `E_ADA` | 400, 503 | A request Ada cannot read; no models are kept here |
 | `E_ADA_KERNEL` | 500 | Anything else the kernel raised |
 | `E_ADA_UNDECLARED`, `E_ADA_READONLY` | in a program | `ctx.ada` without `"ada"`; a write with `"ada": "read"` |
+| `E_GRADE_UNAPPROVED` | in a program | Under `"learn": "approved"`, a grade or a record with an outcome that names no `approval`, or a step this run holds no approved answer for ([approved learning](../concepts/ada.md#approved-learning)) |
 
 ## Apps and the browser
 

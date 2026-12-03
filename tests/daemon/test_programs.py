@@ -122,6 +122,9 @@ def test_describe_shows_the_active_or_the_latest(tmp_path):
             "writes": False,
             "ui": None,
             "outputs": None,
+            "calls": [],
+            "on": [],
+            "retry": None,
         }
     }
     assert described["a"]["contract"] is None

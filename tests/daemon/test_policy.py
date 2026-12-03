@@ -106,6 +106,7 @@ def test_an_earlier_releases_datasets_move_into_the_graph_once_and_stay_where_th
         "version": 0,
         "published_at": None,
         "quality": None,
+        "fresh": None,  # no freshness said
         "trusted_engines": ["Ada (ctx.ada, the models' API)"],
         "raw_access": "nobody: a model's store is rrotor's",
     }
@@ -353,3 +354,68 @@ def test_a_requests_actor_is_a_principal():
     assert person.id == "person:a@b.c" and person.named("role:analyst") and not person.named("role:admin")
     assert person.named("role:finance") and caller({"type": "sign-in", "sub": "x"}).roles == frozenset()
     assert caller({"type": "link"}).id == caller({}).id == "rrotor" and person.named("*")
+
+
+def test_a_call_is_granted_by_a_grant_of_call_alone(access):
+    """docs/concepts/access-control.md, calls: no owner rule, no default allow; the first grant that names the caller
+    and the callee and whose `when` holds decides."""
+    front = Principal("program", "front")
+    plan = [
+        {"id": "reads", "to": "program:front", "action": "read", "on": {"kind": "graph"}},
+        {"id": "nights", "to": "*", "action": "call", "on": {"program": "asker"}, "when": "weekday >= 5"},
+        {"id": "other", "to": "program:back", "action": "call", "on": {"program": "asker"}},
+        {"id": "decide", "to": "program:front", "action": "call", "on": {"program": "asker", "function": "decide"}},
+        {"id": "office", "to": "program:front", "action": "call", "on": {"program": "asker"}, "when": "time >= 900"},
+    ]
+    access.set_plan({"grants": plan}, "operator")
+    assert access.decide_call(front, "asker", "start")["rule"] == "office"
+    assert access.require_call(front, "asker", "decide")["rule"] == "decide"
+    assert access.decide_call(front, "front", "start")["rule"] == "default-deny"  # itself: a grant too
+    access.set_plan({"grants": plan[:2]}, "operator")
+    denied = access.decide_call(front, "asker", "start")
+    assert (denied["allowed"], denied["rule"], denied["verdict"]) == (False, "nights", "refuted")
+    with pytest.raises(RrotorError) as refused:
+        access.require_call(front, "asker", "start")
+    assert refused.value.code == "E_CALL_DENIED" and "nights does not hold now" in refused.value.message
+    good = plan[3]
+    for bad in (
+        {**good, "to": "person:a@b.c"},
+        {**good, "on": {"function": "start"}},
+        {**good, "on": {"program": "asker", "dataset": "x"}},
+        {**good, "on": {"program": "Asker"}},
+        {**good, "columns": ["a"]},
+    ):
+        assert refusal(access.set_plan, {"grants": [bad]}, "operator") == (422, "E_ACCESS"), bad
+
+
+def test_a_dataset_is_fresh_while_its_last_publication_is_within_its_freshness(tmp_path, clock):
+    programs = Programs(tmp_path)
+    access = Access(Graph(tmp_path / "catalog"), clock, graph=Graph(tmp_path))
+    datasets = {"subscriptions": {"key": ["id"], "columns": {"id": "varchar"}, "freshness": "PT1H"}}
+    made = Manifest.model_validate({"name": "sales", "functions": {"start": {}}, "duck": "write", "datasets": datasets})
+    assert access.fresh(SUBS, None) is None  # it follows no programs yet: no freshness known
+    programs.activate(programs.record("sales", 1, SHA1, made))
+    access.follow(programs)
+    access.register(SUBS, "sales", COLUMNS)
+    assert access.entry(SUBS)["fresh"] is False  # never published
+    assert access.fresh(SUBS, clock.at.isoformat()) is True
+    assert access.fresh(SUBS, (clock.at - dt.timedelta(hours=2)).isoformat()) is False
+    assert access.fresh("duck:sales/other", None) is access.fresh("graph:deal", None) is None
+    assert access.fresh("duck:gone/x", None) is None
+
+
+def test_a_program_another_calls_stays_an_empty_node_while_it_is_called(tmp_path, clock):
+    graph, programs = Graph(tmp_path), Programs(tmp_path)
+    access = Access(Graph(tmp_path / "catalog"), clock, graph=graph)
+    access.follow(programs)
+    calls = {"start": {"calls": ["asker.start", "asker.decide"]}}
+    caller_ = Manifest.model_validate({"name": "front", "functions": calls})
+    callee = Manifest.model_validate({"name": "asker", "functions": {"start": {}}})
+    programs.activate(programs.record("asker", 1, SHA1, callee))
+    programs.activate(programs.record("front", 1, SHA1, caller_))
+    [edge] = graph.node("program", "front")["out"]
+    assert (edge["rel"], edge["key"], edge["edge"]["functions"]) == ("calls", "asker", ["decide", "start"])
+    programs.drop("asker")
+    assert graph.node("program", "asker")["props"] == {} and graph.node("program", "asker")["in_total"] == 1
+    programs.drop("front")
+    assert refusal(graph.node, "program", "asker") == (404, "E_GRAPH_NODE")  # called no longer: gone

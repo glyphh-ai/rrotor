@@ -18,6 +18,9 @@ h = Harness(program, tmp_path, approvals={"start": {"write"}}, http=FakeHttp({"h
 #   FakeDuck("write", keys={"customers": ["id"]}) publishes (ctx.duck.publish): h.duck.published, h.duck.watermarks
 # the data catalog (ctx.catalog): catalog=FakeCatalog([{"name": "duck:billing/subs", "kind": "duck", ...}])
 # the machine's folders the run is given (ctx.folders): folders=[{"path": str(tmp_path / "docs"), "access": "read"}]
+# other programs' functions (ctx.call): calls={"billing.check": {"ok": True}} (data, a Result, or a function of the
+#   inputs); h.call_calls lists each call made
+# Ada's approved learning: h.ada.approvals lists each (op, approval) a grade or a record named
 r = h.call("start", {"day": "2026-10-14"})   # Result needs_approval
 r = h.resume({"approved": True})               # Result done
 """
@@ -305,11 +308,14 @@ class FakeAda:
         self.said: dict[str, Callable[[dict[str, Any]], Any]] = {}
         self.models: dict[str, dict[str, Any]] = {name: dict(spec) for name, spec in (models or {}).items()}
         self.cases: dict[str, list[dict[str, Any]]] = {name: [] for name in self.models}
+        self.approvals: list[tuple[str, str]] = []  # each (op, approval) a grade or a record named
         self._recorded = 0
 
     def ask(self, ask: dict[str, Any]) -> dict[str, Any]:
         """One call of Ada, answered as rrotor answers the worker."""
         op, args = str(ask["ada"]), dict(ask["args"])
+        if "approval" in args:  # the step an outcome stands on (rrotor checks it against the run): kept to look at
+            self.approvals.append((op, str(args.pop("approval"))))
         try:
             if op not in ("models", "create", "beam") and args.get("model") not in self.models:
                 raise _Refused("E_MODEL_MISSING", f"There is no model named {args.get('model')} here.")
@@ -690,7 +696,12 @@ class Harness:
         ada: FakeAda | None = None,
         duck: FakeDuck | None = None,
         catalog: FakeCatalog | None = None,
+        calls: Mapping[str, Any] | None = None,
     ) -> None:
+        # ctx.call: what each `<program>.<function>` answers: a Result, its data (done), or a function of the inputs
+        # answering either; one not named is refused E_CALL_UNDECLARED, as its absence from `calls` is on rrotor
+        self.calls = dict(calls or {})
+        self.call_calls: list[tuple[str, dict[str, Any]]] = []  # each call made: (program.function, inputs)
         self.program, self.files, self.database = program, files, database
         self.duck = duck or FakeDuck(None)  # ctx.duck: a manifest that names none refuses, as on rrotor
         self.duck.files, self.duck.data = self.duck.files or files, self.duck.data or data  # its files: the run's own
@@ -746,7 +757,21 @@ class Harness:
             folders=self.folders,
         )
 
+    def _call(self, ask: dict[str, Any]) -> dict[str, Any]:
+        """ctx.call, answered as the test says the callee answers."""
+        callee, inputs = f"{ask['program']}.{ask['function']}", dict(ask["inputs"])
+        if callee not in self.calls:
+            reason = f"{callee} is not in this test's calls (on rrotor: not in the function's calls)."
+            return {"status": "failed", "data": {"code": "E_CALL_UNDECLARED", "reason": reason}}
+        self.call_calls.append((callee, inputs))
+        said = self.calls[callee]
+        answer = said(inputs) if callable(said) else said
+        found = answer if isinstance(answer, Result) else Result.done(answer)
+        return {**found.to_json(), "run_id": f"call-{callee}"}
+
     def _cli(self, ask: dict[str, Any]) -> dict[str, Any]:
+        if "call" in ask:
+            return self._call(ask["call"])
         name = ask["cli"]
         fake = self.clis[name]
         assert fake is not None  # noqa: S101  (ctx.cli refuses a CLI that is not here first)

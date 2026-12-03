@@ -16,6 +16,31 @@ was rebuilt with these changes; `0.11.0` is the tag that names them.
 
 ### Added
 
+- **Calls between programs** ([semantic pipelines](docs/specs/semantic-pipelines.md), phase 3, D9):
+  `ctx.call(program, function, inputs, key=)` runs another program's function as a child run, once per run. The
+  callee must be in the function's `calls` (`E_CALL_UNDECLARED`), and the access plan must grant the new action
+  `call` on it to `program:<caller>` (`E_CALL_DENIED`; default deny, no owner rule). The child runs as the callee
+  with its own grants and the caller's clearance. A chain carries a depth (`RROTOR_CALL_DEPTH`, 4, `E_CALL_DEPTH`),
+  its path (a repeat is `E_CALL_CYCLE`) and a shared budget of runs and seconds (`E_BUDGET`). A child that waits
+  puts its caller in waiting, and the caller's answer goes to it. Activation writes a `calls` edge; a calling
+  program runs on the head; `run.call` carries `by` and `depth`. `access_check` checks a grant of call
+  ([docs](docs/concepts/runs.md#calls)).
+- **Triggers** (phase 3, D10): a function's `on` (`published`, `completed`, `graph`, `hook`) runs it from a durable
+  SQLite queue on the head (`/data/triggers/queue.sqlite3`), each event id at most once. Hooks are
+  `POST /v1/hooks/{program}/{function}` with `Rrotor-Event-Id`. A triggered run carries its cause's chain, so a loop
+  is dead letter (`E_CALL_CYCLE`, `E_CALL_DEPTH`). Concurrency is bounded (`RROTOR_TRIGGER_CONCURRENCY`); a full
+  queue refuses a hook 503 `E_QUEUE_FULL` and drops nothing. `retry: {max, backoff}` doubles its ISO 8601 backoff,
+  then dead letter: `runs_dead` (`GET /v1/dead`) and `run_replay` (`POST /v1/dead/{id}/replay`, the admin's). A
+  restart keeps and runs what was queued. Audit events `trigger.hook`, `trigger.retry`, `trigger.dead`,
+  `trigger.replay` ([docs](docs/concepts/runs.md#triggers)).
+- **Unattended clearance**: `RROTOR_UNATTENDED_CLEARANCE` (default 1) is the clearance scheduled and triggered runs
+  read with; a triggered run never reads with more than its cause.
+- **Approved learning** (phase 3, D11): `"ada": {"access": "write", "learn": "approved"}` refuses a grade, or a
+  record with an outcome, `E_GRADE_UNAPPROVED` unless it names `approval="<step>"`, an `ask_approval` of this run
+  the person approved; audited `ada.unapproved` ([docs](docs/concepts/ada.md#approved-learning)).
+- **Freshness said**: a publication's facts gain `inputs_stale` (inputs older than their own `freshness`), and
+  `datasets_find` and `catalog_show` answer `fresh: true|false|null`.
+- **The SDK's harness**: `Harness(calls=...)` and `h.call_calls`; `FakeAda.approvals`.
 - **Publication** ([semantic pipelines](docs/specs/semantic-pipelines.md), phase 2): `ctx.duck.publish(table,
   rows, deleted=, watermark=, uses=, replace=, id=)` publishes one of the manifest's `datasets`: the rows staged a
   batch at a time, then, in one DuckDB transaction of the program's database, checked (`checks` quarantine failing

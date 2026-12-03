@@ -59,7 +59,9 @@ class Scheduler:
         leading: Callable[[], bool] = lambda: True,
         audit: Audit | None = None,
         sleep: Sleep = asyncio.sleep,
+        clearance: float = 1.0,
     ) -> None:
+        self.clearance = clearance  # what a scheduled run reads with: the operator's RROTOR_UNATTENDED_CLEARANCE
         self.programs, self.runner, self.path = programs, runner, data / "schedules.json"
         self.clock, self.leading, self.audit, self.sleep = clock, leading, audit, sleep
         self.due: dict[str, tuple[str, dt.datetime]] = {}  # each schedule's (cron and zone, next fire)
@@ -149,6 +151,7 @@ class Scheduler:
                     version=version.version,
                     caller="schedule",
                     run_id=run_id,
+                    clearance=self.clearance,
                 )
             except RrotorError as err:
                 last = {"run_id": None, "at": stamp(now), "status": "refused", "code": err.code}

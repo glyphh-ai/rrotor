@@ -485,3 +485,18 @@ def test_adas_models_are_asked_and_recorded_to_by_the_plan(guard):
     with pytest.raises(RrotorError):  # with no audit kept, a refusal is a refusal all the same
         Guard(guard.access).need(maker, "read", "ada:shared")
     assert Guard(guard.access).need(other, "read", "ada:tickets")["rule"] == "other-asks"
+
+
+def test_a_call_is_let_through_by_a_grant_of_call_and_audited_either_way(guard):
+    grant = {"id": "reports-billing", "to": "program:reports", "action": "call", "on": {"program": "billing"}}
+    guard.access.set_plan({"grants": [grant]}, "operator")
+    assert guard.need_call(REPORTS, "billing", "start")["rule"] == "reports-billing"
+    with pytest.raises(RrotorError) as refused:
+        guard.need_call(BILLING, "reports", "start")
+    assert refused.value.code == "E_CALL_DENIED"
+    seen = [(kind, said["callee"], said["allowed"]) for kind, said in guard.audit.seen]
+    assert seen == [("access.allow", "billing.start", True), ("access.deny", "reports.start", False)]
+    quiet = Guard(guard.access)  # with no audit kept, the same decisions
+    assert quiet.need_call(REPORTS, "billing", "x")["allowed"] is True
+    with pytest.raises(RrotorError):
+        quiet.need_call(BILLING, "reports", "start")

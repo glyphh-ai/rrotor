@@ -31,6 +31,16 @@ is required, or malformed, stops it at start with `E_CONFIG`, naming the variabl
 | `RROTOR_TICKET_PUBLIC_KEYS` | none | The Ed25519 public keys a work ticket may be signed with, comma-separated base64 ([the work routes](work-api.md)) |
 | `RROTOR_RELEASE_PUBLIC_KEY` | none | The key a part's signature is checked with ([parts](../concepts/parts.md)) |
 
+## Calls and triggers
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RROTOR_UNATTENDED_CLEARANCE` | `1` | The clearance, 0 to 1, a run nobody called reads with: a schedule's, a trigger's ([access control](../concepts/access-control.md#classification-and-clearance)). A triggered run never reads with more than the run that caused its event |
+| `RROTOR_CALL_DEPTH` | `4` | How deep a chain of calls and triggered runs goes (`E_CALL_DEPTH`) ([calls](../concepts/runs.md#calls)) |
+| `RROTOR_CALL_RUNS`, `RROTOR_CALL_SECONDS` | `32`, `900` | A chain's budget: the child runs it may open, and the seconds from its first run (`E_BUDGET`) |
+| `RROTOR_TRIGGER_CONCURRENCY` | `4` | Triggered runs at once; the others wait in the queue ([triggers](../concepts/runs.md#triggers)) |
+| `RROTOR_TRIGGER_QUEUE` | `10000` | The events waiting past which a hook is refused 503 `E_QUEUE_FULL` (rrotor's own events are always kept) |
+
 ## A server and its link (optional)
 
 With none of these set, rrotor has no link and calls nobody.

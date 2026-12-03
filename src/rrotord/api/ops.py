@@ -32,6 +32,7 @@ from rrotord.programs import Version
 from rrotord.reviews import Reviews
 from rrotord.runner.record import Run
 from rrotord.scheduler import Scheduler
+from rrotord.triggers import Triggers
 from rrotord.vault import Vault
 
 if TYPE_CHECKING:
@@ -826,6 +827,8 @@ async def graph(s: Services, op: str, data: dict[str, Any]) -> dict[str, Any]:
     done = await s.runner.graph.call(op, data)
     if op in graphs.WRITES and s.audit is not None:
         s.audit.emit(f"graph.{op}", nodes=done["nodes"], edges=done["edges"], outcome={"status": "done", "code": None})
+    if op in graphs.WRITES and s.runner.triggers is not None:  # the functions on {graph: <type>} (triggers.py)
+        s.runner.triggers.written(op, Guard.types(data))
     return guard.graph_after(who, op, data, done) if guard is not None else done
 
 
@@ -895,6 +898,13 @@ async def access_plan(s: Services, op: str, data: dict[str, Any]) -> dict[str, A
         return done
     if op != "check":
         raise BadRequest(f"There is no access operation {op!r}: show, set, check.", code="E_ACCESS")
+    if data.get("action") == policies.CALL:  # {principal, action: call, callee: <program>.<function>, at?}
+        callee = data.get("callee")
+        if not isinstance(callee, str) or not re.match(manifests.CALLEE, callee):
+            raise BadRequest("A check of call names its callee: <program>.<function>.", code="E_ACCESS", status=422)
+        who = policies.asked({**data, "action": "read", "dataset": callee})
+        program, function = callee.split(".")
+        return access.decide_call(who, program, function, policies.at(data.get("at")))
     who, moment = policies.asked(data), policies.at(data.get("at"))
     return access.decide(who, data["action"], data["dataset"], moment)
 
@@ -1043,6 +1053,40 @@ async def rules_remove(s: Services, name: str) -> dict[str, Any]:
     if s.audit is not None:
         s.audit.emit("rules.remove", name=name, outcome={"status": "done", "code": None})
     return {"name": name, "removed": done["nodes"] == 1}
+
+
+def triggered(s: Services) -> Triggers:
+    if s.runner.triggers is None:
+        raise Unavailable("This rrotor keeps no trigger queue.", code="E_TRIGGERS")
+    return s.runner.triggers
+
+
+async def hook(s: Services, program: str, function: str, event: Any, body: Any) -> dict[str, Any]:
+    """A hook posted to a function whose `on` has `{hook: true}` (docs/concepts/runs.md, triggers): kept once by its
+    event id, then run from the queue; `{event, program, function, queued}`. The queue is the head's: a follower
+    sends the hook to it. An audit event `trigger.hook`."""
+    if forward.follower(s):
+        args = {"program": program, "function": function, "event": event, "data": body}
+        return await forward.relayed(s, "hook", args)
+    done = triggered(s).hook(program, function, event, body)
+    noted(s, "trigger.hook", program=program, function=function, event=event, queued=done["queued"])
+    return done
+
+
+async def runs_dead(s: Services, data: dict[str, Any]) -> dict[str, Any]:
+    """The dead letter: events whose runs failed past their function's retries, or that their chain refused (too
+    deep, a cycle), the newest first; a `program`'s alone when one is named. A follower asks its head."""
+    if forward.follower(s):
+        return await forward.relayed(s, "runs_dead", {"data": data})
+    return {"dead": triggered(s).dead(data.get("program") or None)}
+
+
+async def run_replay(s: Services, data: dict[str, Any]) -> dict[str, Any]:
+    """A dead event run again, from the queue, as a fresh chain: the admin's (the local token's) alone."""
+    admin_only(s, "Replaying a dead event")
+    if forward.follower(s):
+        return await forward.relayed(s, "run_replay", {"data": data})
+    return triggered(s).replay(data.get("id"))
 
 
 def scheduler(s: Services) -> Scheduler:

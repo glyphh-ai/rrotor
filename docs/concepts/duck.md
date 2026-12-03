@@ -87,8 +87,9 @@ one DuckDB transaction of the program's database:
    `<table>__quarantine` (`_publication`, `_at`, `_reasons`, `_row`: the reasons and the row's JSON as sent).
 4. **Rules** (D7). The dataset's `rules` (a [ruleset](reasoning.md) node) are proved over the publication's facts:
    `rows_in`, `rows_merged`, `rows_quarantined`, `rows_deleted` (keys asked), `duplicate_keys`, `version` (the one
-   this would be), `nulls_<key column>`, `inputs`, `inputs_unpublished` and `inputs_oldest_seconds` (the age of the
-   oldest input's last publication). Facts that break them (or rules not there, or that do not read) refuse the
+   this would be), `nulls_<key column>`, `inputs`, `inputs_unpublished`, `inputs_oldest_seconds` (the age of the
+   oldest input's last publication) and `inputs_stale` (how many of its inputs are older than their own
+   `freshness` says, a never-published one with a `freshness` counted too). Facts that break them (or rules not there, or that do not read) refuse the
    whole publication, `E_PUBLISH_REFUSED`.
 5. **Merge.** What passed is merged by the key (a key's last row wins; the table is made from the columns when it
    is not there); with `replace`, the table's rows are replaced by these. The keys in `deleted` (a value, a list in
@@ -241,7 +242,8 @@ DuckDB is `duckdb==2.0.1`, the PyPI wheel, in `rrotord` only: the `rrotor` SDK s
 - **A cap on a database's size.** A call's memory and spill are capped; the file on `/data` is not.
 - **`load` of an empty list.** It changes nothing, with `replace` too: the table is not emptied.
 - **Row-level grants.** A grant names columns, not rows ([access control](access-control.md#not-built)).
-- **A dataset's `freshness`.** It is kept, not enforced: nothing marks a dataset stale. A consumer's rules may bind
-  `inputs_oldest_seconds`.
+- **A dataset's `freshness` enforced by itself.** A stale dataset is said (`fresh: false` in the catalog, the fact
+  `inputs_stale`), and a consumer's rules refuse on it (`inputs_stale == 0`); nothing refuses a read of a stale
+  dataset on its own.
 - **The fake's publication.** `FakeDuck` merges by the key and keeps watermarks; it runs no checks, rules,
   quarantine or schema comparison.

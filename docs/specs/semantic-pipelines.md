@@ -1,9 +1,16 @@
 # Semantic pipelines: data as programs, on the one runtime
 
-**Status: Phases 1 and 2 built (contracts, the one graph, discovery: D1, D2, D12; publication: D3, D4, D5, D6,
-D7, D8 and `lineage`); Phases 3 to 5 planned, not built (2026-12-03).** Phase 2 as built: the watermark is
-`ctx.duck.watermark(source)`; a dataset's `freshness` is kept, not enforced; tombstoned rows stay visible to
-`query`, and a reader filters `_deleted_at is null`; a refused publication's id may publish again. This is the Phase 0 assessment, the decisions and the build plan for
+**Status: Phases 1 to 3 built (contracts, the one graph, discovery: D1, D2, D12; publication: D3, D4, D5, D6,
+D7, D8 and `lineage`; composition: D9, D10, D11); Phases 4 and 5 planned, not built (2026-12-03).** Phase 2 as
+built: the watermark is `ctx.duck.watermark(source)`; tombstoned rows stay visible to `query`, and a reader filters
+`_deleted_at is null`; a refused publication's id may publish again. A dataset's `freshness` is said, not enforced
+by itself: the catalog answers `fresh`, and a publication's facts count `inputs_stale` for its rules to refuse.
+Phase 3 as built: a child that waits puts its caller in waiting (the caller's answer goes to the child) rather
+than being refused; a triggered function is called with `inputs = {"event": {...}}`; `completed` fires on `done`
+alone, and a run that ends on a follower is no event; a triggered run starts a budget of its own, keeps its cause's
+depth and path, and reads with min(`RROTOR_UNATTENDED_CLEARANCE`, its cause's clearance); a replay is a fresh
+chain; done events are deduped for 30 days; a hook's event id is the `Rrotor-Event-Id` header; dead letter is
+`GET /v1/dead` and `POST /v1/dead/{id}/replay`. This is the Phase 0 assessment, the decisions and the build plan for
 native data pipelines: ingest, transform, resolve, validate, publish, on the program runtime rrotor already has. No
 second runtime, no second graph, no ETL engine. Every section below names what exists (with its file) before what
 is added.

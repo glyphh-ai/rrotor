@@ -199,3 +199,44 @@ async def test_a_rrotor_that_keeps_no_models_fails_the_call(env):
     assert (run.status, run.result["data"]["code"]) == ("failed", "E_ADA")
     assert "keeps no Ada models" in run.result["data"]["reason"]
     ada.close()
+
+
+GRADER = """
+from rrotor import AdaError, Result
+
+def start(ctx, inputs):
+    ctx.checkpoint("made", lambda: ctx.ada.create_model("tickets", inputs["spec"])["version"])
+    case = {"t": {"s": {"plan": "free", "text": "refund", "ref": "c1"}}}
+    one = ctx.checkpoint("one", lambda: ctx.ada.record("tickets", case)["id"])  # no outcome: no approval needed
+    said = {}
+    for name, approval in (("none", None), ("unheld", "other")):
+        try:
+            ctx.ada.grade("tickets", one, "refund", approval=approval)
+        except AdaError as err:
+            said[name] = err.code
+    try:
+        ctx.ada.record_many("tickets", [{"data": case, "outcome": "keep"}])
+    except AdaError as err:
+        said["many"] = err.code
+    if ctx.ask_approval("grade", "Grade c1 refund?"):
+        said["graded"] = "id" in ctx.ada.grade("tickets", one, "refund", approval="grade")
+        said["recorded"] = ctx.ada.record("tickets", case, outcome="refund", approval="grade")["precedents"]
+    return Result.done(said)
+"""
+
+
+async def test_an_outcome_under_approved_learning_needs_the_persons_approval(env):
+    learns = {"access": "write", "learn": "approved"}
+    install(env.programs, manifest("grader", ada=learns, functions={"start": {"approvals": ["grade"]}}), GRADER)
+    run = await env.runner.call(program="grader", function="start", inputs={"spec": TICKETS})
+    assert run.status == "needs_approval", run.result
+    done = await env.runner.resume(run.id, {"approved": True})
+    assert outcome(done)["data"] == {
+        "none": "E_GRADE_UNAPPROVED",
+        "unheld": "E_GRADE_UNAPPROVED",
+        "many": "E_GRADE_UNAPPROVED",
+        "graded": True,
+        "recorded": 1,
+    }, done.result
+    refused = [e for e in env.runner.audit.query({"limit": "100"})["events"] if e["kind"] == "ada.unapproved"]
+    assert sorted(str(e["approval"]) for e in refused) == ["None", "None", "None", "None", "other", "other"]

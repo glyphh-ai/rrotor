@@ -10,6 +10,7 @@ from rrotor.ctx import Agent, AgentTurn, CliResult, Ctx, Secrets
 from rrotor.duck import Catalog, Duck
 from rrotor.errors import (
     AdaError,
+    CallError,
     CliError,
     DatabaseUndeclared,
     DuckError,
@@ -30,6 +31,7 @@ __all__ = [
     "AdaError",
     "Agent",
     "AgentTurn",
+    "CallError",
     "Catalog",
     "CliError",
     "CliResult",

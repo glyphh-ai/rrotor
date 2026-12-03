@@ -38,6 +38,7 @@ It is not the apps' catalogue (`rrotord/catalogue.py`, the review of what is pub
   "version": 0,
   "published_at": null,
   "quality": null,
+  "fresh": null,
   "trusted_engines": ["rrotor's DuckDB (ctx.duck, duck_query)"],
   "raw_access": "its owner alone (ctx.files, its sandbox)"
 }
@@ -53,6 +54,7 @@ It is not the apps' catalogue (`rrotord/catalogue.py`, the review of what is pub
 | `created_at`, `updated_at` | When it was registered and last changed, UTC |
 | `last_access` | `{at, by, action}`: the last access the plan let through, noted at most once a minute for the same principal |
 | `version`, `published_at`, `quality` | A published table's publications counted, the last one's moment and its verdict (`passed`, or `quarantined` when its checks quarantined rows) ([publication](duck.md#publication); [semantic pipelines](../specs/semantic-pipelines.md), D6). `0`, `null` and `null` until its first publication, and for every dataset not published |
+| `fresh` | Whether it is as fresh as its `freshness` in its program's `datasets` says: `true` while its last publication is within that long of now, `false` when it is older or never published, `null` when no `freshness` is said (and for every dataset that is not a program's DuckDB table). `datasets_find` and `catalog_show` answer it |
 | `trusted_engines` | The engines trusted to keep a grant on it: rrotor's DuckDB for `duck` and `file`, the graph for `graph`, Ada for `ada`, none for `sqlite` |
 | `raw_access` | Who may read it raw: its owner alone for `duck`, `file` and `sqlite`; nobody for `graph` and `ada`, which are rrotor's |
 

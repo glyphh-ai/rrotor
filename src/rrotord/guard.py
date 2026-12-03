@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,22 @@ class Guard:
     ) -> None:
         self.access, self.ducks, self.audit = access, duck, audit
         self.graph = graph  # the rrotor's graph: asked whether a type still has nodes, when some were deleted
+        # told of each publication not refused as it is applied (its triggers' events, rrotord/triggers.py)
+        self.on_published: Callable[[str, dict[str, Any]], object] | None = None
+
+    def need_call(self, who: Principal, program: str, function: str) -> dict[str, Any]:
+        """The decision that lets a program's run call `program.function` (rrotord/policy.py, `decide_call`), or its
+        refusal, E_CALL_DENIED: an audit event either way (`access.allow`, `access.deny`)."""
+        try:
+            decided = self.access.require_call(who, program, function)
+        except RrotorError as err:
+            if self.audit is not None:
+                refusal: dict[str, Any] = {"status": "refused", "code": err.code}
+                self.audit.emit("access.deny", **err.detail["decision"], outcome=refusal)
+            raise
+        if self.audit is not None:
+            self.audit.emit("access.allow", **decided, outcome={"status": "done", "code": None})
+        return decided
 
     def need(self, who: Principal, action: str, name: str) -> dict[str, Any]:
         """The decision that lets `who` through to a dataset, or its refusal: an audit event either way when a
@@ -298,7 +315,7 @@ class Guard:
         named = self._listed(uses, "uses")
         if len(named) > 50:
             raise BadRequest("uses names at most 50 datasets.", code="E_PUBLISH")
-        inputs, now, ages = [], self.access.now(), [0.0]
+        inputs, now, ages, stale = [], self.access.now(), [0.0], 0
         for name in dict.fromkeys(named):
             try:
                 dataset_kind(name if isinstance(name, str) else "")
@@ -310,8 +327,10 @@ class Guard:
             inputs.append({"dataset": name, "version": held["version"], "published_at": held["published_at"]})
             if held["published_at"] is not None:
                 ages.append((now - dt.datetime.fromisoformat(held["published_at"])).total_seconds())
+            stale += self.access.fresh(name, held["published_at"]) is False  # older than its own freshness says
         unpublished = sum(one["published_at"] is None for one in inputs)
-        return inputs, {"inputs": len(inputs), "inputs_unpublished": unpublished, "inputs_oldest_seconds": max(ages)}
+        facts = {"inputs": len(inputs), "inputs_unpublished": unpublished, "inputs_oldest_seconds": max(ages)}
+        return inputs, {**facts, "inputs_stale": stale}
 
     def _consumers(self, name: str) -> list[str]:
         """The programs whose contracts say they consume a dataset, as the graph holds them."""
@@ -348,6 +367,8 @@ class Guard:
         applied: a crash between the two applies it again at the next start."""
         assert self.ducks is not None  # noqa: S101  (a journal is a database's)
         self.access.published(program, done)
+        if self.on_published is not None and done["verdict"] != publications.REFUSED:
+            self.on_published(program, done)  # its event, kept before the row is marked applied (rrotord/triggers.py)
         self.ducks.applied(program, done["seq"])
 
     def replay(self) -> int:
@@ -365,7 +386,7 @@ class Guard:
     # the graph
 
     @staticmethod
-    def _types(a: dict[str, Any]) -> set[str]:
+    def types(a: dict[str, Any]) -> set[str]:
         """The node types a write names: its nodes', and those at its edges' ends."""
         nodes: list[Any] = a["nodes"] if isinstance(a.get("nodes"), list) else []
         edges: list[Any] = a["edges"] if isinstance(a.get("edges"), list) else []
@@ -376,7 +397,7 @@ class Guard:
         """A call of the graph, decided before it is done: a write of each type it names, a read of the type it
         names."""
         if op in graphs.WRITES:
-            for kind in sorted(self._types(a)):
+            for kind in sorted(self.types(a)):
                 self.need(who, "write", dataset("graph", name=kind))
         elif op in ("node", "nodes", "neighbours") and isinstance(a.get("type"), str):
             self.need(who, "read", dataset("graph", name=a["type"]))
@@ -386,11 +407,11 @@ class Guard:
         whose last node it deleted is out of it, and what it read is answered without the nodes of a type `who` may
         not read."""
         if op == "upsert":
-            for kind in sorted(self._types(a)):
+            for kind in sorted(self.types(a)):
                 self.access.register(dataset("graph", name=kind), who.name if who.kind == "program" else "")
             return answer
         if op == "delete" and self.graph is not None:
-            for kind in sorted(self._types({"nodes": a.get("nodes")})):
+            for kind in sorted(self.types({"nodes": a.get("nodes")})):
                 if not self.graph.nodes(kind, None, 1, 0)["total"]:
                     self.access.forget(dataset("graph", name=kind))
         if op in graphs.WRITES or op == "reason":

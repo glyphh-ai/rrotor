@@ -45,6 +45,9 @@ class Run:
     pending: dict[str, str] | None = None
     result: dict[str, Any] | None = None
     state: dict[str, Any] = field(default_factory=dict)
+    # the chain it is part of (docs/concepts/runs.md, calls): {id, depth, path, started}; None: it starts its own
+    chain: dict[str, Any] | None = None
+    by: str | None = None  # the run that called it (ctx.call) or whose event triggered it; None: a caller's
 
     @property
     def final(self) -> bool:

@@ -71,6 +71,8 @@ async def test_initialize_discover_ping_and_the_tools_listed(api):
         "schedules_list",
         "schedule_pause",
         "schedule_resume",
+        "runs_dead",
+        "run_replay",
         "clis_list",
         "cli_run",
         "cli_login",

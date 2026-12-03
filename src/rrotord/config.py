@@ -110,6 +110,17 @@ class Config:
     platform_origin: str | None = None
     # RROTOR_FOLDERS: the folders of this machine its owner lets a run be given (rrotord/folders.py); none by default
     folders: tuple[Path, ...] = ()
+    # RROTOR_UNATTENDED_CLEARANCE: the clearance scheduled and triggered runs read with, 0 to 1 (1: all, as before)
+    unattended_clearance: float = 1.0
+    # RROTOR_CALL_DEPTH, _RUNS, _SECONDS: how deep a chain of calls and triggers goes, and the runs and seconds the
+    # children of one chain of calls share (docs/concepts/runs.md, calls)
+    call_depth: int = 4
+    call_runs: int = 32
+    call_seconds: int = 900
+    # RROTOR_TRIGGER_CONCURRENCY: triggered runs at once; RROTOR_TRIGGER_QUEUE: the events waiting past which a hook
+    # is refused (rrotord/triggers.py)
+    trigger_concurrency: int = 4
+    trigger_queue: int = 10000
 
     @property
     def public(self) -> bool:
@@ -171,6 +182,20 @@ def count(env: Mapping[str, str], name: str, default: int) -> int:
     if not text.isdigit() or int(text) < 1:
         raise RrotorError(f"{name} is a whole number, 1 or more.", code="E_CONFIG")
     return int(text)
+
+
+def share(env: Mapping[str, str], name: str) -> float:
+    """A number from 0 to 1 (1 when not set)."""
+    text = env.get(name, "").strip()
+    if not text:
+        return 1.0
+    try:
+        value = float(text)
+    except ValueError:
+        value = -1.0
+    if not 0 <= value <= 1:
+        raise RrotorError(f"{name} is a number from 0 to 1.", code="E_CONFIG")
+    return value
 
 
 def otel(env: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
@@ -419,6 +444,12 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         agent_sessions=on_off(env, "RROTOR_AGENT_SESSIONS"),
         review=review(env),
         admin_keys_sha256=digests(env, "RROTOR_ADMIN_KEYS_SHA256"),
+        unattended_clearance=share(env, "RROTOR_UNATTENDED_CLEARANCE"),
+        call_depth=count(env, "RROTOR_CALL_DEPTH", 4),
+        call_runs=count(env, "RROTOR_CALL_RUNS", 32),
+        call_seconds=count(env, "RROTOR_CALL_SECONDS", 900),
+        trigger_concurrency=count(env, "RROTOR_TRIGGER_CONCURRENCY", 4),
+        trigger_queue=count(env, "RROTOR_TRIGGER_QUEUE", 10000),
         otel=otel(env),
         **cluster(env, mode, node_id, port),  # type: ignore[arg-type]
     )

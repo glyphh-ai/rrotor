@@ -36,5 +36,10 @@ A program says when the runtime should call it, in its manifest; the daemon fire
   `skipped`. `POST /v1/schedules/{program}/{name}/pause` and `…/resume` (MCP `schedule_pause`, `schedule_resume`)
   keep the pause in `/data/schedules.json`, across restarts and new versions; audited `schedule.pause`,
   `schedule.resume`.
+- **Clearance:** a scheduled run reads with the operator's `RROTOR_UNATTENDED_CLEARANCE` (0 to 1, default 1:
+  everything the program may read), as a triggered run does ([triggers](runs.md#triggers)). Nobody asked for it, so
+  the operator says how much it sees.
+- **Runs on events too:** a function that should run when something happens, rather than at a time, says so in its
+  `on` ([triggers](runs.md#triggers)).
 - **In a cluster only the head fires.** Schedules' state is the
   head's, node-local like the vault: a follower asks the head for the list and refuses a pause (503 `E_NOT_HEAD`).
