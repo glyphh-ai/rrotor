@@ -84,7 +84,12 @@ licence), never a secret. `connection_test` and `POST /v1/programs/{name}/connec
 `tools/list` (every page) and answer the tools the server offers, each with whether the scope allows it: what the
 person picks the scope from. Each test is an audit event `connection.test`.
 
-## Reserved: `connection:` datasets
+## In a contract: `connection:<name>`
 
-A program's contract (`consumes`) may name `connection:<name>`, one of its own connections, as the data it reads
-([the data catalog](data-catalog.md)).
+A program's contract may say it reads what one of its own connections answers: `"consumes": ["connection:crm"]`
+([the manifest's contract](../reference/manifest.md#contract)). The name must be one its `connections` declares, and
+a connection is only consumed: `produces` refuses it (`E_MANIFEST`). Like every dataset a contract names, it becomes
+a node of the graph, `dataset/connection:<name>`, with the program's `consumes` edge to it, so discovery
+(`GET /v1/programs?consumes=connection:crm`, `datasets_find`) finds who reads it. It is not a dataset of the data
+catalog: nothing registers it, and the access plan has nothing to decide for it. The prefix `connection:` is
+rrotor's.

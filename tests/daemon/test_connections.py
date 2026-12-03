@@ -29,7 +29,7 @@ from rrotord.connections import (
     tool_view,
 )
 from rrotord.errors import BadRequest, Forbidden, RrotorError, Unavailable
-from rrotord.manifest import Manifest
+from rrotord.manifest import Manifest, dataset_kind
 from rrotord.vault import Vault
 from tests.fakes import cli_manifest, licence, manifest
 
@@ -130,6 +130,19 @@ def test_a_connection_name_is_snake_case_and_a_cli_has_none():
         made(**{"Crm": {"app": "gmail"}})
     with pytest.raises(ValidationError, match="connections"):
         Manifest.model_validate(cli_manifest(connections={"a": {"app": "x"}}))
+
+
+def test_a_contract_consumes_its_own_connections_and_never_produces_one():
+    said = {"crm": {"mcp": MCP, "tools": ["search"]}}
+    found = Manifest.model_validate(manifest(connections=said, contract={"consumes": ["connection:crm"]}))
+    assert found.contract is not None and found.contract.consumes == ["connection:crm"]
+    assert dataset_kind("connection:crm") == ("connection", "")
+    with pytest.raises(ValidationError, match="is not among its connections: declare it in connections"):
+        Manifest.model_validate(manifest(connections=said, contract={"consumes": ["connection:mail"]}))
+    with pytest.raises(ValidationError, match="a program consumes it, never produces it"):
+        Manifest.model_validate(manifest(connections=said, contract={"produces": ["connection:crm"]}))
+    with pytest.raises(ValidationError, match="not a dataset's name"):
+        Manifest.model_validate(manifest(contract={"consumes": ["connection:Crm"]}))
 
 
 def test_a_manifests_connections_give_its_egress_secrets_and_keep_it_on_the_head():

@@ -62,7 +62,8 @@ has a git tag yet. rrotor is a research project and is before 1.0: a minor versi
   scope (`E_CONNECTION_TOOL`); an unnamed connection is `E_CONNECTION_UNDECLARED`. Each call is an audit event
   `connection.call` (never the arguments) and the run fact `connections_called`. `connections_list`,
   `connection_test` (MCP; `GET /v1/connections`, `POST /v1/programs/{name}/connections/{connection}/test`);
-  `rrotor.testing.FakeConnection`.
+  `rrotor.testing.FakeConnection`. A contract may consume `connection:<name>`, one of its own connections, which
+  becomes the graph node `dataset/connection:<name>`.
 - **The licence** ([docs](docs/concepts/licence.md)): a Glyphh licence key (`RROTOR_LICENCE` or
   `GLYPHH_LICENSE_KEY`, `/data/licence.key`, `/etc/rrotor/license.key`, or the link's `welcome`), checked with
   Glyphh's Ed25519 key, 14 days' grace. It adds only signing in through Glyphh, Glyphh-managed connections and the

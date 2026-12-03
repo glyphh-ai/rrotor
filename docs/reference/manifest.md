@@ -93,7 +93,7 @@ define (read from its syntax tree: no program code runs outside the sandbox).
 |---|---|
 | `classifications` | Any of `SOURCE`, `TRANSFORM`, `RESOLVE`, `VALIDATE`, `REASON`, `DECIDE`, `PUBLISH`, `ACT`, `PRESENT`, `COMPOSE`; descriptive, each once |
 | `purpose` | Text, 2,000 characters at most |
-| `consumes`, `produces` | Datasets by their names in [the data catalog](../concepts/data-catalog.md): `duck:<program>/<table>`, `file:<program>/files/<path>`, `file:<program>/data/<path>`, `sqlite:<program>`, `graph:<type>`, `ada:<model>`; 50 each at most |
+| `consumes`, `produces` | Datasets by their names in [the data catalog](../concepts/data-catalog.md): `duck:<program>/<table>`, `file:<program>/files/<path>`, `file:<program>/data/<path>`, `sqlite:<program>`, `graph:<type>`, `ada:<model>`; and in `consumes` only, `connection:<name>`, one of its own `connections` ([connections](../concepts/connections.md#in-a-contract-connectionname)); 50 each at most |
 | `side_effects` | `none`, `internal` or `external`; absent: not said |
 | `idempotent` | `true` or `false`; absent: not said |
 

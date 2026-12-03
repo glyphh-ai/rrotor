@@ -4,6 +4,7 @@ then connections_list, connection_test and license_show over REST and MCP, never
 
 from __future__ import annotations
 
+import base64
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -14,7 +15,7 @@ from rrotord.runner.worker import _no_connection
 from tests.daemon.api.test_mcp import tool
 from tests.daemon.api.test_routes import send
 from tests.daemon.test_connections import MCP, Glyphh, Server, reply
-from tests.fakes import install, licence, manifest, outcome
+from tests.fakes import GitRepo, install, licence, manifest, outcome
 
 CALLS = """
 from rrotor import ConnectionsError, Result
@@ -139,3 +140,24 @@ async def test_a_follower_sends_the_connections_to_its_head(api):
     )
     status, body = await send(api, "POST", "/v1/programs/sales/connections/crm/test")
     assert (status, body["error"]["code"]) == (503, "E_NOT_HEAD")
+
+
+async def test_a_connection_its_contract_consumes_is_a_dataset_node_of_the_graph(api, tmp_path):
+    """The program-node watcher writes the contract's consumes edges: dataset/connection:<name> follows on its own."""
+    repo = GitRepo(tmp_path / "src")
+    said = manifest(
+        "sales", connections=CONNECTIONS, contract={"classifications": ["SOURCE"], "consumes": ["connection:crm"]}
+    )
+    sha = repo.program(said)
+    bundle = base64.b64encode(repo.bundle(tmp_path / "b.bundle").read_bytes()).decode()
+    assert (await send(api, "POST", "/v1/programs/deploy", json={"bundle": bundle, "commit": sha}))[0] == 201
+    node = (await send(api, "POST", "/v1/graph/node", json={"type": "program", "key": "sales"}))[1]
+    assert [(e["rel"], e["type"], e["key"]) for e in node["out"]] == [("consumes", "dataset", "connection:crm")]
+    dataset = (await send(api, "POST", "/v1/graph/node", json={"type": "dataset", "key": "connection:crm"}))[1]
+    assert [(e["rel"], e["key"]) for e in dataset["in"]] == [("consumes", "sales")]
+    status, body = await send(api, "GET", "/v1/programs?consumes=connection:crm")
+    assert status == 200 and [p["name"] for p in body["programs"]] == ["sales"]
+    gone = await api.client.delete("/v1/programs/sales?confirm=sales", headers=api.auth())
+    assert gone.status == 200
+    status, body = await send(api, "POST", "/v1/graph/node", json={"type": "dataset", "key": "connection:crm"})
+    assert (status, body["error"]["code"]) == (404, "E_GRAPH_NODE")  # named by no program now: gone with it

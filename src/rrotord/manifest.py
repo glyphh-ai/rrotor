@@ -191,7 +191,8 @@ DATASET = re.compile(
     r"|file:(?P<file>[a-z][a-z0-9_]{0,62})/(?:files|data)/[A-Za-z0-9._-]{1,128}(?:/[A-Za-z0-9._-]{1,128}){0,15}"
     r"|sqlite:(?P<sqlite>[a-z][a-z0-9_]{0,62})"
     r"|graph:(?P<graph>[a-z][a-z0-9_]{0,62})"
-    r"|ada:(?P<ada>[a-z0-9][a-z0-9_.-]{0,62}))$"
+    r"|ada:(?P<ada>[a-z0-9][a-z0-9_.-]{0,62})"
+    r"|connection:(?P<connection>[a-z][a-z0-9_]{0,52}))$"  # one of the program's own connections, consumed only
 )
 RESERVED_TYPES = frozenset({"program", "dataset", "publication"})  # graph types rrotor alone writes (graph.py)
 DatasetId = Annotated[str, Field(max_length=256)]
@@ -204,7 +205,7 @@ def dataset_kind(name: str) -> tuple[str, str]:
     if found is None or {".", ".."} & set(name.split("/")):
         raise ValueError(
             f"{name!r} is not a dataset's name: duck:<program>/<table>, file:<program>/files/<path>, "
-            "file:<program>/data/<path>, sqlite:<program>, graph:<type> or ada:<model>"
+            "file:<program>/data/<path>, sqlite:<program>, graph:<type>, ada:<model> or connection:<name>"
         )
     kind = next(k for k, v in found.groupdict().items() if v is not None)
     return kind, found[kind] if kind in ("duck", "file", "sqlite") else ""
@@ -765,6 +766,9 @@ class Manifest(BaseModel):
                     raise ValueError(f"contract.produces: {name} is {owner}'s; a program makes its own stores alone")
                 if side == "produces" and kind == "graph" and name[6:] in RESERVED_TYPES:
                     raise ValueError(f"contract.produces: {name} is rrotor's own type; no program writes it")
+                if kind == "connection":
+                    self._connection_consumed(side, name)
+                    continue
                 reached, fix = {
                     ("produces", "duck"): (self.duck == "write", 'set "duck": "write"'),
                     ("produces", "file"): (True, ""),
@@ -780,6 +784,14 @@ class Manifest(BaseModel):
                 if not reached:
                     raise ValueError(f"contract.{side}: {name} is reached through {kind}: {fix}")
         return self
+
+    def _connection_consumed(self, side: str, name: str) -> None:
+        """`connection:<name>` in a contract: what one of its own connections answers, read, never made; the name is
+        one its `connections` declares (docs/concepts/connections.md)."""
+        if side == "produces":
+            raise ValueError(f"contract.produces: {name} is a connection's; a program consumes it, never produces it")
+        if name.removeprefix("connection:") not in self.connections:
+            raise ValueError(f"contract.consumes: {name} is not among its connections: declare it in connections")
 
     @property
     def ada_access(self) -> Literal["read", "write"] | None:
