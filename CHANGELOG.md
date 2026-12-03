@@ -9,8 +9,10 @@ has a git tag yet. rrotor is a research project and is before 1.0: a minor versi
 
 ## [Unreleased]
 
-Everything merged since 0.10.0. `pyproject.toml` still says 0.10.0, so the image tag `0.10.0` has been rebuilt
-with these changes.
+## [0.11.0] - 2026-12-03
+
+Everything merged since 0.10.0. Before this release `pyproject.toml` still said 0.10.0, so the image tag `0.10.0`
+was rebuilt with these changes; `0.11.0` is the tag that names them.
 
 ### Added
 
