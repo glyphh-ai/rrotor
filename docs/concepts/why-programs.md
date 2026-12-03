@@ -47,11 +47,13 @@ The session runs inside the sandbox too, in the caller's signed-in HOME, and is 
 **3. Knowledge grows.** What a run learns it writes down: nodes and edges in the context graph with `ctx.graph`
 ([the context graph](graph.md)), and decided cases as precedents of an Ada model with `ctx.ada`
 ([Ada models](ada.md)). The next run reads them. Nothing here is trained: the graph is searched by words, and an
-Ada model answers from the precedents it holds.
+Ada model answers from the precedents it holds. A program that aggregates keeps tables in its own DuckDB database
+with `ctx.duck` ([DuckDB](duck.md)), and what one program holds another reads only as the access plan grants
+([access control](access-control.md)).
 
 **4. Every run is governed.** When a run ends, rrotor takes what it **observed** of the run, never what the program
-says of itself: how it ended, how long it ran, what it asked of the graph and of Ada, which hosts it reached for,
-which CLIs it ran. It checks those facts against rules kept outside the program, by automated reasoning with a
+says of itself: how it ended, how long it ran, what it asked of the graph, of Ada and of DuckDB, what data the
+access plan refused it, which hosts it reached for, which CLIs it ran. It checks those facts against rules kept outside the program, by automated reasoning with a
 solver, Z3 ([reasoning by proof](reasoning.md), [rules on every run](rules.md)). The rules are where the program's
 intent is stated. A run whose facts break a rule is always an audit event, `rules.broken`; whether the run also
 fails is a setting, `on_broken`: `record` or `fail`.

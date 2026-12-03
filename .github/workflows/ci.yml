@@ -36,7 +36,7 @@ jobs:
         run: uv run pytest
       - name: The sample programs' tests
         run: |
-          for example in daily_sales hubspot_pipeline; do
+          for example in daily_sales hubspot_pipeline aggregate; do
             uv run pytest "examples/$example/tests" -o addopts="" -p no:cacheprovider --import-mode=importlib
           done
       # glyphh_swarm imports rrotor alone: it runs in the repo's own environment.

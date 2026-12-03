@@ -32,6 +32,7 @@ import glyphh_spec  # type: ignore[import-untyped]
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import access_checks  # noqa: E402
 from dataset import OUTCOMES, asked, batches, cases, spec, split  # noqa: E402
 
 GLYPHH_HOSTS = ("glyphh.ai", "glyphh.app")
@@ -956,12 +957,21 @@ def main() -> int:
     reason(api, report)
     rules(api, report, seen)
     graph(api, report)
+    data: dict[str, Any] = {}  # what the duck and access sections made and found, for their checks after the restart
+    access_checks.duck(api, report, data, Skip, broken_for)
+    access_checks.access(api, report, data)
     agent(api, report)
     once = idempotency(api, report)
     remove(api, report)
     restart(api, report, args.restart_cmd, once)
+    access_checks.after(api, report, data, bool(args.restart_cmd), args.keep)
     hosts(api, report, started, args.container)
     cleanup(api, report, args.keep)
+    what = "the access plan and the catalog are as the eval found them"
+    if args.keep:
+        report.add("cleanup.access", what, "skip", "--keep was given")
+    else:
+        report.check("cleanup.access", what, data["restored"])
     counts = report.count()
     passed, failed, skipped = counts["pass"], counts["fail"], counts["skip"]
     print(f"\n{passed} passed, {failed} failed, {skipped} skipped, of {len(report.checks)} checks")

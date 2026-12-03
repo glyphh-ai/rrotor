@@ -129,6 +129,12 @@ with no more clearance than its run was called with, and a case it records, or a
 made it (a receipt's `author`, a version's `made_by`; from the API, the sign-in's subject, else `api`). What a run
 asked of Ada is among its facts ([the rules](rules.md)): `ada_access`, `ada_reads`, `ada_writes`.
 
+**Access.** Each model is a dataset of [the data catalog](data-catalog.md), `ada:<model>`, registered when it is
+made, and a call that names a model passes [the access plan](access-control.md) first, a program's and a caller's
+alike: a read (a decide, a query, a description) or a write. The default for `ada` is `allow`, so nothing changes
+until an operator writes a grant, classifies a model or sets the default to `deny`; then a call the plan refuses is
+403 `E_ACCESS_DENIED`, and the list of models is answered without those the caller may not read.
+
 **Audit.** A write is an audit event with its model and counts, never a case, a spec or an outcome:
 `ada.model.create`, `ada.model.delete`, `ada.model.spec`, `ada.model.settings`, `ada.model.activate`,
 `ada.model.note` (`model_version`), `ada.record` (`cases`, `added`, `replaced`, `precedents`), `ada.grade`,

@@ -10,6 +10,15 @@ What is decided but not built. Its build specs are in [`specs/`](specs/), and no
   graph replicated across a cluster (it is the head's alone); read access by role inside the graph (an app's roles
   gate what its functions answer); removing what a source no longer holds (a pipeline deletes by key itself);
   connections signed in once and shared by pipelines (each pipeline holds its own secret).
+- **DuckDB, further** ([DuckDB](concepts/duck.md)): DuckDB's SQLite scanner (the extension is not in the wheel: a
+  program reads its own SQLite database with `ctx.db` and loads the rows with `ctx.duck.load`); a cap on the size
+  of a program's database (a call's memory and spill are capped, the file is not); `load` of an empty list with
+  `replace` emptying the table (it changes nothing today); the databases replicated across a cluster (they are the
+  head's alone).
+- **Access control, further** ([access control](concepts/access-control.md)): row-level filters in a grant (a
+  grant names columns, not rows); a role required to set the plan or describe a dataset (the local token or any
+  signed-in person may); seeing what a program puts in an agent's prompt (a program
+  that reads data as itself and pastes it into a prompt is not stopped).
 - **SSO and SAML, roles (RBAC).**
 - **Interactive CLI sessions:** `cli_start`, `cli_send`, `cli_read`, `cli_stop` on a pseudo-terminal, for tools that
   prompt (`"interactive": true`, refused today) ([`specs/cli-server.md`](specs/cli-server.md), build step 3). A CLI's

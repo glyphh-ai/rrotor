@@ -145,6 +145,13 @@ class Programs:
         if self.on_change is not None:
             self.on_change("activate", found)
 
+    def deactivate(self, name: str) -> Version | None:
+        """A program left with no active version (revoked, docs/concepts/reviews.md): nothing of it is called until
+        a version is activated again. Answers the version that was active, if one was."""
+        was = self.active(name)
+        (self.root / name / "active.json").unlink(missing_ok=True)
+        return was
+
     def remove(self, found: Version) -> None:
         active = self.active(found.program)
         if active is not None and active.commit_sha == found.commit_sha:

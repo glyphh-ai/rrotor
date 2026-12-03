@@ -31,9 +31,11 @@ from rrotord.cluster.node import Cluster
 from rrotord.config import Config
 from rrotord.deploy import Deployer
 from rrotord.drain import Drain, warning
+from rrotord.duck import Duck
 from rrotord.errors import RrotorError
 from rrotord.folders import Folders
 from rrotord.graph import Graph
+from rrotord.guard import Guard
 from rrotord.introspect import Introspector
 from rrotord.keys import public_key
 from rrotord.link import protocol as p
@@ -42,6 +44,7 @@ from rrotord.link.credentials import Credentials
 from rrotord.link.handler import LinkHandler
 from rrotord.link.outbox import Outbox
 from rrotord.parts import Parts
+from rrotord.policy import Policy
 from rrotord.programs import Programs
 from rrotord.proxy import EgressProxy
 from rrotord.rules import Rules
@@ -152,6 +155,9 @@ class Daemon:
             address=c.address,
             folders=Folders(c.folders),
             rules=Rules(graph),
+            guard=Guard(
+                Policy(Graph(c.data / "catalog")), Duck(c.data, programs.files, programs.data), self.audit, graph
+            ),
         )
         self.scheduler = Scheduler(
             programs,

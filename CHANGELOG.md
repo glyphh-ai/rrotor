@@ -14,6 +14,16 @@ with these changes.
 
 ### Added
 
+- **Applets** ([docs](docs/concepts/applets.md)): a function's `"ui": "<page>"` and an app's page are shown inside
+  Claude as MCP Apps, each its own tool (`<program>__<function>`, `<app>__open`), the page made whole (its shell, its
+  files inlined) with `window.rrotor` to call the program's functions through the host.
+- **Reviews** ([docs](docs/concepts/reviews.md)): `RROTOR_REVIEW` (`create`, `update`, `remove`, `all`) has a
+  non-admin's deploy, publish or removal wait as a request the admin approves or rejects (`reviews`,
+  `program_approve`, `program_reject`; `/v1/reviews`); `RROTOR_ADMIN_KEYS_SHA256` names the admin's keys; the admin
+  revokes and restores a program (`program_revoke`, `program_restore`). Programs list their `state`.
+- **Data traced to its program**: every graph write is kept by its writer, so `program_data` counts what a program
+  wrote and `program_purge` (or `purge` on a revoke or a removal) pulls what it alone wrote, after it is gone too.
+
 - **Open source.** rrotor is licensed under Apache-2.0, with `LICENSE` and `NOTICE` (2026-11-25).
 - **Reasoning by proof.** A claim is checked against rules and facts with a solver (Z3), with no model:
   `ctx.graph.reason`, `POST /v1/graph/reason`, MCP `reason_check`. A program's rules are kept in the graph as a
@@ -35,6 +45,26 @@ with these changes.
   `import` jobs, upload and download links, `usage`, the SDK's 3.0 call shape on `POST /v1/runs`, and
   `Idempotency-Key` on every write. An Ada API key for a rrotor is `glyphh_ak_` followed by a credential its gate
   takes ([docs](docs/building/ada-sdk.md)).
+- **DuckDB, for aggregating data.** A program whose manifest says `"duck": "read"` or `"write"` keeps one DuckDB
+  database of its own, `/data/duck/<program>.duckdb`, and calls it with `ctx.duck` (`query`, `execute`, `load`,
+  `tables`, `file`, `data`). rrotor opens it for each call, never the sandbox, with every way out shut: no path in
+  a statement, no network, no extensions, the configuration locked, statements held to their kind by DuckDB's own
+  parser, a read on a read-only connection; 60 seconds a call, 1,000 rows unless said. It is not a pipeline
+  engine: a pipeline stays a program. `GET /v1/duck/{program}`, `POST /v1/duck/{program}/query`; MCP `duck_tables`,
+  `duck_query`; `examples/aggregate`; `duckdb==2.0.1`, in `rrotord` only ([docs](docs/concepts/duck.md)).
+- **The data catalog.** One registry of every dataset a rrotor holds (a program's DuckDB tables, files and SQLite
+  database, the graph's node types, the Ada models), registered by rrotor as the data is made, each with its kind,
+  owner, columns, description, tags and classification. `ctx.catalog`; `GET /v1/catalog`,
+  `GET /v1/catalog/{dataset}`, `PATCH /v1/catalog/{dataset}`; MCP `catalog_list`, `catalog_show`,
+  `catalog_describe` ([docs](docs/concepts/data-catalog.md)).
+- **Access control.** One access plan that every access to data passes before it is done: grants to a program, an
+  agent a program calls, a person, a role, a key or the operator, to read or write datasets, by column, by a `when`
+  proved with Z3 (time windows, UTC) and by classification against clearance. Column grants are kept by the
+  engine: a query reads a copy of the granted columns, the source detached. Versioned, audited (`access.plan`,
+  `access.allow`, `access.deny`, `catalog.describe`, `duck.write`, `agent.data`), with a dry run. The graph and Ada
+  pass the same door. Setting the plan and describing a dataset are the owner's alone (the local token or a
+  signed-in person; a runtime key is 403 `E_FORBIDDEN`). `GET /v1/access`, `PUT /v1/access`, `POST /v1/access/check`; MCP `access_show`, `access_set`,
+  `access_check`; `ctx.duck.query(..., use=, as_agent=)` ([docs](docs/concepts/access-control.md)).
 - **Removing a program.** `program_remove` and `DELETE /v1/programs/{name}?confirm={name}` remove a program, a CLI
   or an app with all that is its alone; `DELETE /v1/programs/{name}/versions/{n}` removes one version. A built-in
   the image no longer carries is retired at the next start.
@@ -53,6 +83,17 @@ with these changes.
 - The code carries no public key of its own: a part's signature is checked with `RROTOR_RELEASE_PUBLIC_KEY` and a
   work ticket's with `RROTOR_TICKET_PUBLIC_KEYS`, both from the environment.
 - `docs/architecture.md` is now a short map to the new pages. Its old section headings are kept.
+- **The rules on every run** observe six more facts (`duck_access`, `duck_reads`, `duck_writes`, `access_denied`,
+  `agent_datasets`, `agent_classified`) and the built-in rules gain three: a run asks DuckDB only if its manifest
+  names it, writes its tables only with `"duck": "write"`, and is refused nothing by the access plan
+  (`access_denied == 0`). An owner's own default ruleset binds none of them until its owner adds them.
+- **The graph and Ada pass the access plan.** Their default is `allow`, so nothing that worked before is refused;
+  an operator's grant, classification or `defaults` narrows a node type or a model. A program's DuckDB tables,
+  files and SQLite database default to `deny` for anyone but their owner, the local token included.
+- **Removing a program** also removes its DuckDB database and its own entries in the data catalog; the answer
+  gains `duck` (bytes) and `datasets` (a count).
+- A program that names `duck` runs on a cluster's head, and a follower sends the API's DuckDB, catalog and access
+  calls to it.
 
 ### Removed
 

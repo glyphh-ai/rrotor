@@ -3,7 +3,9 @@
 [Docs](../README.md) › Concepts
 
 A program is the foundation: what is deployed, versioned, run in the sandbox and held to rules. Everything else on
-a rrotor (a CLI, an agent, an Ada model, the graph) is something a program uses.
+a rrotor (a CLI, an agent, an Ada model, the graph, DuckDB) is something a program uses. A program declares each in
+its manifest (`"graph"`, `"ada"`, `"duck"`: `read` or `write`) and is handed it as `ctx.graph`, `ctx.ada` and
+`ctx.duck`; what is not its own it reads as [the access plan](access-control.md) grants.
 
 ## What a program is
 
@@ -69,9 +71,13 @@ sequenceDiagram
 - **Removed by name:** `program_remove` (and `DELETE /v1/programs/{name}?confirm={name}`) removes a program whole,
   and a CLI or an app the same way, since each is a program here. With it go what is its alone: every version, its
   `files/` and `data/`, a CLI's install and the homes signed in to it, its secrets, what was kept of its schedules,
-  its own ruleset ([the rules](rules.md)) and, for an app, the catalogue's word on it. The answer says so in counts:
-  `{program, kind, removed: true, versions, files, data, secrets, schedules, ruleset, kept}`. What stays is what is
-  not the program's alone: its runs' records and its audit events, and what it wrote to the graph and to Ada models.
+  its own ruleset ([the rules](rules.md)), its DuckDB database ([DuckDB](duck.md)), its own entries in the data
+  catalog (its tables', its files' and its SQLite database's, [the data catalog](data-catalog.md)) and, for an app,
+  the catalogue's word on it. The answer says so in counts:
+  `{program, kind, removed: true, versions, files, data, secrets, schedules, ruleset, duck, datasets, kept}`
+  (`duck`: the bytes its database held; `datasets`: the catalog entries gone). What stays is what is
+  not the program's alone: its runs' records and its audit events, and what it wrote to the graph and to Ada models
+  (and their entries in the catalog). Grants that name it stay in the access plan until an operator sets it again.
   It is refused, 409, for a built-in the image carries (`E_PROGRAM_BUILTIN`: rrotor would deploy it again at its next
   start), for a CLI another program's active version names (`E_PROGRAM_IN_USE`, naming them), and while a run of it
   has not ended, running or waiting for an input or an approval (`E_PROGRAM_BUSY`, naming the runs: cancel them

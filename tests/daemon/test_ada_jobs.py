@@ -401,7 +401,7 @@ def test_a_csv_is_imported_by_its_header_and_its_mapping(ada):
     assert ada.do("decide", {"model": "aged", "data": asked, "output": "team"})["outcome"] == "billing"
     unmapped = sent(ada, "aged", CSV, format="csv", mapping=mapping)  # Notes names no role and is not skipped
     assert unmapped["error"] == {**unmapped["error"], "code": "E_MAPPING", "columns": ["Notes"]}
-    assert sent(ada, "aged", b"", format="csv")["error"]["code"] == "E_MAPPING"
+    assert sent(ada, "aged", b"\n", format="csv")["error"]["code"] == "E_MAPPING"
 
     def refused(**asked: Any) -> tuple[int, str]:
         return refusal(ada, "start", kind="import", model="aged", **asked)[:2]
@@ -425,6 +425,46 @@ def test_an_upload_is_its_links_and_within_bounds(ada, monkeypatch, clock):
     clock.later(minutes=61)
     assert refusal(ada, "upload", link=link(job, "upload"), content="")[:2] == (410, "E_EXPIRED")
     assert ada.do("job", {"job": job["id"]})["error"]["code"] == "E_EXPIRED"
+
+
+def test_a_file_sent_again_never_touches_the_one_an_import_reads_and_no_file_fails_it(ada, monkeypatch):
+    ada.do("create", {"name": "tickets", "spec": TICKETS})
+    reached, go, parse = threading.Semaphore(0), threading.Event(), adas.parse
+
+    def held(spec: Any) -> Any:  # the import, held up just before it reads its file
+        reached.release()
+        assert go.wait(30)
+        return parse(spec)
+
+    def upload(job: dict[str, Any], raw: bytes) -> dict[str, Any]:
+        queued: dict[str, Any] = ada.do(
+            "upload", {"link": link(job, "upload"), "content": base64.b64encode(raw).decode()}
+        )
+        return queued
+
+    monkeypatch.setattr(adas, "parse", held)
+    job = ada.do("start", {"kind": "import", "model": "tickets", "format": "jsonl", "learn": False})
+    with pytest.raises(RrotorError) as empty:
+        upload(job, b"")
+    assert (empty.value.status, empty.value.code) == (422, "E_IMPORT")
+    assert ada.do("job", {"job": job["id"]})["state"] == "awaiting"  # an empty file is refused: its link still waits
+    assert upload(job, lines(tickets(30)))["state"] == "queued"
+    assert reached.acquire(timeout=30)
+    with pytest.raises(RrotorError) as again:
+        upload(job, lines(tickets(1)))  # sent again while the job is about to read the first
+    assert (again.value.status, again.value.code) == (409, "E_CONFLICT")
+    assert ada.jobs.file(job["id"]).read_bytes() == lines(tickets(30))
+    go.set()
+    came = ended(ada, job)["result"]
+    assert (came["rows"], came["recorded"], came["added"]) == (30, 30, 30)
+    go.clear()
+    lost = ada.do("start", {"kind": "import", "model": "tickets", "format": "jsonl", "learn": False})
+    upload(lost, lines(tickets(30)))
+    assert reached.acquire(timeout=30)
+    ada.jobs.file(lost["id"]).unlink()  # its file gone from under it: failed, never done with nothing
+    go.set()
+    failed = ended(ada, lost)
+    assert (failed["state"], failed["error"]["code"]) == ("failed", "E_IMPORT")
 
 
 def test_usage_counts_the_models_their_precedents_and_the_months_reads(tmp_path, clock):

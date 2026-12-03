@@ -36,6 +36,7 @@ HEX64 = re.compile(r"^[0-9a-f]{64}$")
 NODE_ID = re.compile(r"^[a-z0-9-]{1,63}$")
 MODES = ("local", "hosted", "self", "doorman")
 SIGNALS = ("logs", "metrics", "traces", "audit")
+REVIEWED = ("create", "update", "remove")  # the changes to a program that may wait for the admin (RROTOR_REVIEW)
 SAMPLERS = (
     "always_on",
     "always_off",
@@ -89,6 +90,11 @@ class Config:
     # RROTOR_AGENT_SESSIONS: on, a caller opens a session with an agent itself (agent_start); off, the default, only
     # a program does (ctx.agent): programs are what runs here
     agent_sessions: bool = False
+    # RROTOR_REVIEW: which changes to its programs wait for this rrotor's admin (rrotord/reviews.py): create, update,
+    # remove, or all; none by default (a deploy is active at once, a removal done at once)
+    review: tuple[str, ...] = ()
+    # RROTOR_ADMIN_KEYS_SHA256: the runtime keys that are the admin's; none: every runtime key is (as before reviews)
+    admin_keys_sha256: tuple[str, ...] = ()
     otel: tuple[tuple[str, str], ...] = ()  # the OTEL_* variables as set: the drain's endpoint, headers, sampler
     cluster: bool = False  # on: join or make a cluster
     cluster_peers: tuple[str, ...] = ()  # host:port of every member, the same list on every node
@@ -208,6 +214,29 @@ def signals(env: Mapping[str, str]) -> tuple[str, ...]:
             "RROTOR_DRAIN_SIGNALS is a comma-separated list of logs, metrics, traces and audit.", code="E_CONFIG"
         )
     return chosen
+
+
+def review(env: Mapping[str, str]) -> tuple[str, ...]:
+    """The changes to a program that wait for the admin: any of create, update and remove; `all` is the three."""
+    text = env.get("RROTOR_REVIEW", "").strip().lower()
+    if text in ("", "off"):
+        return ()
+    chosen = tuple(dict.fromkeys(c.strip() for c in text.split(",") if c.strip()))
+    if chosen == ("all",):
+        return REVIEWED
+    if any(c not in REVIEWED for c in chosen):
+        raise RrotorError(
+            "RROTOR_REVIEW is off, all, or a comma-separated list of create, update and remove.", code="E_CONFIG"
+        )
+    return chosen
+
+
+def digests(env: Mapping[str, str], name: str) -> tuple[str, ...]:
+    """A comma-separated list of SHA-256 hex digests (runtime keys, by their hash)."""
+    found = tuple(k.strip().lower() for k in env.get(name, "").split(",") if k.strip())
+    if any(not HEX64.match(k) for k in found):
+        raise RrotorError(f"{name} is a comma-separated list of SHA-256 hex digests.", code="E_CONFIG")
+    return found
 
 
 def address(text: str, name: str) -> str:
@@ -348,9 +377,7 @@ def load(env: Mapping[str, str] | None = None) -> Config:
     ticket_keys = tuple(k.strip() for k in env.get("RROTOR_TICKET_PUBLIC_KEYS", "").split(",") if k.strip())
     for key in ticket_keys:
         public_key(key)  # E_CONFIG when it is not an Ed25519 public key
-    keys = tuple(k.strip().lower() for k in env.get("RROTOR_KEYS_SHA256", "").split(",") if k.strip())
-    if any(not HEX64.match(k) for k in keys):
-        raise RrotorError("RROTOR_KEYS_SHA256 is a comma-separated list of SHA-256 hex digests.", code="E_CONFIG")
+    keys = digests(env, "RROTOR_KEYS_SHA256")
     import rrotor
 
     port = int(env.get("RROTOR_LOCAL_PORT", "7777"))
@@ -390,6 +417,8 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         server_logs=server_logs,
         log_payloads=on_off(env, "RROTOR_LOG_PAYLOADS"),
         agent_sessions=on_off(env, "RROTOR_AGENT_SESSIONS"),
+        review=review(env),
+        admin_keys_sha256=digests(env, "RROTOR_ADMIN_KEYS_SHA256"),
         otel=otel(env),
         **cluster(env, mode, node_id, port),  # type: ignore[arg-type]
     )

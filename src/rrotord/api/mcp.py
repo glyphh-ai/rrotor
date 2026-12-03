@@ -2,7 +2,8 @@
 the runtime as a connector with a runtime key and talks to it directly. MCP 2026-07-28 (`server/discover`, each
 request's _meta naming the version) and the earlier initialize revisions are both served. The tools are the API's
 operations (ops.py), so REST and MCP do the same thing. Its resources are its panels (panel.py): the secrets form,
-an MCP App `secrets_form` names, where a person types a secret's value so that it never passes through the chat."""
+an MCP App `secrets_form` names, where a person types a secret's value so that it never passes through the chat; and
+the programs' own pages, the applets (rrotord/applets.py), each listed after rrotor's tools as a tool of its own."""
 
 from __future__ import annotations
 
@@ -13,8 +14,10 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
-from rrotord import VERSION
+from rrotord import VERSION, applets
 from rrotord.api import ops, panel
+from rrotord.api.gate import viewer_roles
+from rrotord.audit import current
 from rrotord.errors import RrotorError
 
 if TYPE_CHECKING:
@@ -63,7 +66,18 @@ INSTRUCTIONS = (
     "precedents; ada_spec and ada_settings change it, each change a version, which ada_versions lists and makes "
     "active again; ada_backtest scores candidates on held-out precedents before a change; ada_job reads or stops "
     "the job a learn, a backtest or a re-encode is; ada_beam chains models; ada_model_delete deletes one. A program "
-    'decides with ctx.ada when its glyphh.json says "ada": "read", and records too with "ada": "write".'
+    'decides with ctx.ada when its glyphh.json says "ada": "read", and records too with "ada": "write". This '
+    "runtime's owner may have changes to its programs wait for its admin: a deploy, a publish or a removal is then "
+    "answered state pending with its review request, and nothing changes until the admin decides. reviews shows "
+    "what waits here, what this runtime reviews and whether you are its admin; the admin decides with "
+    "program_approve and program_reject, takes a program out of use with program_revoke (program_restore brings it "
+    "back) and pulls what a program wrote with program_purge; program_data counts what a program keeps here, "
+    "removed or not. Every write to the graph is kept by the program that made it, so a program's data can be "
+    "pulled when it is revoked or removed (purge). A program's page can be shown here in the conversation, as an "
+    'applet: a function whose glyphh.json entry names a page ("ui": "panel.html") is listed as its own tool, '
+    "<program>__<function>, and an app's page as <app>__open; calling one runs it and shows its page. In such a "
+    "page, window.rrotor.call(function, inputs) runs the program's functions and window.rrotor.result is the "
+    "Result the page is shown for."
 )
 ADA_READS = ("query", "probabilities", "facts")  # what ada_query reads
 JOB_WAIT = 20.0  # seconds a tool that starts one of Ada's jobs waits for it to end before answering it as it stands
@@ -95,7 +109,7 @@ def _obj(properties: dict[str, Any], required: list[str] | None = None) -> dict[
 
 
 async def programs_list(s: Services, _: dict[str, Any]) -> dict[str, Any]:
-    return {"programs": s.programs.describe()}
+    return {"programs": ops.programs(s)}
 
 
 async def program_call(s: Services, args: dict[str, Any]) -> dict[str, Any]:
@@ -127,7 +141,35 @@ async def program_deploy(s: Services, args: dict[str, Any]) -> dict[str, Any]:
 
 
 async def program_remove(s: Services, args: dict[str, Any]) -> dict[str, Any]:
-    return await ops.program_remove(s, ops.text_of(args, "name"), args.get("version"))
+    return await ops.program_remove(s, ops.text_of(args, "name"), args.get("version"), bool(args.get("purge")))
+
+
+async def reviews(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.reviews_list(s, args.get("state"))
+
+
+async def program_approve(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.review_decide(s, args.get("request"), True, args.get("note"), bool(args.get("purge")))
+
+
+async def program_reject(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.review_decide(s, args.get("request"), False, args.get("note"))
+
+
+async def program_revoke(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.program_revoke(s, ops.text_of(args, "program"), bool(args.get("purge")), args.get("note"))
+
+
+async def program_restore(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.program_restore(s, ops.text_of(args, "program"), args.get("version"))
+
+
+async def program_data(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.program_data(s, args.get("program"))
+
+
+async def program_purge(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.program_purge(s, args.get("program"))
 
 
 async def audit_query(s: Services, args: dict[str, Any]) -> dict[str, Any]:
@@ -366,6 +408,121 @@ GRAPH_TOOLS: tuple[Tool, ...] = (
         "Remove nodes ({type, key}, with their edges) and edges ({from, rel, to}) from the graph: how many were there.",
         _obj({"nodes": {"type": "array", "items": NODE_REF}, "edges": {"type": "array", "items": EDGE}}),
         graph_tool("delete"),
+    ),
+    Tool(
+        "duck_tables",
+        "The DuckDB tables a program keeps (a program whose glyphh.json says duck aggregates data into its own DuckDB "
+        "database with ctx.duck), as the access plan grants them to you: each table's name, rows and columns "
+        "({name, type}); a table or a column you are not granted is not shown.",
+        _obj({"program": {"type": "string"}}, ["program"]),
+        lambda s, a: ops.duck(s, ops.text_of(a, "program"), "tables", {}),
+        True,
+    ),
+    Tool(
+        "duck_query",
+        "Read a program's DuckDB tables: one SELECT (DESCRIBE, SHOW and SUMMARIZE are ones), over the tables the "
+        "access plan grants you, each with the columns granted and no others. params fill its ? (a list) or $name "
+        "(an object); limit is the rows answered (1,000 unless said, 10,000 at most). Answers {columns: [{name, "
+        "type}], rows: [[...]], truncated}. use reads other datasets of the catalog beside, each under an alias "
+        "({alias: dataset}: a table, or a file dataset), as the plan grants them. Never a write, a path, a URL or "
+        "an extension. A dataset "
+        "you are not granted is refused, E_ACCESS_DENIED, with the rule that decided.",
+        _obj(
+            {
+                "program": {"type": "string"},
+                "sql": {"type": "string"},
+                "params": {"type": ["array", "object"]},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 10000},
+                "use": {"type": "object", "additionalProperties": {"type": "string"}},
+            },
+            ["program", "sql"],
+        ),
+        lambda s, a: ops.duck(s, ops.text_of(a, "program"), "query", {k: v for k, v in a.items() if k != "program"}),
+        True,
+    ),
+    Tool(
+        "catalog_list",
+        "The data catalog: every dataset this runtime holds (a program's DuckDB tables duck:<program>/<table>, its "
+        "files file:<program>/files/<path> and SQLite database sqlite:<program>, the graph's node types "
+        "graph:<type>, the Ada models ada:<model>), each with its kind, owner, columns, description, tags, "
+        "classification (0 to 1: the clearance reading it takes), when it was made and changed, who last touched "
+        "it, the engines trusted to read it and who may read it raw. Narrow by kind, owner or tag, or search by "
+        "query (names, descriptions, columns, tags). Reading an entry is not reading its data.",
+        _obj(
+            {
+                "kind": {"type": "string", "enum": ["duck", "file", "sqlite", "graph", "ada"]},
+                "owner": {"type": "string"},
+                "tag": {"type": "string"},
+                "query": {"type": "string"},
+            }
+        ),
+        lambda s, a: ops.catalog(s, "list", a),
+        True,
+    ),
+    Tool(
+        "catalog_show",
+        "One dataset of the data catalog, whole, by its name (duck:sales/orders).",
+        _obj({"dataset": {"type": "string"}}, ["dataset"]),
+        lambda s, a: ops.catalog(s, "show", a),
+        True,
+    ),
+    Tool(
+        "catalog_describe",
+        "Say what a dataset is: its description, its tags, its classification (0 to 1: reading it takes that "
+        "clearance, from the grant and from the run) and its owner. What the runtime found itself (its columns, "
+        "when it was made) stays.",
+        _obj(
+            {
+                "dataset": {"type": "string"},
+                "description": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "classification": {"type": "number", "minimum": 0, "maximum": 1},
+                "owner": {"type": "string"},
+            },
+            ["dataset"],
+        ),
+        lambda s, a: ops.catalog(s, "describe", a),
+    ),
+    Tool(
+        "access_show",
+        "The access plan: who may read or write which dataset, when. Every access to data passes it before it is "
+        "done. defaults says allow or deny for each kind when no grant names a dataset (a program always reads and "
+        "writes its own); grants is the list, the first that fits deciding: {id, to (program:<name>, agent:<name>, "
+        "person:<subject>, role:<role>, key:<id>, operator or *), action (read or write), on ({dataset}, or any of "
+        "{kind, owner, tag}), columns (those granted; none: all), when (a condition over hour, minute, time (hhmm), "
+        "weekday (0 Monday), day, month, year, date (yyyymmdd), all UTC, clearance, classification), clearance (the "
+        "highest classification it reaches)}. version shows an earlier one.",
+        _obj({"version": {"type": "integer", "minimum": 1}}),
+        lambda s, a: ops.access_plan(s, "show", a),
+        True,
+    ),
+    Tool(
+        "access_set",
+        "Set the access plan: grants replaces the whole list (read access_show first and send every grant that "
+        "stays), defaults changes a kind's default. Each change is a new version and an audit event. A grant with "
+        "columns lets its principal read those columns alone, through the runtime's DuckDB.",
+        _obj({"grants": {"type": "array", "items": {"type": "object"}}, "defaults": {"type": "object"}}),
+        lambda s, a: ops.access_plan(s, "set", a),
+    ),
+    Tool(
+        "access_check",
+        "Ask the access plan without touching data: may principal (program:<name>, agent:<name>, person:<subject>, "
+        "key:<id>, operator) read or write dataset at a moment (at, ISO 8601; none: now), acting with clearance "
+        "(1 unless said) and, a person, these roles. Answers {allowed, rule (owner, a grant's id, default:<kind>, "
+        "default-deny or classification), verdict (proved or refuted, where a grant's when decided), columns}.",
+        _obj(
+            {
+                "principal": {"type": "string"},
+                "action": {"type": "string", "enum": ["read", "write"]},
+                "dataset": {"type": "string"},
+                "at": {"type": "string"},
+                "clearance": {"type": "number", "minimum": 0, "maximum": 1},
+                "roles": {"type": "array", "items": {"type": "string"}},
+            },
+            ["principal", "action", "dataset"],
+        ),
+        lambda s, a: ops.access_plan(s, "check", a),
+        True,
     ),
     Tool(
         "reason_check",
@@ -672,7 +829,9 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         "programs_list",
-        "The programs here: each one's versions, the active one and its functions.",
+        "The programs here: each one's versions, the active one, its functions (ui: the page a function is shown "
+        "in, as the tool <program>__<function>) and its state: active, pending (deployed, waiting for the admin), "
+        "revoked or inactive.",
         _obj({}),
         programs_list,
         True,
@@ -723,10 +882,75 @@ TOOLS: tuple[Tool, ...] = (
         "removed the same way: a CLI with its install and the sign-ins kept for it, an app with its pages. Not "
         "undone. Refused for a built-in the image carries (E_PROGRAM_BUILTIN), a CLI another program names "
         "(E_PROGRAM_IN_USE), and while a run of it has not ended (E_PROGRAM_BUSY: cancel it first). Its runs' "
-        "records and audit events stay, and so does what it wrote to the graph and to Ada models. With version, "
-        "only that version, which may not be the active one (E_VERSION_ACTIVE).",
-        _obj({"name": {"type": "string"}, "version": {"type": "integer", "minimum": 1}}, ["name"]),
+        "records and audit events stay, and so does what it wrote to Ada models and to the graph: the answer's "
+        "graph counts the nodes and edges it wrote there, and purge true (the admin's alone) pulls them with it "
+        "(ask the person whether to, when it wrote any). With version, only that version, which may not be the "
+        "active one (E_VERSION_ACTIVE). Where this runtime reviews removals and you are not its admin, nothing is "
+        "removed: the answer is state pending with the review request.",
+        _obj(
+            {"name": {"type": "string"}, "version": {"type": "integer", "minimum": 1}, "purge": {"type": "boolean"}},
+            ["name"],
+        ),
         program_remove,
+    ),
+    Tool(
+        "reviews",
+        "The changes to programs that wait for this runtime's admin: review (which changes wait here: create, "
+        "update, remove; none: nothing waits), admin (whether you are the admin), requests (each one's id, op, "
+        "program, version, who asked and when, and its state) and revoked (the programs the admin took out of "
+        "use). state pending by default; approved, rejected, withdrawn or all.",
+        _obj({"state": {"type": "string", "enum": ["pending", "approved", "rejected", "withdrawn", "all"]}}),
+        reviews,
+        True,
+    ),
+    Tool(
+        "program_approve",
+        "The admin's alone (E_ADMIN): approve a review request by its id. A deploy's version is made active (an "
+        "app's stays for the catalogue while an approved one serves); a removal is done, with purge true pulling "
+        "what the program wrote to the graph too. note says why, kept with the request.",
+        _obj({"request": {"type": "string"}, "note": {"type": "string"}, "purge": {"type": "boolean"}}, ["request"]),
+        program_approve,
+    ),
+    Tool(
+        "program_reject",
+        "The admin's alone (E_ADMIN): reject a review request by its id. A deploy's version is removed (the "
+        "program too, when it has no other version); a removal is not done. note says why.",
+        _obj({"request": {"type": "string"}, "note": {"type": "string"}}, ["request"]),
+        program_reject,
+    ),
+    Tool(
+        "program_revoke",
+        "The admin's alone (E_ADMIN): take a program out of use. It is left with no active version, so it cannot "
+        "be called, its schedules do not fire and its applets are not listed, until program_restore or an approved "
+        "deploy; its versions, files and secrets stay. purge true also pulls its data: the nodes and edges it "
+        "alone wrote to the graph, and its data folder. Answers graph: what it wrote there (pulled or not).",
+        _obj({"program": {"type": "string"}, "purge": {"type": "boolean"}, "note": {"type": "string"}}, ["program"]),
+        program_revoke,
+    ),
+    Tool(
+        "program_restore",
+        "The admin's alone (E_ADMIN): bring a revoked program back, the version that was active when it was "
+        "revoked (or the one named) active again.",
+        _obj({"program": {"type": "string"}, "version": {"type": "integer", "minimum": 1}}, ["program"]),
+        program_restore,
+    ),
+    Tool(
+        "program_data",
+        "What a program keeps on this runtime, counted, whether it is here or was removed: its state (active, "
+        "pending, revoked, inactive, removed), the files in its files and data folders, and graph: the nodes and "
+        "edges it alone wrote (what a purge deletes) and shared_nodes and shared_edges, which another writer wrote "
+        "too (what a purge keeps).",
+        _obj({"program": {"type": "string"}}, ["program"]),
+        program_data,
+        True,
+    ),
+    Tool(
+        "program_purge",
+        "The admin's alone (E_ADMIN): pull a program's data from this runtime, whether the program is here, "
+        "revoked or removed. The nodes and edges it alone wrote to the graph are deleted (one another writer wrote "
+        "too is kept, no longer under its name), and its data folder while it has no active version. Not undone.",
+        _obj({"program": {"type": "string"}}, ["program"]),
+        program_purge,
     ),
     Tool(
         "audit_query",
@@ -907,11 +1131,37 @@ def listed(tool: Tool) -> dict[str, Any]:
     return shown
 
 
-def read_resource(params: dict[str, Any]) -> dict[str, Any]:
+def shown(s: Services) -> dict[str, applets.Applet]:
+    """The applets this caller may be shown (rrotord/applets.py), by their tool's name: listed after rrotor's own
+    tools, and read as resources beside its panels."""
+    return applets.listed(s.programs, s.catalogue, viewer_roles(current().actor))
+
+
+async def applet_call(s: Services, applet: applets.Applet, args: dict[str, Any]) -> dict[str, Any]:
+    """An applet's tool called: a function's run (its first Result), or what an app is, for its page to show."""
+    if applet.function is not None:
+        asked = {"program": applet.program, "function": applet.function, "inputs": args}
+        return await ops.call(s, {**asked, "version": applet.version.version})
+    app = applet.version.manifest.app
+    assert app is not None  # noqa: S101  (an applet with no function is an app's page)
+    return {
+        "app": applet.program,
+        "title": app.title,
+        "type": app.type,
+        "version": applet.version.version,
+        "functions": app.functions,
+        "url": f"{s.config.address}/apps/{applet.program}/",
+    }
+
+
+def read_resource(s: Services, params: dict[str, Any]) -> dict[str, Any]:
     uri = params.get("uri")
-    if uri not in panel.PAGES:
+    if uri in panel.PAGES:
+        return {"contents": [panel.contents(uri)]}
+    applet = next((a for a in shown(s).values() if a.uri == uri), None)
+    if applet is None:
         raise RpcError(INVALID_PARAMS, f"There is no resource {uri!r}.")
-    return {"contents": [panel.contents(uri)]}
+    return {"contents": [applet.contents()]}
 
 
 def server_info() -> dict[str, str]:
@@ -935,14 +1185,16 @@ def read(raw: bytes) -> tuple[dict[str, Any], str]:
 
 
 async def tool_call(s: Services, params: dict[str, Any]) -> dict[str, Any]:
-    tool = BY_NAME.get(str(params.get("name", "")))
-    if tool is None:
+    name = str(params.get("name", ""))
+    tool = BY_NAME.get(name)
+    applet = shown(s).get(name) if tool is None else None
+    if tool is None and applet is None:
         raise RpcError(INVALID_PARAMS, f"There is no tool {params.get('name')!r}.")
     args = params.get("arguments") or {}
     if not isinstance(args, dict):
         raise RpcError(INVALID_PARAMS, "arguments is an object.")
     try:
-        data = await tool.handler(s, args)
+        data = await (applet_call(s, applet, args) if applet is not None else BY_NAME[name].handler(s, args))
     except RrotorError as err:
         body = err.to_json()
         return {"content": [{"type": "text", "text": err.message}], "structuredContent": body, "isError": True}
@@ -967,15 +1219,15 @@ async def handle(s: Services, msg: dict[str, Any], version: str) -> dict[str, An
         case "server/discover":
             return {"supportedVersions": [MODERN, *LEGACY], "capabilities": CAPABILITIES, "instructions": INSTRUCTIONS}
         case "tools/list":
-            return {"tools": [listed(t) for t in TOOLS]}
+            return {"tools": [*(listed(t) for t in TOOLS), *(a.listed() for a in shown(s).values())]}
         case "tools/call":
             return await tool_call(s, params)
         case "resources/list":
-            return {"resources": list(panel.RESOURCES)}
+            return {"resources": [*panel.RESOURCES, *(a.resource() for a in shown(s).values())]}
         case "resources/templates/list":
             return {"resourceTemplates": []}
         case "resources/read":
-            return read_resource(params)
+            return read_resource(s, params)
     raise RpcError(METHOD_NOT_FOUND, f"There is no method {msg['method']!r}.", 404 if version == MODERN else 200)
 
 

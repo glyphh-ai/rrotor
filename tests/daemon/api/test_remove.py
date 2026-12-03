@@ -56,6 +56,10 @@ async def test_a_program_is_removed_with_all_that_is_its_alone(api, tmp_path):
             "secrets": 1,
             "schedules": 0,  # its active version, the second, had none
             "ruleset": True,
+            "duck": 0,  # it kept no DuckDB database
+            "datasets": 0,
+            "graph": {"nodes": 0, "edges": 0, "shared_nodes": 0, "shared_edges": 0},  # it wrote nothing there
+            "purged": False,
             "kept": "Its runs' records and audit events, and what it wrote to the graph and to Ada models.",
         },
     )
@@ -172,7 +176,8 @@ async def test_program_remove_over_mcp_and_from_a_follower(api):
 
     s.cluster = cast(Any, SimpleNamespace(role="follower", member=True, state={"head": "n0"}, forward=relay))
     assert (await remove(name="sample"))["structuredContent"] == {"program": "sample", "removed": True}
-    assert asked == [("program_remove", {"program": "sample", "version": None})] and s.programs.names() == ["sample"]
+    sent = {"program": "sample", "version": None, "purge": False}
+    assert asked == [("program_remove", sent)] and s.programs.names() == ["sample"]
     s.cluster = None
     done = await forward._serve(s, "program_remove", asked[0][1])
     assert (done["removed"], done["versions"], s.programs.names()) == (True, [2], [])

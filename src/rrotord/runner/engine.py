@@ -22,9 +22,18 @@ A program whose manifest names Ada (`"ada": "read"` or `"write"`) asks and recor
 (rrotord/ada.py) through `ctx.ada`, the same way: its worker asks over its channel (`ada`, answered `ada_result`),
 the runner checks what its manifest allows, and a write is an audit event with its counts.
 
-When a run ends, what rrotor observed of it (its status and time, what it asked of the graph, Ada and CLIs, the hosts
-its sandbox reached for) is checked against the rules kept outside it (rrotord/rules.py): facts that break them are
-an audit event `rules.broken` and a line in the run's log. The run's Result is not changed.
+A program whose manifest names DuckDB (`"duck": "read"` or `"write"`) queries and keeps tables in its own database
+(rrotord/duck.py) through `ctx.duck`, the same way: its worker asks over its channel (`duck`, answered `duck_result`),
+the runner checks what its manifest allows, and a write is an audit event with its counts. Every program reads the
+data catalog through `ctx.catalog` (`catalog`, answered `catalog_result`). Each access to data a run asks for, of
+the graph, of Ada or of DuckDB, passes the guard first (rrotord/guard.py): the access plan decides it for the run's
+principal, the program or an agent it asks on behalf of (`as_agent`), with the clearance the run was called with,
+and a refusal (E_ACCESS_DENIED) is counted among the run's facts.
+
+When a run ends, what rrotor observed of it (its status and time, what it asked of the graph, Ada, DuckDB and CLIs,
+what the access plan refused it, the hosts its sandbox reached for) is checked against the rules kept outside it
+(rrotord/rules.py): facts that break them are an audit event `rules.broken` and a line in the run's log. The run's
+Result is not changed.
 
 A CLI (`"kind": "cli"`, rrotord/clis.py) runs the same way, one command per run (`cli_run`): its arguments checked
 against `allow` first (E_CLI_DENIED, never a run), a run that waits for the person's approval when `approvals` names
@@ -54,15 +63,18 @@ from opentelemetry.trace import Span
 from rrotor.ctx import RunState, cli_step
 from rrotord import ada as adas
 from rrotord import clis
+from rrotord import duck as ducks
 from rrotord import log as logs
 from rrotord.ada import Ada
 from rrotord.audit import Audit, current
 from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, RrotorError, Unavailable
 from rrotord.folders import Folders
 from rrotord.graph import WRITES, Graph
+from rrotord.guard import Guard
 from rrotord.manifest import OWN_ADDRESS, check_inputs
 from rrotord.otel import Telemetry
 from rrotord.parts import KNOWN, Parts
+from rrotord.policy import Principal
 from rrotord.programs import Programs, Version
 from rrotord.proxy import EgressProxy
 from rrotord.rules import Rules, observed
@@ -141,8 +153,12 @@ class Runner:
         rules: Rules | None = None,
         ada: Ada | None = None,
         address: str = "",
+        guard: Guard | None = None,
     ) -> None:
         self.ada = ada  # the Ada models this rrotor keeps (rrotord/ada.py); none: it keeps none
+        # the door every access to data passes (rrotord/guard.py): the catalog, the access plan, DuckDB; none: no
+        # plan is kept, and no DuckDB
+        self.guard = guard
         self.address = address  # this rrotor's own address: what a CLI's env takes as rrotor:address
         self.folders = folders or Folders()  # the machine's folders a call may give its run: none unless offered
         self.rules = rules  # the rules every run's facts are checked against when it ends; none: no check
@@ -646,6 +662,8 @@ class Runner:
         hidden = sorted((v for v in values.values() if len(v) >= MASK_MIN), key=len, reverse=True)
         if hidden:
             self.hidden[run.id] = hidden
+        if self.guard is not None and "sqlite" in manifest.databases:  # its database, in the catalog as it is now
+            self.guard.sqlite(run.program, self.programs.data(run.program) / "db.sqlite3")
         hosts = frozenset(manifest.hosts)
         socket = await self.proxy.open(run.id, hosts, lambda e: self.records.log(run.id, e)) if hosts else None
         given = tuple((g.path, g.write) for g in shared)
@@ -668,6 +686,7 @@ class Runner:
             clis={name: self._cli_patterns(name) for name in manifest.clis},
             graph=manifest.graph,
             ada=manifest.ada,
+            duck=manifest.duck,
             **self.launcher.paths(mounts),
         )
 
@@ -772,9 +791,14 @@ class Runner:
                 )
             if self.graph is None:
                 raise Unavailable("This rrotor keeps no graph.", code="E_GRAPH")
+            who = self._who(run)
+            if self.guard is not None:
+                self.guard.graph_before(who, op, ask)
             data = await self.graph.call(op, ask, run.program)
+            if self.guard is not None:
+                data = self.guard.graph_after(who, op, ask, data)
         except RrotorError as err:
-            return failed("graph", err.code, err.message)
+            return self._refused(run, "graph", err)
         if op in WRITES:
             self.records.log(run.id, {"event": "graph", "op": op, **data})
         return {"status": "done", "data": data}
@@ -798,14 +822,75 @@ class Runner:
             asked = args.get("clearance")
             if not isinstance(asked, int | float) or asked > run.clearance:
                 args["clearance"] = run.clearance
+            who = self._who(run)
+            if self.guard is not None:
+                self.guard.ada_before(who, op, args)
             data = await self.ada.call(op, args, run.program)
+            if self.guard is not None:
+                data = self.guard.ada_after(who, op, args, data)
         except RrotorError as err:
-            return failed("ada", err.code, err.message)
+            return self._refused(run, "ada", err)
         if op in adas.WRITES:
             kind, detail = adas.noted(op, args, data)
             self.records.log(run.id, {"event": "ada", "op": op, **detail})
             self._audit(kind, **about(run), **detail, outcome={"status": "done", "code": None})
         return {"status": "done", "data": data}
+
+    def _who(self, run: Run, agent: str | None = None) -> Principal:
+        """The principal a run's access is for: its program, or an agent the program asks on behalf of; with the
+        clearance the run was called with."""
+        if agent is not None:
+            return Principal("agent", agent, run.clearance, via=run.program)
+        return Principal("program", run.program, run.clearance)
+
+    def _refused(self, run: Run, what: str, err: RrotorError) -> dict[str, Any]:
+        """A refusal as the program's Result; one the access plan made is counted among the run's facts."""
+        if err.code == "E_ACCESS_DENIED":
+            self._count(run, "access_denied")
+        return failed(what, err.code, err.message)
+
+    async def program_duck(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.duck: one call of its own DuckDB database (rrotord/duck.py), as its manifest's `duck`
+        allows (checked here too) and as the access plan grants what it reads beside its own (rrotord/guard.py).
+        `as_agent` asks as an agent the program calls (a CLI its manifest names): what the agent is granted, and
+        the datasets that fed it are a line in the run's log, an audit event and facts. A write is an audit event
+        with its counts, never its rows. Answers a Result: `done` with what DuckDB answered."""
+        op, agent = str(ask.get("duck") or ""), ask.get("as_agent")
+        write = op in ducks.WRITES
+        self._count(run, "duck_writes" if write else "duck_reads")
+        try:
+            manifest = self.programs.get(run.program, run.version).manifest
+            if manifest.duck is None:
+                raise Forbidden(f"{run.program} does not name duck in its glyphh.json.", code="E_DUCK_UNDECLARED")
+            if write and manifest.duck != "write":
+                raise Forbidden(f'{run.program} only reads: a write needs "duck": "write".', code="E_DUCK_READONLY")
+            if self.guard is None:
+                raise Unavailable("This rrotor keeps no DuckDB.", code="E_DUCK")
+            if agent is not None and agent not in manifest.clis:
+                raise Forbidden(f"{run.program} does not name the CLI {agent} in its clis.", code="E_CLI_UNDECLARED")
+            data = await self.guard.duck(self._who(run, agent), run.program, op, ask)
+        except RrotorError as err:
+            return self._refused(run, "duck", err)
+        if write:
+            detail = {"op": op, **{k: v for k, v in data.items() if k in ("table", "statements", "rows")}}
+            self.records.log(run.id, {"event": "duck", **detail})
+            self._audit("duck.write", **about(run), **detail, outcome={"status": "done", "code": None})
+        if agent is not None:
+            fed = sorted(set((ask.get("use") or {}).values()))
+            self._count(run, "agent_datasets", len(fed))
+            self._count(run, "agent_classified", sum(self.guard.access.entry(n)["classification"] > 0 for n in fed))
+            self.records.log(run.id, {"event": "agent_data", "agent": agent, "datasets": fed})
+            self._audit("agent.data", **about(run), agent=agent, datasets=fed, outcome={"status": "done", "code": None})
+        return {"status": "done", "data": data}
+
+    async def program_catalog(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.catalog: the data catalog, read. Answers a Result: `done` with what it holds."""
+        try:
+            if self.guard is None:
+                raise Unavailable("This rrotor keeps no catalog.", code="E_ACCESS")
+            return {"status": "done", "data": self.guard.catalog(str(ask.get("catalog") or ""), ask)}
+        except RrotorError as err:
+            return failed("catalog", err.code, err.message)
 
     async def _start(self, run: Run, found: Version, mounts: bwrap.Mounts, **start: Any) -> None:
         """The run's worker started in its sandbox and sent `start`, then its first Result awaited."""
@@ -820,6 +905,8 @@ class Runner:
                     lambda ask: self.program_cli(run, ask),
                     lambda ask: self.program_graph(run, ask),
                     lambda ask: self.program_ada(run, ask),
+                    lambda ask: self.program_duck(run, ask),
+                    lambda ask: self.program_catalog(run, ask),
                 )
         except OSError as err:
             await self.proxy.close(run.id)
@@ -906,9 +993,9 @@ class Runner:
             self.telemetry.ended(run.program, run.function, run.status, run.seconds)
         await self._tell(run)
 
-    def _count(self, run: Run, what: str) -> None:
+    def _count(self, run: Run, what: str, many: int = 1) -> None:
         counts = self.asked.setdefault(run.id, {})
-        counts[what] = counts.get(what, 0) + 1
+        counts[what] = counts.get(what, 0) + many
 
     async def _judged(self, run: Run, result: dict[str, Any]) -> dict[str, Any]:
         """The Result a run ends with, once its facts, as rrotor observed them, were checked against the rules kept
@@ -923,7 +1010,7 @@ class Runner:
             found = self.programs.get(run.program, run.version)
             manifest, lines = found.manifest, self.records.lines(run.id, LOG_READ)
             limit, named = self._seconds(run, found), len(manifest.clis)
-            access = (manifest.graph, manifest.ada)
+            access = (manifest.graph, manifest.ada, manifest.duck)
             facts = observed(result["status"], run.seconds, limit, access, named, asked, lines)
             verdict = await asyncio.to_thread(self.rules.judge, run.program, facts)
         except Exception:
@@ -1043,3 +1130,5 @@ class Runner:
             self.graph.close()
         if self.ada is not None:
             self.ada.close()
+        if self.guard is not None:
+            self.guard.access.graph.close()

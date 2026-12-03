@@ -55,6 +55,13 @@ flowchart LR
 
 - **Reasoning by proof** and **the rules every run is held to** read the graph too, and have pages of their own:
   [reasoning](reasoning.md) and [rules](rules.md).
+- **Access:** each node type is a dataset of [the data catalog](data-catalog.md), `graph:<type>`, registered on its
+  first write (its first writer, when a program, its owner), and every call passes
+  [the access plan](access-control.md) first, a program's and a caller's alike. A write is decided for each type it
+  names; `node`, `nodes` and `neighbours` for the type they name; a `search`, a walk and the `schema` are answered
+  without the nodes of a type the caller may not read. The default for `graph` is `allow`, so nothing changes until
+  an operator writes a grant, classifies a type or sets the default to `deny`; then a refusal is 403
+  `E_ACCESS_DENIED`. The catalog and the plan are kept in a store of their own, not in this graph.
 
 - **The API:** `GET /v1/graph` (the schema) and `POST /v1/graph/{op}` with the operation's arguments as the body
   (`search`, `node`, `nodes`, `neighbours`, `upsert`, `delete`, `reason`), and the MCP tools `graph_schema`,

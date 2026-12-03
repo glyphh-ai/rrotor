@@ -6,18 +6,68 @@ own address. It keeps Ada models, a graph and an audit log on its own volume. It
 plans, no node limits, and no server it must call.
 
 ```mermaid
-flowchart LR
-    Clients["Claude and other MCP clients<br/>apps with the glyphh SDKs<br/>curl"] -- "REST and MCP, Bearer" --> Gate
-    subgraph R["rrotor: one container, one volume"]
-        Gate["the gate"] --> Runner["program runner"]
-        Runner --> Sandbox["a sandbox per run<br/>the program, with ctx"]
-        Sandbox --> Ada["Ada models"]
-        Sandbox --> Agents["agents over ACP<br/>and CLIs"]
-        Sandbox --> Graph["the graph"]
-        Runner --> Rules["rules, checked by proof (Z3)"]
-        Runner --> Audit["audit log"]
+flowchart TB
+    Clients["MCP clients (Claude Code, …)<br/>apps with the glyphh SDKs<br/>curl"]
+    Follower["in a cluster: a follower<br/>runs reads, forwards the rest"]
+    subgraph R["rrotor: one container, one volume (in a cluster, the head)"]
+        Gate["the gate: who the caller is<br/>local token, runtime key or sign-in"]
+        API["REST and MCP<br/>one set of operations"]
+        Sched["the scheduler<br/>cron in a manifest"]
+        Runner["program runner<br/>versions, runs, approvals"]
+        subgraph S["a sandbox per run"]
+            Program["your program, with ctx<br/>ctx.db, ctx.files: its own SQLite and folder"]
+        end
+        Agents["agents over ACP, CLIs<br/>ctx.agent, ctx.cli<br/>each its own sandboxed run"]
+        Asks["ctx.graph, ctx.ada,<br/>ctx.duck, ctx.catalog<br/>asked of rrotor, done outside the sandbox"]
+        Guard{{"the guard<br/>data catalog and access plan<br/>every access to data is decided here first"}}
+        Z3["reasoning by proof (Z3)"]
+        Rules["rules on every run<br/>what rrotor observed, checked when it ends"]
+        Audit["audit log<br/>every call, write, grant and refusal"]
+        subgraph Data["the volume: /data"]
+            GraphDb[("the context graph<br/>graph/graph.sqlite3")]
+            AdaDb[("Ada models and precedents<br/>ada/")]
+            DuckDb[("DuckDB, one per program<br/>duck/")]
+            Cat[("catalog and access plan<br/>catalog/graph/graph.sqlite3")]
+            Own[("programs: versions,<br/>files/ and data/")]
+            Vault[("the vault<br/>vault/")]
+        end
     end
+    Clients -- "REST and MCP, Bearer" --> Gate
+    Follower -. "to the head" .-> API
+    Gate --> API
+    API -- "program_call, POST /v1/runs" --> Runner
+    Sched -- "calls a function" --> Runner
+    Runner --> S
+    Program --> Agents
+    Program --> Asks
+    Program --> Own
+    Asks --> Guard
+    API -- "graph_*, ada_*, duck_*,<br/>catalog_*, access_*" --> Guard
+    Guard -- "a grant's when" --> Z3
+    Guard --> GraphDb
+    Guard --> AdaDb
+    Guard --> DuckDb
+    Guard --> Cat
+    Vault -- "ctx.secrets, at the run's start" --> Runner
+    Runner -- "the run's facts" --> Rules
+    Rules --> Z3
+    Runner --> Audit
+    Guard --> Audit
 ```
+
+| In the diagram | What | Page |
+|---|---|---|
+| **the gate** | Who the caller is: the local token, a runtime key or a sign-in. The access plan's principal for a caller comes from here | [the API](reference/rest-api.md#the-gate) |
+| **program runner**, **a sandbox per run** | A deployed version run in bubblewrap, Landlock and seccomp, its only network the hosts it declares | [programs](concepts/programs.md), [the sandbox](concepts/sandbox.md) |
+| **ctx.graph, ctx.ada, ctx.duck, ctx.catalog** | What a program asks rrotor for over its run's channel: none of these stores is in the sandbox | [the SDK](reference/sdk.md) |
+| **the guard** | The one door to data: the data catalog says what a dataset is, the access plan who may read or write it, which columns, and when. Decided before the access, for a program and for a caller alike | [the data catalog](concepts/data-catalog.md), [access control](concepts/access-control.md) |
+| **the volume** | Everything kept, on `/data` | [the data volume](reference/data-volume.md) |
+| **rules on every run**, **reasoning by proof** | What rrotor observed of a run, checked against rules when it ends; a grant's `when` is proved the same way | [rules](concepts/rules.md), [reasoning](concepts/reasoning.md) |
+| **audit log** | Every call, write, grant that decided and refusal | [audit](concepts/audit.md) |
+| **a follower** | In a cluster the head keeps the graph, Ada, DuckDB, the catalog and the plan; a follower forwards | [the cluster](operations/cluster.md) |
+
+One access to data, step by step (the principal, the decision, the trusted engine, the answer, the facts, the
+rules, the audit), is a sequence diagram in [access control](concepts/access-control.md).
 
 This page used to hold all of it. It is now split into pages, and the sections below keep their old numbers and
 titles so that an older link or citation still finds its way. Start at the [index](README.md).
@@ -94,6 +144,11 @@ titles so that an older link or citation still finds its way. Start at the [inde
 ### 5.11 The machine's folders
 
 [The machine's folders](concepts/folders.md).
+
+### 5.12 DuckDB, the data catalog and access control
+
+[DuckDB: data aggregation](concepts/duck.md), [the data catalog](concepts/data-catalog.md) and
+[access control](concepts/access-control.md).
 
 ## 6. The link: protocol 3
 

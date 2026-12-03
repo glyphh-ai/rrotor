@@ -1,0 +1,65 @@
+<script>
+// rrotor's applet bridge (rrotord/applets.py): this page is shown inside Claude as an MCP App, where it has no
+// address of its own to call. `window.rrotor` is how it reaches its program, through the host:
+//   rrotor.program, rrotor.function, rrotor.version   what this page is
+//   await rrotor.call(function, inputs)               a run of one of the program's functions: its Result
+//   await rrotor.continue(run_id, answer)             answers a run waiting for input or an approval
+//   await rrotor.tell(text)                           tells Claude what the person did here
+//   rrotor.result, and the "rrotor:result" event      the Result of the tool call this page is shown for
+// A page written for /apps/<name>/ runs as it is: its fetch("call/<function>") and
+// fetch("runs/<run_id>/continue") are carried through the host too.
+(() => {
+  const me = __APPLET__;
+  let connected;
+  const ready = new Promise((resolve) => { connected = resolve; });
+  const tool = async (name, args) => (await ready).callServerTool({ name, arguments: args });
+  const data = (r) => {
+    if (r?.isError) {
+      const e = r.structuredContent?.error || {};
+      throw Object.assign(new Error(e.message || r.content?.[0]?.text || "The runtime refused."), { code: e.code });
+    }
+    return r?.structuredContent || {};
+  };
+  const called = (fn, inputs) => tool("program_call", { program: me.program, function: fn, inputs: inputs || {}, version: me.version });
+  const continued = (run_id, answer) => tool("program_continue", { run_id, answer });
+  window.rrotor = {
+    ...me,
+    ready,
+    result: null,
+    call: async (fn, inputs) => data(await called(fn, inputs)),
+    continue: async (run_id, answer) => data(await continued(run_id, answer)),
+    tell: async (text) => { try { await (await ready).updateModelContext({ content: [{ type: "text", text }] }); } catch {} },
+    connected,
+  };
+  const own = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const path = String(typeof input === "string" ? input : input?.url || input).split(/[?#]/)[0];
+    const call = /(?:^|\/)call\/([a-z][a-z0-9_]*)$/.exec(path);
+    const next = /(?:^|\/)runs\/([\w-]+)\/continue$/.exec(path);
+    if (!call && !next) return own(input, init);
+    let body = {};
+    try { body = JSON.parse(init?.body || "{}"); } catch {}
+    const r = call ? await called(call[1], body) : await continued(next[1], body.answer);
+    return new Response(JSON.stringify(r?.structuredContent || {}), {
+      status: r?.isError ? 400 : 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+})();
+</script>
+<script type="module">__APP_JS__</script>
+<script type="module">
+const app = new window.McpApp({ name: "rrotor-applet", version: "1" }, {}, { autoResize: true });
+function theme(ctx) {
+  if (!ctx) return;
+  const root = document.documentElement;
+  for (const [k, v] of Object.entries(ctx.styles?.variables || {})) if (v) root.style.setProperty(k, v);
+  if (ctx.theme) root.style.colorScheme = ctx.theme;
+}
+app.ontoolresult = (result) => {
+  window.rrotor.result = result?.structuredContent ?? null;
+  window.dispatchEvent(new CustomEvent("rrotor:result", { detail: window.rrotor.result }));
+};
+app.onhostcontextchanged = theme;
+app.connect().then(() => { theme(app.getHostContext()); window.rrotor.connected(app); }).catch(() => {});
+</script>

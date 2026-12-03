@@ -24,6 +24,38 @@ own: its tools are its own, and the sandbox is what confines them. A caller does
 rrotor's owner says so (`RROTOR_AGENT_SESSIONS=on`: then `agent_start`, `agent_prompt` and `agent_stop`, and
 `POST /v1/clis/{name}/agent`); one-shot commands (`cli_run`, `ctx.cli`) are as they were.
 
+## What an agent can reach
+
+An agent has no `ctx`. rrotor offers it no file system, no terminal and no MCP servers, so it has no route of its
+own to the graph, the Ada models, a program's DuckDB or the data catalog. What it works with is what its sandbox
+holds (its working folder, with the `files` a prompt brought; its HOME; the hosts its CLI's manifest declares) and
+what the program puts in its prompts. Data reaches an agent through the program that calls it.
+
+So the access plan names the agent as a principal of its own, `agent:<name>`, and a program reads data on its
+behalf ([access control](access-control.md#agents)):
+
+```python
+def start(ctx, inputs):                               # glyphh.json: "duck": "read", "clis": ["stats_agent"]
+    rows = ctx.duck.query("select * from subs", use={"subs": "duck:billing/subscriptions"}, as_agent="stats_agent")
+    reply = ctx.agent("stats_agent").prompt(f"Describe the spread of these subscription lengths: {list(rows)}")
+    return Result.done({"summary": reply.reply})
+```
+
+**Enforced:**
+
+- A query run `as_agent` is decided as `agent:<name>`, not as the program: it reads what `use` names, with the
+  columns and at the hours the agent is granted, and none of the program's own tables or files. The name must be
+  a CLI in the program's `clis` (`E_CLI_UNDECLARED`).
+- What fed the agent is recorded: a line `agent_data` `{agent, datasets}` in the run's log, an audit event
+  `agent.data`, and the run's facts `agent_datasets` and `agent_classified` ([rules](rules.md)). Each decision is
+  an audit event too (`access.allow`, `access.deny`), with `on_behalf_of` the program.
+- A rule binds it: `agent_classified == 0`, with `on_broken` `fail`, fails a run that read classified data for an
+  agent.
+
+**Not enforced:** rrotor cannot see what text a program puts in a prompt. A program that reads data as itself and
+pastes it into an agent's prompt is not stopped. `as_agent` is not tied to a session either: nothing checks that
+the rows a query answered are the rows a prompt carries.
+
 ## In detail
 
 **Agents** (`agent` in the `cli` block; a program's `ctx.agent`): a CLI that is an agent is spoken to as one, in a

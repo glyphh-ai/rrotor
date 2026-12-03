@@ -207,12 +207,14 @@ class Jobs:
                     return self.get(job["id"])
         raise NotFound(f"There is no such {what} link here.", code="E_NOT_FOUND")
 
-    def queue(self, job_id: str) -> dict[str, Any]:
-        """An import whose file has come: queued."""
+    def queue(self, job_id: str, raw: bytes) -> dict[str, Any]:
+        """An import whose file has come: kept and queued in one move, so a file sent again is refused before a
+        byte of the first is touched (the job may be reading it)."""
         with self._lock:
             job = self._job(job_id)
             if job["state"] != "awaiting":
                 raise Conflict("This import has its file already.", code="E_CONFLICT", job=job_id)
+            self.file(job_id).write_bytes(raw)
             job["state"] = "queued"
             self._save(job)
             return self.view(job)

@@ -24,8 +24,8 @@ def kept(store: Rules, name: str, **props: Any) -> None:
 
 def clean(**changed: Any) -> dict[str, Any]:
     log = [{"proxy": "allowed", "host": "api.x"}, {"event": "called"}, "odd"]
-    asked = {"graph_reads": 3, "ada_reads": 2, "cli_calls": 1}
-    return observed("done", 2.5, 60, ("read", "read"), 1, asked, log) | changed
+    asked = {"graph_reads": 3, "ada_reads": 2, "duck_reads": 4, "cli_calls": 1}
+    return observed("done", 2.5, 60, ("read", "read", "write"), 1, asked, log) | changed
 
 
 def test_a_runs_facts_are_what_rrotor_observed_of_it():
@@ -39,6 +39,12 @@ def test_a_runs_facts_are_what_rrotor_observed_of_it():
         "ada_access": "read",
         "ada_reads": 2,
         "ada_writes": 0,
+        "duck_access": "write",
+        "duck_reads": 4,
+        "duck_writes": 0,
+        "access_denied": 0,
+        "agent_datasets": 0,
+        "agent_classified": 0,
         "hosts_allowed": 1,
         "hosts_refused": 0,
         "clis_declared": 1,
@@ -64,8 +70,11 @@ def test_the_built_in_rules_are_the_default_and_a_clean_run_keeps_them(rules):
         ({"graph_writes": 1}, 2, ["graph_access", "graph_writes"]),
         ({"ada_access": "none"}, 3, ["ada_access", "ada_reads"]),
         ({"ada_writes": 1}, 4, ["ada_access", "ada_writes"]),
-        ({"hosts_refused": 2}, 5, ["hosts_refused"]),
-        ({"clis_declared": 0}, 6, ["cli_calls", "clis_declared"]),
+        ({"duck_access": "none"}, 5, ["duck_access", "duck_reads"]),
+        ({"duck_writes": 1, "duck_access": "read"}, 6, ["duck_access", "duck_writes"]),
+        ({"access_denied": 1}, 7, ["access_denied"]),
+        ({"hosts_refused": 2}, 8, ["hosts_refused"]),
+        ({"clis_declared": 0}, 9, ["cli_calls", "clis_declared"]),
     ],
 )
 def test_each_built_in_rule_names_the_run_that_breaks_it(rules, changed, rule, facts):

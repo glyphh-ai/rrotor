@@ -114,5 +114,15 @@ def test_describe_shows_the_active_or_the_latest(tmp_path):
         "versions": [],
     }
     assert described["a"]["functions"] == {
-        "start": {"description": "", "inputs": {"type": "object"}, "approvals": [], "writes": False}
+        "start": {"description": "", "inputs": {"type": "object"}, "approvals": [], "writes": False, "ui": None}
     }
+
+
+def test_a_program_deactivated_has_no_active_version_until_one_is_activated(tmp_path):
+    p = Programs(tmp_path)
+    v1 = p.record("p", 1, SHA1, manifest())
+    assert p.deactivate("p") is None  # none was active
+    p.activate(v1)
+    assert p.deactivate("p") == v1 and p.active("p") is None and p.versions("p") == [v1]
+    p.activate(v1)
+    assert p.get("p") == v1

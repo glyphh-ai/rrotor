@@ -7,6 +7,8 @@ import asyncio
 import base64
 import binascii
 import json
+import re
+import shutil
 import tempfile
 import time
 import uuid
@@ -16,13 +18,18 @@ from typing import TYPE_CHECKING, Any
 from rrotord import ada as adas
 from rrotord import apps, clis
 from rrotord import graph as graphs
+from rrotord import manifest as manifests
+from rrotord import policy as policies
 from rrotord import reason as reasons
+from rrotord import reviews as reviewing
 from rrotord import rules as rulesets
 from rrotord.api import forward
 from rrotord.audit import current
 from rrotord.cluster.transport import ClusterError
 from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, RrotorError, Unavailable
+from rrotord.guard import Guard
 from rrotord.programs import Version
+from rrotord.reviews import Reviews
 from rrotord.runner.record import Run
 from rrotord.scheduler import Scheduler
 from rrotord.vault import Vault
@@ -34,6 +41,10 @@ BUNDLE_MAX = 64 * 1024 * 1024
 # the functions of a model the glyphh SDK calls through POST /v1/runs, and how long such a run waits for a learn
 RUN_FUNCTIONS = ("record", "query", "facts", "probabilities", "decide", "learn", "settings")
 RUN_WAIT = 50.0
+KEPT = "Its runs' records and audit events, and what it wrote to the graph and to Ada models."
+KEPT_PURGED = "Its runs' records and audit events, and what it wrote to Ada models."
+REVIEW_STATES = ("pending", "approved", "rejected", "withdrawn", "all")
+NOTHING = {"nodes": 0, "edges": 0, "shared_nodes": 0, "shared_edges": 0}  # what a program wrote, with no graph
 
 
 def answer(run: Run) -> dict[str, Any]:
@@ -51,7 +62,55 @@ def answer(run: Run) -> dict[str, Any]:
     }
 
 
-async def deploy_bundle(s: Services, encoded: str, commit: str) -> Version:
+def reviews(s: Services) -> Reviews:
+    """The rrotor's review store (rrotord/reviews.py), opened when first asked for."""
+    if s.reviews is None:
+        s.reviews = Reviews(s.config.data)
+    return s.reviews
+
+
+def admin(s: Services) -> bool:
+    return reviewing.is_admin(current().actor, s.config)
+
+
+def admin_only(s: Services, what: str) -> None:
+    if not admin(s):
+        raise Forbidden(f"{what} is for this rrotor's admin.", code="E_ADMIN")
+
+
+def noted(s: Services, kind: str, **detail: Any) -> None:
+    """An audit event of something done."""
+    if s.audit is not None:
+        s.audit.emit(kind, **detail, outcome={"status": "done", "code": None})
+
+
+def named(name: Any) -> str:
+    """A program's name, as a manifest spells one: what is asked of a program that may be gone is asked by it."""
+    if not isinstance(name, str) or not re.match(manifests.NAME, name):
+        raise BadRequest("program is a program's name: lower-case letters, digits and _, 63 at most.", code="E_INPUTS")
+    return name
+
+
+def settle(s: Services, version: Version, activate: bool = True) -> dict[str, Any] | None:
+    """A version a caller who is not the admin just deployed, placed but not active: the request it waits on, when
+    this rrotor reviews the change (`create` for a program with no active version, `update` for one with another
+    active; any deploy of a revoked program); else None, and the version is made active now (unless `activate` is
+    False: an app whose approved version keeps serving)."""
+    held, name, active = reviews(s), version.program, s.programs.active(version.program)
+    if active is not None and active.commit_sha == version.commit_sha:
+        return None  # the version already running: nothing changes
+    op = "create" if active is None else "update"
+    if op in s.config.review or name in held.revoked:
+        by = reviewing.who(current().actor)
+        request = held.ask(op, name, by, version=version.version, commit_sha=version.commit_sha)
+        noted(s, "review.asked", program=name, version=version.version, op=op, request=request["id"])
+        return request
+    if activate:
+        s.programs.activate(version)
+    return None
+
+
+async def deploy_bundle(s: Services, encoded: str, commit: str, activate: bool = True) -> Version:
     try:
         raw = base64.b64decode(encoded, validate=True)
     except (binascii.Error, ValueError):
@@ -64,25 +123,28 @@ async def deploy_bundle(s: Services, encoded: str, commit: str) -> Version:
         f.write(raw)
         path = Path(f.name)
     try:
-        return await s.deployer.from_bundle(path, commit)
+        return await s.deployer.from_bundle(path, commit, activate=activate)
     finally:
         path.unlink(missing_ok=True)
 
 
 async def deploy(s: Services, data: dict[str, Any]) -> dict[str, Any]:
     """A version from a git bundle of the commit (base64) or from a GitHub repo at the commit; `deployed` goes up
-    the link either way (the repo only for a repo deploy). A follower sends it to its head."""
+    the link either way (the repo only for a repo deploy). A follower sends it to its head. The admin's deploy is
+    active at once; another caller's waits for the admin where this rrotor reviews it (`settle`), and is answered
+    with `state: pending` and its `review` request."""
     if forward.follower(s):
         return await forward.relayed(s, "deploy", {"data": data})
     term = forward.leading(s)
     commit, bundle, repo, token = data.get("commit"), data.get("bundle"), data.get("repo"), data.get("token")
     if not isinstance(commit, str):
         raise BadRequest("Send {bundle, commit} (a git bundle, base64) or {repo, commit, token}.")
+    mine = admin(s)
     try:
         if isinstance(bundle, str):
-            version, source = await deploy_bundle(s, bundle, commit), None
+            version, source = await deploy_bundle(s, bundle, commit, mine), None
         elif isinstance(repo, str) and (token is None or isinstance(token, str)):
-            version, source = await s.deployer.from_repo(repo, commit, token), repo
+            version, source = await s.deployer.from_repo(repo, commit, token, activate=mine), repo
         else:
             raise BadRequest("Send {bundle, commit} (a git bundle, base64) or {repo, commit, token}.")
     except RrotorError as err:
@@ -99,10 +161,13 @@ async def deploy(s: Services, data: dict[str, Any]) -> dict[str, Any]:
             repo=source,
             outcome={"status": "done", "code": None},
         )
+    request = None if mine else settle(s, version)
+    if mine:
+        reviews(s).restore(version.program)
     await forward.committed(s, term)
     if s.report is not None:
         await s.report(version, source)
-    return version.to_json()
+    return version.to_json() | ({"state": "pending", "review": request} if request is not None else {})
 
 
 def carried(s: Services, found: Version) -> bool:
@@ -125,15 +190,42 @@ def unended(s: Services, name: str, version: int | None = None) -> None:
         )
 
 
-async def removal(s: Services, name: str) -> dict[str, Any]:
+def here(s: Services, name: str) -> None:
+    if name not in s.programs.names():
+        raise NotFound(f"This rrotor has no program {name}.", code="E_PROGRAM_MISSING", program=name)
+
+
+async def wrote(s: Services, name: str) -> dict[str, int]:
+    """What a program wrote to the graph, counted (rrotord/graph.py, `written`): the nodes and edges it alone wrote,
+    and those another writer wrote too. Nothing where this rrotor keeps no graph."""
+    if s.runner.graph is None:
+        return dict(NOTHING)
+    return await asyncio.to_thread(s.runner.graph.written, name)
+
+
+async def pull(s: Services, name: str) -> dict[str, Any]:
+    """A program's data pulled from this rrotor: what it alone wrote to the graph deleted (what another writer wrote
+    too is kept, no longer under its name) and, while it has no active version (revoked, or gone), its data folder
+    emptied. Answers what was pulled: `graph` (as `wrote` counts it) and `data` (the files)."""
+    found, graph = await wrote(s, name), s.runner.graph
+    if graph is not None:
+        await asyncio.to_thread(graph.purge, name)
+    folder, files = s.programs.data(name), 0
+    if folder.is_dir() and s.programs.active(name) is None:
+        files = sum(p.is_file() for p in folder.rglob("*"))
+        shutil.rmtree(folder)
+    return {"graph": found, "data": files}
+
+
+async def removal(s: Services, name: str, purge: bool = False) -> dict[str, Any]:
     """A program gone whole, with what is its alone: every version, its files and its data, a CLI's install and the
     homes signed in to it, its secrets, its schedules' state, its own ruleset and, for an app, the catalogue's word
     on it. Refused (409) for a built-in the image carries (`E_PROGRAM_BUILTIN`: it would be deployed again at the
     next start), a CLI another program names (`E_PROGRAM_IN_USE`), and while a run of it has not ended
-    (`E_PROGRAM_BUSY`). Its runs' records and audit events stay, and so does what it wrote to the graph and to Ada
-    models. Not undone."""
-    if name not in s.programs.names():
-        raise NotFound(f"This rrotor has no program {name}.", code="E_PROGRAM_MISSING", program=name)
+    (`E_PROGRAM_BUSY`). Its runs' records and audit events stay, and so does what it wrote to Ada models and, unless
+    `purge` pulls it (`pull`), to the graph: the answer's `graph` counts what it wrote there either way, so the
+    caller knows what is left to pull (`program_purge`). Not undone."""
+    here(s, name)
     active, versions = s.programs.active(name), s.programs.versions(name)
     if active is not None and carried(s, active):
         raise Conflict(
@@ -160,6 +252,10 @@ async def removal(s: Services, name: str) -> dict[str, Any]:
         ruleset = (await s.runner.graph.call("delete", {"nodes": [{"type": graphs.RULESET, "key": name}]}))["nodes"]
     if s.catalogue is not None:
         s.catalogue.forget(name)
+    guard, duck, datasets = s.runner.guard, 0, 0
+    if guard is not None:  # its DuckDB database, and its own datasets' entries in the data catalog
+        duck = guard.ducks.drop(name) if guard.ducks is not None else 0
+        datasets = guard.access.forget_owned(name)
     gone = s.programs.drop(name)
     return {
         "program": name,
@@ -170,7 +266,11 @@ async def removal(s: Services, name: str) -> dict[str, Any]:
         "secrets": secrets,
         "schedules": schedules,
         "ruleset": ruleset == 1,
-        "kept": "Its runs' records and audit events, and what it wrote to the graph and to Ada models.",
+        "duck": duck,
+        "datasets": datasets,
+        "graph": (await pull(s, name))["graph"] if purge else await wrote(s, name),
+        "purged": purge,
+        "kept": KEPT_PURGED if purge else KEPT,
     }
 
 
@@ -178,13 +278,19 @@ def _folders(s: Services, name: str) -> dict[str, Path]:
     return {"files": s.programs.files(name), "data": s.programs.data(name)}
 
 
-def version_removal(s: Services, name: str, version: Any) -> dict[str, Any]:
-    """One version of a program gone: not the active one (`E_VERSION_ACTIVE`: deploy another first, or remove the
-    program), and not one a run that has not ended is on."""
+def number(version: Any) -> int:
+    """A version's number, as JSON or a path carries it."""
     if isinstance(version, str) and version.isdigit():
         version = int(version)
     if not isinstance(version, int) or isinstance(version, bool):
         raise BadRequest("version is a version's number.", code="E_INPUTS")
+    return version
+
+
+def version_removal(s: Services, name: str, version: Any) -> dict[str, Any]:
+    """One version of a program gone: not the active one (`E_VERSION_ACTIVE`: deploy another first, or remove the
+    program), and not one a run that has not ended is on."""
+    version = number(version)
     found, active = s.programs.get(name, version), s.programs.active(name)
     if active is not None and active.commit_sha == found.commit_sha:
         raise Conflict(
@@ -198,32 +304,195 @@ def version_removal(s: Services, name: str, version: Any) -> dict[str, Any]:
     return {**found.to_json(), "removed": True}
 
 
-async def program_remove(s: Services, name: str, version: Any = None) -> dict[str, Any]:
+def removal_asked(s: Services, name: str, version: Any) -> dict[str, Any]:
+    """A removal that waits for the admin (this rrotor reviews `remove`, and the caller is not its admin): the
+    program, and the version when one is named, are checked to be here, and the request is the answer. Nothing is
+    removed."""
+    here(s, name)
+    asked = None if version is None else s.programs.get(name, number(version)).version
+    request = reviews(s).ask("remove", name, reviewing.who(current().actor), version=asked)
+    noted(s, "review.asked", program=name, version=asked, op="remove", request=request["id"])
+    return {"program": name, "removed": False, "state": "pending", "review": request}
+
+
+async def program_remove(s: Services, name: str, version: Any = None, purge: bool = False) -> dict[str, Any]:
     """A program removed from this rrotor (a CLI or an app is one too), or one version of it; an audit event
-    `program.remove` either way, a refusal too. A follower sends it to its head, and the head's removal reaches
-    every node as a deploy does."""
+    `program.remove` either way, a refusal too. With `purge` (the admin's alone, `E_ADMIN`), what the program wrote
+    to the graph is pulled with it. Where this rrotor reviews removals, a caller who is not the admin is answered
+    the request that waits (`removal_asked`). A follower sends it to its head, and the head's removal reaches every
+    node as a deploy does."""
     if forward.follower(s):
-        return await forward.relayed(s, "program_remove", {"program": name, "version": version})
+        return await forward.relayed(s, "program_remove", {"program": name, "version": version, "purge": purge})
     term = forward.leading(s)
     try:
-        done = await removal(s, name) if version is None else version_removal(s, name, version)
+        if purge:
+            admin_only(s, "Pulling a program's data")
+        if "remove" in s.config.review and not admin(s):
+            return removal_asked(s, name, version)
+        done = await removal(s, name, purge) if version is None else version_removal(s, name, version)
     except RrotorError as err:
         if s.audit is not None:
             outcome = {"status": "refused", "code": err.code}
             s.audit.emit("program.remove", program=name, version=version, outcome=outcome)
         raise
-    if s.audit is not None:
-        versions = done.get("versions", [done.get("version")])
-        s.audit.emit("program.remove", program=name, versions=versions, outcome={"status": "done", "code": None})
+    if version is None:
+        reviews(s).forget(name, reviewing.who(current().actor))
+    versions = done.get("versions", [done.get("version")])
+    noted(s, "program.remove", program=name, versions=versions, **({"purged": True} if done.get("purged") else {}))
     await forward.committed(s, term)
     return done
+
+
+def keeps_serving(s: Services, name: str) -> bool:
+    """Whether an app's active version is one the catalogue approved: it keeps serving while a newer version waits
+    (the catalogue activates the one it approves)."""
+    active = s.programs.active(name) if name in s.programs.names() else None
+    return (
+        s.catalogue is not None
+        and active is not None
+        and active.manifest.app is not None
+        and s.catalogue.approved(name, active.version)
+    )
+
+
+async def reviews_list(s: Services, state: Any = None) -> dict[str, Any]:
+    """What this rrotor reviews (`review`: the changes that wait for its admin), whether the caller is the admin,
+    the requests in a state (`pending` unless told: `approved`, `rejected`, `withdrawn` or `all`) and the revoked
+    programs. Kept on the cluster's head."""
+    on_head(s, "Reviews are kept")
+    state = "pending" if state is None else state
+    if state not in REVIEW_STATES:
+        raise BadRequest(f"state is one of {', '.join(REVIEW_STATES)}.", code="E_INPUTS")
+    held = reviews(s)
+    return {
+        "review": list(s.config.review),
+        "admin": admin(s),
+        "requests": held.listed(None if state == "all" else state),
+        "revoked": held.revoked,
+    }
+
+
+async def review_decide(
+    s: Services, request: Any, approve: bool, note: Any = None, purge: bool = False
+) -> dict[str, Any]:
+    """A request decided by the admin (`E_ADMIN` for anyone else). Approved: a deploy's version is made active (an
+    app's is left for the catalogue while an approved one serves) and its program is revoked no longer; a removal is
+    done (with `purge`, what the program wrote to the graph pulled too), and what refuses it (`E_PROGRAM_BUSY`...)
+    leaves the request waiting. Rejected: a deploy's version is removed (the program too, when it has no other); a
+    removal is simply not done. A deploy whose version is gone meanwhile is `E_REVIEW_STALE`: reject it."""
+    on_head(s, "Reviews are decided")
+    admin_only(s, "Deciding a review")
+    if note is not None and not isinstance(note, str):
+        raise BadRequest("note is text.", code="E_INPUTS")
+    held, by = reviews(s), reviewing.who(current().actor)
+    found = held.waiting(request)
+    name = str(found["program"])
+    extra: dict[str, Any] = {}
+    term = forward.leading(s)
+    if found["op"] == "remove":
+        if approve:
+            asked = found.get("version")
+            extra["removal"] = await removal(s, name, purge) if asked is None else version_removal(s, name, asked)
+    else:
+        version = s.programs.by_sha(name, str(found["commit_sha"]))
+        if approve:
+            if version is None:
+                raise Conflict(
+                    f"Version {found['version']} of {name} is no longer here: reject the request.",
+                    code="E_REVIEW_STALE",
+                    request=found["id"],
+                )
+            if not (version.manifest.app is not None and keeps_serving(s, name)):
+                s.programs.activate(version)
+            held.restore(name)
+            extra["active"] = s.programs.active(name) == version
+        elif version is not None and s.programs.active(name) != version:
+            s.programs.remove(version)
+            if not s.programs.versions(name):
+                s.programs.drop(name)
+    decided = dict(held.decide(request, "approved" if approve else "rejected", by, note))
+    if "removal" in extra and found.get("version") is None:
+        held.forget(name, by)
+    noted(
+        s, f"review.{decided['state']}", program=name, version=found.get("version"), op=found["op"], request=found["id"]
+    )
+    await forward.committed(s, term)
+    return {"request": decided, **extra}
+
+
+async def program_revoke(s: Services, name: str, purge: bool = False, note: Any = None) -> dict[str, Any]:
+    """A program revoked by the admin: left with no active version, so nothing of it is called and none of its
+    schedules fires, until it is restored (`program_restore`) or a later deploy of it is approved. Its versions,
+    files and secrets stay. With `purge`, its data is pulled too (`pull`): what it alone wrote to the graph, and its
+    data folder. A run of it that has not ended goes on to its end. Answers what it wrote to the graph (pulled or
+    not)."""
+    on_head(s, "A program is revoked")
+    admin_only(s, "Revoking a program")
+    here(s, name)
+    if note is not None and not isinstance(note, str):
+        raise BadRequest("note is text.", code="E_INPUTS")
+    held, was = reviews(s), s.programs.deactivate(name)
+    version = was.version if was is not None else held.revoked.get(name, {}).get("version")
+    held.revoke(name, reviewing.who(current().actor), version, note)
+    pulled = await pull(s, name) if purge else {"graph": await wrote(s, name)}
+    noted(s, "program.revoke", program=name, version=version, purged=purge)
+    return {"program": name, "revoked": True, "version": version, "purged": purge, **pulled}
+
+
+async def program_restore(s: Services, name: str, version: Any = None) -> dict[str, Any]:
+    """A revoked program restored by the admin: the version that was active when it was revoked (or the one named)
+    is made active again."""
+    on_head(s, "A program is restored")
+    admin_only(s, "Restoring a program")
+    held = reviews(s)
+    if name not in held.revoked:
+        raise Conflict(f"{name} is not revoked.", code="E_NOT_REVOKED", program=name)
+    asked = held.revoked[name]["version"] if version is None else number(version)
+    if asked is None:
+        raise BadRequest(f"Send {{version}}: {name} had no active version when it was revoked.", code="E_INPUTS")
+    found = s.programs.get(name, asked)
+    s.programs.activate(found)
+    held.restore(name)
+    noted(s, "program.restore", program=name, version=found.version)
+    return {**found.to_json(), "restored": True}
+
+
+async def program_data(s: Services, name: Any) -> dict[str, Any]:
+    """What a program keeps on this rrotor, counted, whether it is still here or was removed: its state, the files
+    in its files and data folders, and what it wrote to the graph (the nodes and edges it alone wrote, which a purge
+    deletes, and those another writer wrote too, which it keeps)."""
+    name = named(name)
+    on_head(s, "A program's data is counted")
+    present = name in s.programs.names()
+    state = reviews(s).state(name, s.programs.active(name) is not None) if present else "removed"
+    kept = {k: sum(p.is_file() for p in folder.rglob("*")) for k, folder in _folders(s, name).items()}
+    return {"program": name, "state": state, **kept, "graph": await wrote(s, name)}
+
+
+async def program_purge(s: Services, name: Any) -> dict[str, Any]:
+    """A program's data pulled by the admin (`pull`), whether the program is here, revoked or removed: what it alone
+    wrote to the graph is deleted, and its data folder while it has no active version. Not undone."""
+    name = named(name)
+    on_head(s, "A program's data is pulled")
+    admin_only(s, "Pulling a program's data")
+    pulled = await pull(s, name)
+    noted(s, "program.purge", program=name, **pulled["graph"], data=pulled["data"])
+    return {"program": name, "purged": True, **pulled}
+
+
+def programs(s: Services) -> list[dict[str, Any]]:
+    """The programs here, each with its state: `active`, `pending` (deployed, waiting for the admin), `revoked` or
+    `inactive`."""
+    held = reviews(s)
+    return [{**p, "state": held.state(p["name"], p["active"] is not None)} for p in s.programs.describe()]
 
 
 async def app_publish(s: Services, data: dict[str, Any]) -> dict[str, Any]:
     """An app published from Claude (docs/concepts/apps.md): its files and manifest made a version of
     `"kind": "app"`, not activated while an approved version is active (the catalogue activates the one it approves);
     `deployed` goes up the link with `by`, the Glyphh subject publishing. A person's act: on a public rrotor a
-    runtime key is refused. A follower sends it to its head."""
+    runtime key is refused. A follower sends it to its head. Where this rrotor reviews the change and the publisher
+    is not its admin, the version waits for the admin first (`settle`), and the answer carries its `review`."""
     if forward.follower(s):
         return await forward.relayed(s, "app_publish", {"data": data})
     actor = current().actor
@@ -240,11 +509,10 @@ async def app_publish(s: Services, data: dict[str, Any]) -> dict[str, Any]:
         files["program.py"] = program.encode()
     if s.catalogue is None:
         raise Unavailable("This rrotor keeps no apps.", code="E_APPS")
-    active = s.programs.active(name) if name in s.programs.names() else None
-    keep = active is not None and active.manifest.app is not None and s.catalogue.approved(name, active.version)
+    keep, mine = keeps_serving(s, name), admin(s)
     term = forward.leading(s)
     try:
-        version, made = await s.deployer.from_files(files, activate=not keep)
+        version, made = await s.deployer.from_files(files, activate=mine and not keep)
     except RrotorError as err:
         if s.audit is not None:
             s.audit.emit("program.deploy_failed", program=name, outcome={"status": "failed", "code": err.code})
@@ -258,6 +526,9 @@ async def app_publish(s: Services, data: dict[str, Any]) -> dict[str, Any]:
             repo=None,
             outcome={"status": "done", "code": None},
         )
+    request = settle(s, version, activate=not keep) if made and not mine else None
+    if mine:
+        reviews(s).restore(name)
     await forward.committed(s, term)
     if s.report is not None and made:
         await s.report(version, None, clis.subject_of(actor))
@@ -268,6 +539,7 @@ async def app_publish(s: Services, data: dict[str, Any]) -> dict[str, Any]:
         "active": now_active is not None and now_active.commit_sha == version.commit_sha,
         "state": s.catalogue.state(name, version.version),
         "url": f"{s.config.address}/apps/{name}/",
+        **({"review": request} if request is not None else {}),
     }
 
 
@@ -500,10 +772,83 @@ async def graph(s: Services, op: str, data: dict[str, Any]) -> dict[str, Any]:
         return await forward.relayed(s, "graph", {"graph": op, "data": data})
     if s.runner.graph is None:
         raise Unavailable("This rrotor keeps no graph.", code="E_GRAPH")
+    who, guard = policies.caller(current().actor), s.runner.guard
+    if guard is not None:
+        guard.graph_before(who, op, data)
     done = await s.runner.graph.call(op, data)
     if op in graphs.WRITES and s.audit is not None:
         s.audit.emit(f"graph.{op}", nodes=done["nodes"], edges=done["edges"], outcome={"status": "done", "code": None})
+    return guard.graph_after(who, op, data, done) if guard is not None else done
+
+
+def guarded(s: Services) -> Guard:
+    if s.runner.guard is None:
+        raise Unavailable("This rrotor keeps no data catalog.", code="E_ACCESS")
+    return s.runner.guard
+
+
+def keeper(s: Services) -> policies.Principal:
+    """Who may set the access plan and say what a dataset is: the rrotor's owner (the local token) or a signed-in
+    person, never a runtime key or the link (a key that could grant itself would be no key at all)."""
+    who = policies.caller(current().actor)
+    if who.kind not in ("operator", "person"):
+        raise Forbidden(
+            "The access plan and the catalog's labels are the owner's to set: the local token, or a sign-in.",
+            code="E_FORBIDDEN",
+        )
+    return who
+
+
+async def duck(s: Services, program: str, op: str, data: dict[str, Any]) -> dict[str, Any]:
+    """A program's DuckDB tables read by a caller of the API (rrotord/duck.py): `tables`, and `query`, one SELECT
+    over the tables the access plan grants this caller, each with the columns granted and no others. Never a
+    write: a program's tables are its own to write. The databases are the head's: a follower sends the call."""
+    if forward.follower(s):
+        return await forward.relayed(s, "duck", {"program": program, "duck": op, "data": data})
+    if op not in ("query", "tables"):
+        raise BadRequest(f"A caller reads a program's tables: query or tables, not {op!r}.", code="E_DUCK")
+    if s.programs.get(program).manifest.duck is None:
+        raise Conflict(f"{program} does not name duck in its glyphh.json.", code="E_DUCK_UNDECLARED", program=program)
+    return await guarded(s).duck(policies.caller(current().actor), program, op, data)
+
+
+async def catalog(s: Services, op: str, data: dict[str, Any]) -> dict[str, Any]:
+    """The data catalog (rrotord/policy.py): `list` its datasets (by kind, owner, tag or query), `show` one, or
+    `describe` one (its description, tags, classification and owner: an audit event `catalog.describe`). It is
+    kept in the head's graph: a follower sends the call."""
+    if forward.follower(s):
+        return await forward.relayed(s, "catalog", {"catalog": op, "data": data})
+    if op != "describe":
+        return guarded(s).catalog(op, data)
+    keeper(s)
+    done = guarded(s).access.describe(data.get("dataset"), data)
+    if s.audit is not None:
+        said = {k: done[k] for k in ("description", "tags", "classification", "owner") if data.get(k) is not None}
+        s.audit.emit("catalog.describe", dataset=done["name"], **said, outcome={"status": "done", "code": None})
     return done
+
+
+async def access_plan(s: Services, op: str, data: dict[str, Any]) -> dict[str, Any]:
+    """The access plan (rrotord/policy.py): `show` it (or an earlier `version`), `set` a new version (its grants,
+    whole, and its defaults: an audit event `access.plan` with the version, who set it and the grants' ids) or
+    `check`: whether a principal may read or write a dataset at a moment, and the rule that decides, with nothing
+    touched. Kept in the head's graph: a follower sends the call."""
+    if forward.follower(s):
+        return await forward.relayed(s, "access_plan", {"access": op, "data": data})
+    access = guarded(s).access
+    if op == "show":
+        return access.plan(data.get("version"))
+    if op == "set":
+        done = access.set_plan(data, keeper(s).id)
+        if s.audit is not None:
+            grants = [g["id"] for g in done["grants"]]
+            outcome = {"status": "done", "code": None}
+            s.audit.emit("access.plan", version=done["version"], grants=grants, outcome=outcome)
+        return done
+    if op != "check":
+        raise BadRequest(f"There is no access operation {op!r}: show, set, check.", code="E_ACCESS")
+    who, moment = policies.asked(data), policies.at(data.get("at"))
+    return access.decide(who, data["action"], data["dataset"], moment)
 
 
 def linked(s: Services, done: dict[str, Any]) -> dict[str, Any]:
@@ -527,11 +872,14 @@ async def ada(s: Services, op: str, data: dict[str, Any]) -> dict[str, Any]:
         return await forward.relayed(s, "ada", {"ada": op, "data": data})
     if s.runner.ada is None:
         raise Unavailable("This rrotor keeps no Ada models.", code="E_ADA")
+    who, guard = policies.caller(current().actor), s.runner.guard
+    if guard is not None:
+        guard.ada_before(who, op, data)
     done = await s.runner.ada.call(op, data, clis.subject_of(current().actor) or "")
     if op in adas.WRITES and s.audit is not None:
         kind, detail = adas.noted(op, data, done)
         s.audit.emit(kind, **detail, outcome={"status": "done", "code": None})
-    return linked(s, done)
+    return linked(s, guard.ada_after(who, op, data, done) if guard is not None else done)
 
 
 async def ada_job(

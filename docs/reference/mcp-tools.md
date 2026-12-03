@@ -10,7 +10,12 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 |---|---|
 | `programs_list` | The programs, their versions, the active one, its functions |
 | `program_deploy` `{repo, commit, token?}` | A commit of a GitHub repo as the program's next version |
-| `program_remove` `{name, version?}` | `DELETE /v1/programs/{name}` (the tool's call is the confirmation), with `version` `DELETE …/versions/{n}`: a program removed, and a CLI or an app the same way (there is no `cli_remove` or `app_remove`: each is a program) |
+| `program_remove` `{name, version?, purge?}` | `DELETE /v1/programs/{name}` (the tool's call is the confirmation), with `version` `DELETE …/versions/{n}`: a program removed, and a CLI or an app the same way (there is no `cli_remove` or `app_remove`: each is a program); `purge` (the admin's) pulls what it wrote to the graph; where removals are reviewed, a non-admin's waits |
+| `reviews` `{state?}` | `GET /v1/reviews`: what waits for the admin ([reviews](../concepts/reviews.md)) |
+| `program_approve` `{request, note?, purge?}`, `program_reject` `{request, note?}` | `POST /v1/reviews/{id}/approve`, `/reject`: the admin decides a request |
+| `program_revoke` `{program, purge?, note?}`, `program_restore` `{program, version?}` | `POST /v1/programs/{name}/revoke`, `/restore`: the admin takes a program out of use and brings it back |
+| `program_data` `{program}`, `program_purge` `{program}` | `GET /v1/programs/{name}/data`, `POST …/purge`: what a program keeps here, and pulling what it wrote |
+| `<program>__<function>`, `<app>__open` | A program's or an app's page shown in the conversation ([applets](../concepts/applets.md)) |
 | `program_call` `{program, function?, inputs?, version?, clearance?}` | Opens a run: the first `Result`, with its data |
 | `program_continue` `{run_id, answer}` | The next `Result` |
 | `program_cancel` `{run_id}` | Stops a run |
@@ -22,6 +27,10 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 | `secrets_form` `{program}` | The secrets form ([secrets](../concepts/secrets.md)): `{program, secrets, unset, how}`, shown in the panel `ui://rrotor/secrets/1`, where the person types each value; never a value in the chat |
 | `graph_schema`, `graph_search` `{query, types?, limit?, expand?}`, `graph_node` `{type, key}`, `graph_nodes` `{type, where?, limit?, offset?}`, `graph_neighbours` `{type, key, rel?, direction?, depth?, limit?}` | The graph, read: `GET /v1/graph` and `POST /v1/graph/{op}` ([the graph](../concepts/graph.md)) |
 | `graph_upsert` `{nodes?, edges?}`, `graph_delete` `{nodes?, edges?}` | The graph, written directly: `POST /v1/graph/upsert`, `…/delete` |
+| `duck_tables` `{program}`, `duck_query` `{program, sql, params?, limit?, use?}` | A program's DuckDB tables, read as the access plan grants them: `GET /v1/duck/{program}` and `POST /v1/duck/{program}/query` ([DuckDB](../concepts/duck.md)). Never a write |
+| `catalog_list` `{kind?, owner?, tag?, query?}`, `catalog_show` `{dataset}` | The data catalog, read: `GET /v1/catalog` and `GET /v1/catalog/{dataset}` ([the data catalog](../concepts/data-catalog.md)) |
+| `catalog_describe` `{dataset, description?, tags?, classification?, owner?}` | What a dataset is said to be: `PATCH /v1/catalog/{dataset}`. The local token or a signed-in person; a runtime key is 403 `E_FORBIDDEN` |
+| `access_show` `{version?}`, `access_set` `{grants?, defaults?}`, `access_check` `{principal, action, dataset, at?, clearance?, roles?}` | The access plan: `GET /v1/access`, `PUT /v1/access` (a new version: `grants` replaces the whole list; the local token or a signed-in person, a runtime key is 403 `E_FORBIDDEN`) and `POST /v1/access/check` (the decision, with nothing touched) ([access control](../concepts/access-control.md)) |
 | `reason_check` `{claim?, facts?, ruleset?, vars?, rules?}` | A claim checked against rules and facts by proof: `POST /v1/graph/reason` → `{verdict, …}` ([reasoning](../concepts/reasoning.md)) |
 | `ada_models` `{model?}`, `ada_decide` `{model, data, output?, outputs?, include?, clearance?}`, `ada_query` `{model, data, what?, output?, top?, clearance?}`, `ada_beam` `{start, hops, width?, values?, miss?, clearance?}` | The Ada models, read: `GET /v1/models` (with `model`, `GET /v1/models/{name}`), `POST /v1/decide`, `POST /v1/models/{name}/query` (`what`: `query`, `probabilities` or `facts`) and `POST /v1/beam` ([Ada models](../concepts/ada.md)) |
 | `ada_model_create` `{name, spec}`, `ada_record` `{model, cases}`, `ada_grade` `{model, id, value?, output?}`, `ada_forget` `{model, id}`, `ada_model_delete` `{model}` | The Ada models, written: `POST /v1/models`, `POST /v1/models/{name}/record_many`, `…/grade`, `DELETE …/precedents/{id}`, `DELETE /v1/models/{name}` |

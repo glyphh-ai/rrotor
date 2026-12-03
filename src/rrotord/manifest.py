@@ -47,6 +47,12 @@ PROXY_ENV = re.compile(r"^(http|https|all|no)_proxy$", re.IGNORECASE)
 GITHUB_ASSETS = frozenset({"objects.githubusercontent.com", "release-assets.githubusercontent.com"})
 NPM_REGISTRY = "registry.npmjs.org"
 PYPI_HOSTS = frozenset({"pypi.org", "files.pythonhosted.org"})
+# What a page shown inside Claude may be (an applet, rrotord/applets.py): a page as it is, or one of rrotor's shells
+# around it. A PDF is not one: an MCP App is an HTML document.
+APPLETS = frozenset(
+    {".html", ".htm", ".jsx", ".tsx", ".md", ".mmd", ".mermaid", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif"}
+)
+APPLET_REFUSED = "ui is a file inside src/: a page (.html, .jsx, .tsx), a .md document, a diagram or an image"
 
 
 class Function(BaseModel):
@@ -55,6 +61,19 @@ class Function(BaseModel):
     inputs: dict[str, Any] = Field(default_factory=lambda: {"type": "object"})
     approvals: list[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]] = []
     writes: bool | None = None  # whether it runs on the head; unset: the program's `data` (docs/specs/cluster.md, 3)
+    # its applet (docs/concepts/applets.md): a page in src/ its Result is shown in, inside Claude, as an MCP App
+    ui: str | None = None
+
+    @field_validator("ui")
+    @classmethod
+    def _ui(cls, value: str | None) -> str | None:
+        if value is not None and (
+            not HOME_FILE.match(value)
+            or {".", ".."} & set(value.split("/"))
+            or PurePosixPath(value).suffix.lower() not in APPLETS
+        ):
+            raise ValueError(APPLET_REFUSED)
+        return value
 
     @field_validator("inputs")
     @classmethod
@@ -368,6 +387,8 @@ class Manifest(BaseModel):
     graph: Literal["read", "write"] | None = None
     # the rrotor's Ada models (rrotord/ada.py), as ctx.ada: decide and describe, or record, make and delete too
     ada: Literal["read", "write"] | None = None
+    # its own DuckDB database (rrotord/duck.py), as ctx.duck: query (its files, what it is granted), or keep tables too
+    duck: Literal["read", "write"] | None = None
     # its calls may carry folders of this machine (rrotord/folders.py), mounted for the run and told as ctx.folders
     folders: bool = False
 
@@ -443,6 +464,7 @@ class Manifest(BaseModel):
                 ("clis", self.clis),
                 ("graph", self.graph),
                 ("ada", self.ada),
+                ("duck", self.duck),
                 ("folders", self.folders),
             )
             if value
@@ -480,9 +502,9 @@ class Manifest(BaseModel):
     def head_only(self) -> bool:
         """A program that keeps state in its data folder (its SQLite database too), which never replicates, or reads
         secrets, which only the head's vault holds, or a CLI (its install, the head's build, and its home never
-        replicate), or a program that runs CLIs (which run on the head), or one that names the graph or Ada (the
-        head's alone, as the vault is): every call to it runs on the head."""
-        local = self.graph is not None or self.ada is not None
+        replicate), or a program that runs CLIs (which run on the head), or one that names the graph, Ada or
+        DuckDB (the head's alone, as the vault is): every call to it runs on the head."""
+        local = self.graph is not None or self.ada is not None or self.duck is not None
         return self.keeps_data or bool(self.secrets) or self.kind == "cli" or bool(self.clis) or local
 
     def writes(self, function: str) -> bool:
@@ -528,6 +550,9 @@ def read(src: Path) -> Manifest:
         return manifest
     if manifest.app is not None and not (src / manifest.app.entry).is_file():
         raise DeployError(f"The commit has no {manifest.app.entry}, the app's page.", code="E_MANIFEST")
+    for name, function in manifest.functions.items():
+        if function.ui is not None and not (src / function.ui).is_file():
+            raise DeployError(f"The commit has no {function.ui}, the page of {name}.", code="E_MANIFEST")
     if manifest.static:
         return manifest
     missing = sorted(set(manifest.functions) - _defined(program))
