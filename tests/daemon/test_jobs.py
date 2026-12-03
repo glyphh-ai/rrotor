@@ -101,10 +101,10 @@ def test_a_link_is_its_jobs_own_credential_for_an_hour(jobs, clock):
     assert len(token) >= 40 and jobs.linked(token, "upload") == job
     assert refusal(jobs.linked, token, "download") == (404, "E_NOT_FOUND")  # an upload's link downloads nothing
     assert refusal(jobs.linked, "nope", "upload") == refusal(jobs.linked, None, "upload") == (404, "E_NOT_FOUND")
-    jobs.file(job["id"]).write_bytes(b"a,b\n")
-    queued = jobs.queue(job["id"])
+    queued = jobs.queue(job["id"], b"a,b\n")
     assert queued["state"] == "queued" and "upload" not in queued  # the file has come: the link is spent
-    assert refusal(jobs.queue, job["id"]) == (409, "E_CONFLICT")
+    assert refusal(jobs.queue, job["id"], b"late") == (409, "E_CONFLICT")
+    assert jobs.file(job["id"]).read_bytes() == b"a,b\n"  # a file sent again never touches the first
     jobs.begin(job["id"])
     jobs.done(job["id"], {"filename": "tickets.v1.zip"}, download=True)
     done = jobs.get(job["id"])

@@ -946,8 +946,9 @@ class Ada:
             raise refused("content is the file in base64.") from None
         if len(raw) > IMPORT_MAX:
             raise BadRequest("An import's file is at most 64 MB.", code="E_TOO_LARGE", status=413)
-        self.jobs.file(job["id"]).write_bytes(raw)
-        queued = self.jobs.queue(job["id"])
+        if not raw:
+            raise invalid("An import's file is empty: there is nothing in it to record.", "E_IMPORT")
+        queued = self.jobs.queue(job["id"], raw)
         self._work.submit(self._drive, job["id"])
         return queued
 
@@ -1190,6 +1191,13 @@ class Ada:
         path = self.jobs.file(job_id)
         result: dict[str, Any] = {"rows": 0, "recorded": 0, "added": 0, "replaced": 0, "refused": 0, "refusals": []}
 
+        def came() -> bytes:
+            """The file as it was sent: an import is never done with nothing for want of its file."""
+            raw = path.read_bytes() if path.is_file() else b""
+            if not raw:
+                raise invalid("This import's file is gone or empty: nothing was recorded.", "E_IMPORT")
+            return raw
+
         def merged() -> None:
             held = self._held(name)
             model = self._model(held)
@@ -1233,10 +1241,11 @@ class Ada:
 
         try:
             if args["format"] == FORMATS[-1]:
+                came()
                 self._step(job_id, 0, "merging the store", "nothing was recorded.", name, merged)
             else:
                 spec = parse(self.on(name, self._held, name)["spec"])
-                rows = self._rows(path.read_bytes(), args, spec)
+                rows = self._rows(came(), args, spec)
                 result["rows"] = len(rows)
                 for at in range(0, len(rows), CHUNK):
                     kept = f"the {result['recorded']} rows recorded so far stay."
