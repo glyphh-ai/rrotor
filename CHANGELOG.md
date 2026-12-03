@@ -9,11 +9,6 @@ has a git tag yet. rrotor is a research project and is before 1.0: a minor versi
 
 ## [Unreleased]
 
-## [0.11.0] - 2026-12-03
-
-Everything merged since 0.10.0. Before this release `pyproject.toml` still said 0.10.0, so the image tag `0.10.0`
-was rebuilt with these changes; `0.11.0` is the tag that names them.
-
 ### Added
 
 - **Pipelines hardened** ([semantic pipelines](docs/specs/semantic-pipelines.md), phase 5;
@@ -82,6 +77,44 @@ was rebuilt with these changes; `0.11.0` is the tag that names them.
   `produces` and `q`; `datasets_find` (`GET /v1/datasets`) finds datasets with who produces and consumes them.
   Discovery grants nothing. Every entry of the catalog says `version`, `published_at` and `quality` (0, null and
   null until its first publication).
+- **The compounding benchmark** ([`benchmarks/compounding/`](benchmarks/compounding/README.md)): protocol and pass
+  bar committed before any run; the claim fails, as the agent alone with the raw files already answers 95%.
+
+### Changed
+
+- **One graph.** The data catalog's entries are nodes of the rrotor's graph, of type `dataset`, written by rrotor;
+  the access plan keeps its own store. At the first start the entries an earlier release kept beside the plan are
+  copied into the graph and left in the old store for one release. A graph write that names rrotor's own types
+  (`program`, `dataset`, `publication`) or relations (`produces`, `consumes`, ...) is refused 403
+  `E_GRAPH_RESERVED`, so `graph_schema` and `graph_search` now show the `dataset` and `program` nodes too.
+
+### Fixed
+
+- A cancel that came while a run's sandbox was starting was lost and the run ran to its end; it now stops the
+  function as it begins.
+- A run that ended `done` on a follower kept a `completed` event in the follower's own queue, run later if that node
+  led; only the head adds events now.
+- A triggered run stopped by its head's deposal (`E_HEAD_LOST`) spent an attempt and could go to dead letter; its
+  event now waits again with no attempt spent.
+- A program's own `E_GRAPH_RESERVED` and `E_DUCK_DENIED`, and a hook refused `E_QUEUE_FULL`, left no audit event;
+  they are `access.denied` and `trigger.hook` now.
+- A waiting run continued on a node no longer the head could call another program and write DuckDB there; both are
+  refused `E_NOT_HEAD`.
+
+### Migration
+
+- Nothing to do for an existing program. The data catalog moved into the graph (phase 1): its entries are copied
+  at the first start and the old store keeps only the access plan. A program whose DuckDB database is past 10 GB
+  can still read and delete, but its writes that grow it are refused: raise `RROTOR_DUCK_MAX` before upgrading if
+  it needs more. A function whose completion triggers others should say `"writes": true`, so it runs on the head.
+
+## [0.11.0] - 2026-12-03
+
+Everything merged since 0.10.0. Before this release `pyproject.toml` still said 0.10.0, so the image tag `0.10.0`
+was rebuilt with these changes; `0.11.0` is the tag that names them.
+
+### Added
+
 - **Applets** ([docs](docs/concepts/applets.md)): a function's `"ui": "<page>"` and an app's page are shown inside
   Claude as MCP Apps, each its own tool (`<program>__<function>`, `<app>__open`), the page made whole (its shell, its
   files inlined) with `window.rrotor` to call the program's functions through the host.
@@ -162,11 +195,6 @@ was rebuilt with these changes; `0.11.0` is the tag that names them.
   gains `duck` (bytes) and `datasets` (a count).
 - A program that names `duck` runs on a cluster's head, and a follower sends the API's DuckDB, catalog and access
   calls to it.
-- **One graph.** The data catalog's entries are nodes of the rrotor's graph, of type `dataset`, written by rrotor;
-  the access plan keeps its own store. At the first start the entries an earlier release kept beside the plan are
-  copied into the graph and left in the old store for one release. A graph write that names rrotor's own types
-  (`program`, `dataset`, `publication`) or relations (`produces`, `consumes`, ...) is refused 403
-  `E_GRAPH_RESERVED`, so `graph_schema` and `graph_search` now show the `dataset` and `program` nodes too.
 
 ### Removed
 
@@ -176,26 +204,6 @@ was rebuilt with these changes; `0.11.0` is the tag that names them.
 - **The built-in program `glyphh_bot`.** A built-in the image no longer carries is removed from a rrotor's volume
   at its next start.
 - `E_ADA_NOT_HERE`: nothing answers 501.
-
-### Fixed
-
-- A cancel that came while a run's sandbox was starting was lost and the run ran to its end; it now stops the
-  function as it begins.
-- A run that ended `done` on a follower kept a `completed` event in the follower's own queue, run later if that node
-  led; only the head adds events now.
-- A triggered run stopped by its head's deposal (`E_HEAD_LOST`) spent an attempt and could go to dead letter; its
-  event now waits again with no attempt spent.
-- A program's own `E_GRAPH_RESERVED` and `E_DUCK_DENIED`, and a hook refused `E_QUEUE_FULL`, left no audit event;
-  they are `access.denied` and `trigger.hook` now.
-- A waiting run continued on a node no longer the head could call another program and write DuckDB there; both are
-  refused `E_NOT_HEAD`.
-
-### Migration
-
-- Nothing to do for an existing program. The data catalog moved into the graph (phase 1): its entries are copied
-  at the first start and the old store keeps only the access plan. A program whose DuckDB database is past 10 GB
-  can still read and delete, but its writes that grow it are refused: raise `RROTOR_DUCK_MAX` before upgrading if
-  it needs more. A function whose completion triggers others should say `"writes": true`, so it runs on the head.
 
 ## [0.10.0] - 2026-11-23
 
