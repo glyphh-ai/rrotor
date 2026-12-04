@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
@@ -19,7 +20,7 @@ from rrotord import manifest as manifests
 from rrotord.api import ops, panel
 from rrotord.api.gate import viewer_roles
 from rrotord.audit import current
-from rrotord.errors import RrotorError
+from rrotord.errors import BadRequest, RrotorError
 
 if TYPE_CHECKING:
     from rrotord.api.routes import Services
@@ -155,6 +156,17 @@ async def contract_check(s: Services, args: dict[str, Any]) -> dict[str, Any]:
 
 async def network_test(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.network_test(s, args)
+
+
+async def system_export(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return (await ops.system_export(s, args))[1]
+
+
+async def system_import(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    path = Path(ops.text_of(args, "path")).resolve()
+    if not path.is_relative_to(ops.exports(s).resolve()) or not path.is_file():
+        raise BadRequest("Send {path}: a bundle under this rrotor's exports.", code="E_BUNDLE")
+    return await ops.system_import(s, path)
 
 
 async def approvals(s: Services, _: dict[str, Any]) -> dict[str, Any]:
@@ -1064,6 +1076,21 @@ TOOLS: tuple[Tool, ...] = (
             ["programs", "entry"],
         ),
         network_test,
+    ),
+    Tool(
+        "system_export",
+        "The admin's: a bundle of this whole rrotor (programs and their versions, the graph, DuckDB, Ada's models, "
+        "the rules, the access plan, apps, schedules, runs, audit), never a secret's value: its path under "
+        "/data/exports, SHA-256, bytes and the secrets each program needs set. data false: no DuckDB data.",
+        _obj({"data": {"type": "boolean"}, "compression": {"type": "string", "enum": ["zstd", "gzip"]}}),
+        system_export,
+    ),
+    Tool(
+        "system_import",
+        "The admin's: a bundle's programs added to this rrotor (path: one under /data/exports), every hash checked "
+        "first; versions this rrotor holds are never overwritten.",
+        _obj({"path": {"type": "string"}}, ["path"]),
+        system_import,
     ),
     Tool(
         "approvals",

@@ -37,6 +37,10 @@ is named under **Migration** in its version, and the [release notes](docs/releas
   `POST /v1/tests/network` run several versions together, proposed ones too: calls among them allowed, connections,
   agents and CLIs answered from fixtures (`E_FIXTURE`), the graph, DuckDB and Ada forked and thrown away, loops run
   to their end, contracts held; answers each run, the calls, the fixtures' tokens and `passed`.
+- **Bundles** ([bundles](docs/concepts/bundles.md)): `system_export` / `POST /v1/export` make one versioned file of
+  the whole rrotor (programs, graph, catalog, DuckDB, Ada, rules, access plan, apps, schedules, runs, audit) with
+  every file's SHA-256 and the secrets each program needs, never a value; `system_import` / `POST /v1/import` check
+  every hash first and add a bundle's programs' versions, never overwriting one.
 - **The CHN completion spec** ([docs/specs/chn-completion.md](docs/specs/chn-completion.md)).
 
 - **The app at the root** ([apps](docs/concepts/apps.md#the-app-at-the-root)): the admin sets one app a rrotor serves

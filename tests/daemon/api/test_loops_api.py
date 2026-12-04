@@ -3,6 +3,7 @@ the admin; another's is E_LOOP_MISSING, as one that is not here."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from rrotord.runner.record import Run
@@ -44,6 +45,28 @@ async def test_a_contract_is_checked_over_rest_and_mcp(api):
     assert said["structuredContent"]["compatible"] is True
     status, body = await send(api, "POST", "/v1/contracts/check", json={"from": "a.start"})
     assert status == 400
+
+
+async def test_a_bundle_is_exported_and_imported_over_rest_and_mcp(api):
+    install(api.services.programs, manifest("a"), DONE)
+    res = await api.client.post("/v1/export", headers=api.auth(), json={"compression": "gzip"})
+    raw = await res.read()
+    assert res.status == 200 and len(res.headers["Rrotor-Bundle-Sha256"]) == 64 and raw[:2] == b"\x1f\x8b"
+    res = await api.client.post("/v1/export", headers=api.auth())  # no body: the defaults
+    assert res.status == 200
+    status, body = await send(api, "POST", "/v1/import", data=raw)
+    assert (status, body["added"], body["held"][0]["program"]) == (200, [], "a")
+    said: dict[str, Any] = await tool(api, "system_export", data=False)
+    made = said["structuredContent"]
+    assert made["data"] is False and made["bytes"] > 0
+    said = await tool(api, "system_import", path=made["path"])
+    assert said["structuredContent"]["held"][0]["program"] == "a"
+    said = await tool(api, "system_import", path="/etc/passwd")
+    assert said["isError"] is True and "E_BUNDLE" in json.dumps(said)
+    status, body = await send(api, "POST", "/v1/export", json={"data": "yes"})
+    assert (status, body["error"]["code"]) == (400, "E_BUNDLE")
+    status, body = await send(api, "POST", "/v1/import", data=b"junk")
+    assert (status, body["error"]["code"]) == (400, "E_BUNDLE")
 
 
 DONE = "from rrotor import Result\n\ndef start(ctx, inputs):\n    return Result.done({'ok': True})\n"
