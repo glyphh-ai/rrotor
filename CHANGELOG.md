@@ -10,6 +10,8 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-04
+
 ### Added
 
 - **A renamed hosted rrotor's old host redirects** ([hosted machines](docs/operations/hosted-machines.md)): a host

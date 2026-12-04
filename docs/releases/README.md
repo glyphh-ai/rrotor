@@ -12,6 +12,7 @@ go forwards only.
 
 | Version | Date | In short |
 |---|---|---|
+| [1.2.0](../../CHANGELOG.md#120---2026-12-04) | 2026-12-04 | The security lockdown: contributor proposals screened by review_guard, admin-only secrets, rules and schedules, CLI keys at the egress proxy, inference budgets; the root app and the welcome page; a renamed hosted rrotor's old address redirects; see Migration |
 | [1.1.1](../../CHANGELOG.md#111---2026-12-04) | 2026-12-04 | Licence keys from api.glyphh.ai verify, so a hosted rrotor can be added as a connector; same `/data`, nothing to do |
 | [1.1.0](../../CHANGELOG.md#110---2026-12-03) | 2026-12-03 | Several hosted rrotors in one Fly app; semantic pipelines; connections (the org's own MCP servers, free; Glyphh-managed ones with a licence); the licence, which adds only signing in through Glyphh, managed connections and the catalogue review |
 | [0.11.0](../../CHANGELOG.md#0110---2026-12-03) | 2026-12-03 | Apache-2.0; all licensing removed; reasoning by proof; rules on every run; agents over ACP; Ada models native with the `glyphh` SDK 5.0.0; program removal; the end-to-end eval; `glyphh_bot` removed; these docs; DuckDB, the data catalog and the access plan; applets; reviews and data traced to its program |
@@ -27,6 +28,13 @@ go forwards only.
 
 There was no 0.9.0: the version went from 0.8.0 to 0.10.0. There was no 1.0.0: the version went from 0.11.0 to
 1.1.0.
+
+## Upgrading to 1.2.0
+
+The image is `ghcr.io/glyphh-ai/rrotor:1.2.0`, over the same `/data` (hosted: the server's
+`GLYPHH_FLY_IMAGE=ghcr.io/glyphh-ai/rrotor:1.2.0`). Read the changelog's **Migration** for 1.2.0 first: a lock by URL
+or path is refused, a CLI a program runs uses its own HOME (set the vendor's key on the CLI), callers who are not the
+admin can no longer change secrets, rules or schedules, and `RROTOR_REVIEW` now defaults to `dependencies`.
 
 ## Upgrading to 1.1.0
 
