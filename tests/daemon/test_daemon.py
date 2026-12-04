@@ -472,3 +472,96 @@ async def test_server_side_logging_is_said_at_every_start_and_turning_it_on_or_o
     health = on.services()
     assert health.drain is on.drain
     await on.drain.stop()
+
+
+async def test_a_hosted_rrotor_backs_itself_up_and_restores_at_boot_over_http(tmp_path, short_dir, monkeypatch):
+    kept: dict[str, bytes] = {}
+    seen: list[str | None] = []
+
+    async def place(request: web.Request) -> web.Response:
+        seen.append(request.headers.get("Authorization"))
+        base = f"http://127.0.0.1:{request.url.port}"
+        return web.json_response({"url": f"{base}/storage/b1", "key": "b1", "expires_at": "later"})
+
+    async def listed(request: web.Request) -> web.Response:
+        seen.append(request.headers.get("Authorization"))
+        return web.json_response({"backups": [{"key": k} for k in kept]})
+
+    async def broken(_: web.Request) -> web.Response:
+        return web.Response(status=502, text="bad gateway")
+
+    async def restore(request: web.Request) -> web.Response:
+        key = (await request.json())["key"]
+        if key == "html":
+            return web.Response(text="<html>", content_type="text/html")
+        return web.json_response({"url": f"http://127.0.0.1:{request.url.port}/storage/{key}"})
+
+    async def put(request: web.Request) -> web.Response:
+        assert "Authorization" not in request.headers  # a presigned URL: no credential of rrotor's goes
+        kept[request.match_info["key"]] = await request.read()
+        return web.Response(status=200)
+
+    async def get(request: web.Request) -> web.Response:
+        found = kept.get(request.match_info["key"])
+        return web.Response(body=found) if found is not None else web.Response(status=404)
+
+    app = web.Application(client_max_size=1 << 30)
+    app.router.add_post("/v1/runtime/backups", place)
+    app.router.add_get("/v1/runtime/backups", listed)
+    app.router.add_get("/broken", broken)
+    app.router.add_post("/v1/runtime/backups/restore", restore)
+    app.router.add_put("/storage/{key}", put)
+    app.router.add_get("/storage/{key}", get)
+    server = TestServer(app)
+    await server.start_server()
+    url = f"http://127.0.0.1:{server.port}"
+    c = dataclasses.replace(config(tmp_path, short_dir, url), backup=True)
+    d = Daemon(c, ready(), launcher=LocalLauncher())
+    d.link.credentials.set(str(uuid.uuid4()), TOKEN)
+    try:
+        assert d.backups is not None and d.services().backups is d.backups
+        done = await d.backups.now()
+        assert done["key"] == "b1" and kept["b1"] and seen == [f"Bearer {TOKEN}"]
+        assert (await d.backups.listed())["backups"] == [{"key": "b1"}]
+        assert await d._get(f"{url}/broken", {}) == (502, None)
+        assert d.session is not None
+        await d.session.close()
+        d.session = None  # each call's first opens the session again
+        assert await d._download(f"{url}/storage/none", tmp_path / "x") == 404
+        assert await d._download(f"{url}/storage/none", tmp_path / "x") == 404  # the session it opened
+        assert d.session is not None
+        await d.session.close()
+        d.session = None
+        assert await d._put(f"{url}/storage/b2", tmp_path / "data" / "backups.json") == 200
+        assert d.session is not None
+        await d.session.close()
+        d.session = None
+        assert await d._get(f"{url}/v1/runtime/backups", {}) == (200, {"backups": [{"key": "b1"}, {"key": "b2"}]})
+        (tmp_path / "data" / "later.txt").write_text("after")
+        monkeypatch.setenv("RROTOR_RESTORE", "b1")
+        monkeypatch.setenv("RROTOR_RESTORE_AT", "2026-12-04T10:00:00Z")
+        said = await daemon.boot_restore(c)
+        assert said is not None and said["restored"] is True and not (tmp_path / "data" / "later.txt").exists()
+        monkeypatch.setenv("RROTOR_RESTORE", "html")
+        monkeypatch.setenv("RROTOR_RESTORE_AT", "2026-12-04T11:00:00Z")
+        said = await daemon.boot_restore(c)  # a server that answers no JSON: no restore, the data kept
+        assert said is not None and said["restored"] is False
+        assert Daemon(dataclasses.replace(c, backup=False), ready()).backups is None
+        with pytest.raises(RrotorError):
+            await daemon.nothing()
+    finally:
+        if d.session is not None:
+            await d.session.close()
+        await server.close()
+
+
+async def test_serve_runs_the_backups_schedule(tmp_path, short_dir):
+    c = dataclasses.replace(config(tmp_path, short_dir), backup=True)
+    d = Daemon(c, ready(), launcher=LocalLauncher())
+    assert d.backups is not None
+    stop = asyncio.Event()
+    serving = asyncio.create_task(d.serve(stop))
+    await asyncio.sleep(0.2)  # its first backup is due at once; no token here: logged, tried later
+    stop.set()
+    await asyncio.wait_for(serving, 5)
+    assert serving.exception() is None

@@ -29,6 +29,7 @@ from rrotord.aggregate import ClusterAudit
 from rrotord.api import mcp, ops, welcome, work
 from rrotord.api.gate import METADATA, SCOPE, public_url, viewer_roles
 from rrotord.audit import Audit, client_of, current
+from rrotord.backups import Backups
 from rrotord.browser import Browser
 from rrotord.catalogue import Catalogue
 from rrotord.cluster.node import Cluster
@@ -101,6 +102,7 @@ class Services:
     licence: Licence | None = None  # the licence held (rrotord/licence.py); none: open-source mode
     passes: Passes | None = None  # what lets an app's page, and it alone, reach its app (rrotord/passes.py)
     router: Router | None = None  # hosted by Glyphh on Fly: another rrotor's host replayed (rrotord/route.py)
+    backups: Backups | None = None  # a hosted rrotor's backups to Glyphh's storage (rrotord/backups.py)
 
 
 async def body(request: web.Request) -> dict[str, Any]:
@@ -441,6 +443,15 @@ def setup(app: web.Application, s: Services) -> None:
             "Rrotor-Bundle-Sha256": said["sha256"],
         }
         return web.FileResponse(path, headers=headers)
+
+    async def backups_list(_: web.Request) -> web.Response:
+        return web.json_response(await ops.backups_list(s))
+
+    async def backup_now(_: web.Request) -> web.Response:
+        return web.json_response(await ops.backup_now(s))
+
+    async def backup_restore(request: web.Request) -> web.Response:
+        return web.json_response(await ops.backup_restore(s, await body(request)))
 
     async def system_import(request: web.Request) -> web.Response:
         """A bundle sent as the body (application/octet-stream), any size: written to a file first."""
@@ -808,6 +819,9 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_post("/v1/tests/network", network_test)
     app.router.add_post("/v1/export", system_export)
     app.router.add_post("/v1/import", system_import)
+    app.router.add_get("/v1/backups", backups_list)
+    app.router.add_post("/v1/backups", backup_now)
+    app.router.add_post("/v1/backups/restore", backup_restore)
     app.router.add_get("/v1/approvals", approvals)
     app.router.add_post("/v1/hooks/{program}/{function}", hook)
     app.router.add_get("/v1/dead", runs_dead)

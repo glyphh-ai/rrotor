@@ -41,6 +41,11 @@ is named under **Migration** in its version, and the [release notes](docs/releas
   the whole rrotor (programs, graph, catalog, DuckDB, Ada, rules, access plan, apps, schedules, runs, audit) with
   every file's SHA-256 and the secrets each program needs, never a value; `system_import` / `POST /v1/import` check
   every hash first and add a bundle's programs' versions, never overwriting one.
+- **Backups of a hosted rrotor** ([backups](docs/concepts/backups.md)): every `RROTOR_BACKUP_HOURS` a bundle is
+  put at a presigned URL the server gives (`POST /v1/runtime/backups`, the runtime token the only credential, no
+  storage key on the machine); `backups_list`, `backup_now`, `backup_restore`; a restore at boot from
+  `RROTOR_RESTORE` / `RROTOR_RESTORE_AT` (once per time) or a staged backup, every hash checked, the old `/data`
+  kept when it fails.
 - **The CHN completion spec** ([docs/specs/chn-completion.md](docs/specs/chn-completion.md)).
 
 - **The app at the root** ([apps](docs/concepts/apps.md#the-app-at-the-root)): the admin sets one app a rrotor serves

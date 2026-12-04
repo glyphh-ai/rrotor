@@ -23,6 +23,7 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 | `program_cancel` `{run_id}` | Stops a run |
 | `loop_status` `{loop}` | A declared loop: its program, function, running iteration, tokens, whether cancelled ([loops](../concepts/loops.md)) |
 | `loop_cancel` `{loop}` | Cancels a loop: its running iteration and every one after it |
+| `backups_list`, `backup_now`, `backup_restore` `{key}` | `GET`/`POST /v1/backups`, `POST /v1/backups/restore`: the admin's [backups](../concepts/backups.md) of a hosted rrotor |
 | `system_export` `{data?, compression?}`, `system_import` `{path}` | `POST /v1/export`, `/v1/import`: the admin's [bundle](../concepts/bundles.md) of the whole rrotor, kept under `/data/exports`; a bundle's programs added |
 | `network_test` `{programs, entry, fixtures?, expect?}` | `POST /v1/tests/network`: several versions run together on fixtures and forked stores ([testing a network](../concepts/reviews.md#testing-a-network)) |
 | `contract_check` `{from, to}` | `POST /v1/contracts/check`: whether one function's `outputs` are another's `inputs`, `{compatible, missing, mismatched}` ([contract](manifest.md#contract)) |

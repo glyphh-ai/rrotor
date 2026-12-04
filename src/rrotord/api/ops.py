@@ -855,6 +855,31 @@ async def system_import(s: Services, path: Path) -> dict[str, Any]:
     return said
 
 
+def _backups(s: Services, what: str) -> Any:
+    admin_only(s, what)
+    if s.backups is None:
+        raise Unavailable(
+            "This rrotor makes no backups: they are a hosted rrotor's (RROTOR_BACKUP=on, with a link to Glyphh).",
+            code="E_BACKUP_OFF",
+        )
+    return s.backups
+
+
+async def backups_list(s: Services) -> dict[str, Any]:
+    """The backups Glyphh keeps of this rrotor, and the last made here: the admin's (docs/concepts/backups.md)."""
+    return dict(await _backups(s, "Backups").listed())
+
+
+async def backup_now(s: Services) -> dict[str, Any]:
+    """A backup made now, beside the schedule: the admin's."""
+    return dict(await _backups(s, "A backup").now(initiator_now()))
+
+
+async def backup_restore(s: Services, data: dict[str, Any]) -> dict[str, Any]:
+    """A backup downloaded and checked now, restored over /data when the rrotor next starts: the admin's."""
+    return dict(await _backups(s, "A restore").stage(data.get("key")))
+
+
 def _may_test(s: Services, name: str, version: int) -> None:
     """A test of a version is the admin's, the program's owner's, or the contributor's whose request it waits on."""
     if admin(s):

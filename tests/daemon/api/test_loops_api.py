@@ -6,10 +6,12 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from rrotord.backups import Backups
 from rrotord.runner.record import Run
 from tests.daemon.api.conftest import Api
 from tests.daemon.api.test_mcp import tool
 from tests.daemon.api.test_routes import send
+from tests.daemon.test_backups import Storage
 from tests.fakes import install, manifest
 
 LOOP = "00000000-0000-0000-0000-0000000000aa"
@@ -67,6 +69,33 @@ async def test_a_bundle_is_exported_and_imported_over_rest_and_mcp(api):
     assert (status, body["error"]["code"]) == (400, "E_BUNDLE")
     status, body = await send(api, "POST", "/v1/import", data=b"junk")
     assert (status, body["error"]["code"]) == (400, "E_BUNDLE")
+
+
+async def test_backups_over_rest_and_mcp(api, tmp_path):
+    status, body = await send(api, "GET", "/v1/backups")
+    assert (status, body["error"]["code"]) == (503, "E_BACKUP_OFF")  # not a hosted rrotor's
+    storage = Storage()
+    api.services.backups = Backups(
+        tmp_path / "data",
+        "https://glyphh.test",
+        lambda: "t" * 20,
+        api.services.programs,
+        storage.http(),
+        24,
+        api.services.audit,
+    )
+    status, body = await send(api, "POST", "/v1/backups")
+    assert (status, body["key"]) == (200, "b1")
+    status, body = await send(api, "GET", "/v1/backups")
+    assert (status, body["last"]["key"]) == (200, "b1")
+    said: dict[str, Any] = await tool(api, "backups_list")
+    assert said["structuredContent"]["backups"][0]["key"] == "b1"
+    said = await tool(api, "backup_now")
+    assert said["structuredContent"]["key"] == "b1"
+    said = await tool(api, "backup_restore", key="b1")
+    assert said["structuredContent"]["staged"] is True
+    status, body = await send(api, "POST", "/v1/backups/restore", json={"key": "b1"})
+    assert (status, body["restart"]) == (200, True)
 
 
 DONE = "from rrotor import Result\n\ndef start(ctx, inputs):\n    return Result.done({'ok': True})\n"
