@@ -279,7 +279,7 @@ class FakeLink:
         self.seq, self.configured = 0, configured
         self.sent: list[dict[str, Any]] = []
 
-    async def owe(self, make: Any, numbered: bool = True) -> None:
+    async def owe(self, make: Any, numbered: bool = True, latest: bool = False) -> None:
         if numbered:
             self.seq += 1
         self.sent.append(make(self.seq))

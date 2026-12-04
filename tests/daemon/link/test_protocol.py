@@ -100,6 +100,11 @@ def test_deployed_carries_the_repo_and_the_manifest_or_nulls():
     assert p.deployed("x", 2, SHA, by="user_1")["by"] == "user_1"
 
 
+def test_programs_carries_the_whole_list():
+    sent = p.programs([{"name": "x"}])
+    assert sent == {"type": "programs", "id": sent["id"], "programs": [{"name": "x"}]} and len(sent["id"]) == 32
+
+
 @pytest.mark.parametrize("name", ["app", "artifact"])
 def test_app_messages_and_the_welcomes_word_on_the_apps_in_protocol_3_and_the_protocol_2_names(name):
     """Protocol 3 says `app` and `apps`; protocol 2 said `artifact` and `artifacts`: both are read the same."""

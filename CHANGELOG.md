@@ -10,6 +10,13 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+### Added
+
+- **The programs, told to Glyphh** ([link protocol](docs/reference/link-protocol.md)): a linked, licensed rrotor
+  sends the server its whole list of programs (`programs`: each one's version, contract, functions, schedules, who
+  deployed it and its versions; never code, secrets or data) at every welcome and after each deploy, activation,
+  removal and rollback, for the platform's Programs tab. A server that does not know the message yet ignores it.
+
 ## [1.2.0] - 2026-12-04
 
 ### Added

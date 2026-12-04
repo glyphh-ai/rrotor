@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 import sys
 import uuid
@@ -398,3 +399,98 @@ async def test_a_repo_deploy_from_the_cloud_is_program_deploy(env, tmp_path):
     await env.handler.on_deploy(deploy("deploy", sha, repo="owner/sample"))
     event = audit.read(None, 10)[0][0]
     assert (event["kind"], event["repo"], event["commit_sha"]) == ("program.deploy", "owner/sample", sha)
+
+
+REPORTED = manifest(
+    "report",
+    description="Sends the weekly report.",
+    contract={"classifications": ["ACT"], "purpose": "Send it.", "side_effects": "external", "idempotent": True},
+    functions={"start": {"description": "Send now"}, "draft": {}},
+    schedules=[{"function": "start", "cron": "0 9 * * 1", "input": {"to": "kept here"}}],
+)
+
+
+def licensed(env: Env, tmp_path: Path) -> None:
+    env.handler.licence = Licence(tmp_path / "licence", keys=(keys().public_url,), etc=tmp_path / "none")
+    env.handler.licence.offer(licence_key("team"), "test")
+
+
+def lists(env: Env) -> list[list[dict[str, Any]]]:
+    return [m["programs"] for m in env.link.sent if m["type"] == "programs"]
+
+
+async def test_the_programs_go_up_at_a_welcome_only_with_a_token_and_a_licence(env, tmp_path):
+    install(env.programs, REPORTED, DONE_PROGRAM, sha="1" * 40)
+    install(env.programs, APP, "", sha="2" * 40)  # an app: the catalogue's, not the programs'
+    await env.handler.on_welcome(p.Welcome(type="welcome"))
+    assert lists(env) == []  # no licence
+    licensed(env, tmp_path)
+    env.handler.link = cast(Any, FakeLink(configured=False))
+    await env.handler.on_welcome(p.Welcome(type="welcome"))
+    env.handler.link = None
+    await env.handler.on_welcome(p.Welcome(type="welcome"))
+    env.handler.link = cast(Any, env.link)
+    await env.handler.on_welcome(p.Welcome(type="welcome"))
+    [[sent]] = lists(env)
+    assert sent == {
+        "name": "report",
+        "version": 1,
+        "commit_sha": "1" * 40,
+        "kind": "program",
+        "description": "Sends the weekly report.",
+        "contract": {"classifications": ["ACT"], "purpose": "Send it.", "side_effects": "external"},
+        "functions": [{"name": "start", "description": "Send now"}, {"name": "draft", "description": ""}],
+        "schedules": [{"name": "start", "function": "start", "cron": "0 9 * * 1", "tz": "UTC"}],
+        "by": None,
+        "initiator": None,
+        "builtin": False,
+        "deployed_at": sent["deployed_at"],
+        "versions": [{"version": 1, "commit_sha": "1" * 40, "deployed_at": sent["deployed_at"]}],
+    }
+    assert "kept here" not in str(env.link.sent)  # a schedule's inputs never leave
+    assert env.link.seq == 0  # not numbered
+
+
+async def test_one_list_goes_up_after_the_changes_in_hand(env, tmp_path):
+    licensed(env, tmp_path)
+    env.programs.watchers.append(env.handler.changed)
+    install(env.programs, manifest("sample"), DONE_PROGRAM, sha="1" * 40)
+    older = env.programs.record("sample", 2, "2" * 40, env.programs.versions("sample")[0].manifest)
+    env.programs.activate(older)
+    await asyncio.sleep(0)
+    assert [[(e["name"], e["version"]) for e in sent] for sent in lists(env)] == [[("sample", 2)]]
+    env.programs.remove(older)  # what was active removed: none is, the newest left is shown
+    (env.programs.root / "ghost" / "versions").mkdir(parents=True)  # a folder with no version in it: left out
+    await asyncio.sleep(0)
+    last = lists(env)[-1]
+    assert [(e["name"], e["version"], e["commit_sha"]) for e in last] == [("sample", None, "1" * 40)]
+
+
+def test_a_change_with_no_loop_waits_for_the_next_welcome(env):
+    env.handler.changed("activate", None)
+    assert env.handler._tasks == set() and not env.handler._due
+
+
+async def test_who_deployed_each_program(env, tmp_path):
+    from rrotord.audit import Audit, Who, acting
+
+    licensed(env, tmp_path)
+    mine = install(env.programs, manifest("mine"), DONE_PROGRAM, sha="1" * 40)
+    keyed = install(env.programs, manifest("keyed"), DONE_PROGRAM, sha="2" * 40)
+    image = install(env.programs, manifest("image"), DONE_PROGRAM, sha="3" * 40)
+    (image.src / "builtin.json").write_text('{"vendor": "Glyphh", "title": "Image", "version": "1"}')
+    assert env.handler._by(mine) == (None, None)  # no audit log
+    audit = env.handler.audit = Audit(tmp_path / "audit")
+    with acting(Who({"type": "sign-in", "sub": "user_1"}, None, "rest")):
+        audit.emit("program.deploy", program="mine", version=1, commit_sha="0" * 40)
+        audit.emit("program.deploy", program="mine", version=1, commit_sha="1" * 40)
+    with acting(Who({"type": "key", "key_sha256": "k" * 64}, None, "rest")):
+        audit.emit("program.deploy", program="keyed", version=1, commit_sha="2" * 40)
+    await env.handler.tell_programs()
+    [sent] = lists(env)
+    assert [(e["name"], e["by"], e["initiator"], e["builtin"]) for e in sent] == [
+        ("image", None, "rrotor", True),
+        ("keyed", None, "key", False),
+        ("mine", "user_1", "sign-in", False),
+    ]
+    assert env.handler._by(keyed) == (None, "key")

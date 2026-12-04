@@ -1,6 +1,7 @@
-"""What rrotor owes the Cloud: results, events, `usage` and `deployed`, kept on /data until acknowledged, then
-dropped. Results, events and `usage` take the next number of one rising counter per runtime; a new runtime token
-starts it again."""
+"""What rrotor owes the Cloud: results, events, `usage`, `deployed` and `programs`, kept on /data until acknowledged,
+then dropped. Results, events and `usage` take the next number of one rising counter per runtime; a new runtime token
+starts it again. A `latest` message (`programs`, the whole list) drops any of its type still owed: only the last
+counts."""
 
 from __future__ import annotations
 
@@ -28,10 +29,12 @@ class Outbox:
             self.seq, self.token, self.pending = 0, token_sha, []
             self._save()
 
-    def add(self, make: Callable[[int], dict[str, Any]], numbered: bool = True) -> dict[str, Any]:
+    def add(self, make: Callable[[int], dict[str, Any]], numbered: bool = True, latest: bool = False) -> dict[str, Any]:
         if numbered:
             self.seq += 1
         message = make(self.seq)
+        if latest:
+            self.pending = [m for m in self.pending if m.get("type") != message["type"]]
         self.pending.append(message)
         self._save()
         return message

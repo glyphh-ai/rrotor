@@ -224,6 +224,7 @@ class Daemon:
         )
         self.cluster.roled = self.link.regate.set
         handler.link = self.link
+        programs.watchers.append(handler.changed)  # the Cloud's list of the programs, after each change
         self.browser = (
             Browser(c.data, c.server, c.address, c.node_id, self._post, self._post_form)
             if c.public and c.link
