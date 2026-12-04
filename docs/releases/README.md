@@ -12,6 +12,7 @@ go forwards only.
 
 | Version | Date | In short |
 |---|---|---|
+| [1.1.1](../../CHANGELOG.md#111---2026-12-04) | 2026-12-04 | Licence keys from api.glyphh.ai verify, so a hosted rrotor can be added as a connector; same `/data`, nothing to do |
 | [1.1.0](../../CHANGELOG.md#110---2026-12-03) | 2026-12-03 | Several hosted rrotors in one Fly app; semantic pipelines; connections (the org's own MCP servers, free; Glyphh-managed ones with a licence); the licence, which adds only signing in through Glyphh, managed connections and the catalogue review |
 | [0.11.0](../../CHANGELOG.md#0110---2026-12-03) | 2026-12-03 | Apache-2.0; all licensing removed; reasoning by proof; rules on every run; agents over ACP; Ada models native with the `glyphh` SDK 5.0.0; program removal; the end-to-end eval; `glyphh_bot` removed; these docs; DuckDB, the data catalog and the access plan; applets; reviews and data traced to its program |
 | [0.10.0](../../CHANGELOG.md#0100---2026-11-23) | 2026-11-23 | A bot's run is one Claude Agent SDK turn |

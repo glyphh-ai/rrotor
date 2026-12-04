@@ -44,8 +44,9 @@ from rrotord.errors import Forbidden
 from rrotord.store import read_json, write_json
 
 log = logging.getLogger("rrotor.licence")
-GLYPHH = "vDD0qLKsfgWsqbhH9tMnht4egmnlph72QzVvvpzjvSs"  # Glyphh's licence key, its raw 32 bytes in base64url
-PUBLIC_KEYS: tuple[str, ...] = (GLYPHH,)
+GLYPHH = "LBZCuL7YrfirHogb_N5Iai0lQDaig-3VP8watWltwf0"  # Glyphh's licence key (api.glyphh.ai's), base64url
+EARLIER = "vDD0qLKsfgWsqbhH9tMnht4egmnlph72QzVvvpzjvSs"  # the one 1.1.0 shipped with, kept for keys it signed
+PUBLIC_KEYS: tuple[str, ...] = (GLYPHH, EARLIER)
 GRACE_DAYS = 14
 GRACE = timedelta(days=GRACE_DAYS)
 REREAD = timedelta(minutes=1)  # the key files, read again at most this often
