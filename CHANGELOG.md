@@ -31,6 +31,9 @@ is named under **Migration** in its version, and the [release notes](docs/releas
   `"propose": true` proposes a version with `ctx.propose(name, files, note=)`, placed and settled as
   `program:<name>`, never the admin: screened, held to the rules over proposals (fact `proposes`), and waiting for
   the admin always; `ProposeError`, `FakeProposals` in `rrotor.testing`, audited `program.proposed`.
+- **History** ([runs](docs/concepts/runs.md#history)): a program with `"history": "read"` reads every program's runs
+  with `ctx.history.runs(program=, function=, limit=)` and `ctx.history.counts(since=)` (by status, with the calls
+  between them), never inputs, results or state; `HistoryError`, `FakeHistory`.
 
 ### Security
 

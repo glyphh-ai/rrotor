@@ -674,6 +674,8 @@ class Manifest(BaseModel):
     folders: bool = False
     # it may propose a version of a program (ctx.propose): placed, screened, and waiting for the admin always
     propose: bool = False
+    # the runs' history of every program here (ctx.history): what ran and how it ended, never inputs or results
+    history: Literal["read"] | None = None
     # what it is and what it reads and makes (docs/reference/manifest.md, contract): for discovery, never a grant
     contract: Contract | None = None
     # its DuckDB tables, said: key, columns, and what publication will check (docs/reference/manifest.md, datasets)
@@ -764,6 +766,7 @@ class Manifest(BaseModel):
                 ("duck", self.duck),
                 ("folders", self.folders),
                 ("propose", self.propose),
+                ("history", self.history),
                 ("contract", self.contract),
                 ("datasets", self.datasets),
                 ("connections", self.connections),

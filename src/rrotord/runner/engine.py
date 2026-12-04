@@ -70,6 +70,7 @@ from rrotor.ctx import RunState, cli_step
 from rrotord import ada as adas
 from rrotord import clis
 from rrotord import duck as ducks
+from rrotord import history as histories
 from rrotord import log as logs
 from rrotord.ada import Ada
 from rrotord.audit import Audit, current
@@ -891,6 +892,8 @@ class Runner:
         command's step (the worker asked for it), so a program cannot skip one. Answers the command's Result. With
         `agent` in what it asks, a call of a session with the CLI as an agent (`program_agent`)."""
         name, args, stdin = str(ask.get("cli") or ""), ask.get("args"), ask.get("stdin")
+        if isinstance(ask.get("history"), dict):  # ctx.history, a read: a test of a version reads it too
+            return await self.program_history(run, ask["history"])
         if run.trial:
             step = CALL if isinstance(ask.get("call"), dict) else PROPOSE if "propose" in ask else CLI
             return failed(step, "E_TRIAL", "A test of a version runs no CLI, agent or other program, nor proposes.")
@@ -1160,6 +1163,27 @@ class Runner:
             self._audit("program.proposed", program=name, by=run.id, outcome={"status": "refused", "code": err.code})
             return failed(PROPOSE, err.code, err.message)
         self.records.log(run.id, {"event": "propose", "program": name, **said})
+        return {"status": "done", "data": said}
+
+    async def program_history(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.history (rrotord/history.py): the runs of every program here (`runs`), or their counts
+        and the calls between them (`counts`), never inputs, results or state. Its manifest must say `"history":
+        "read"` (E_HISTORY_UNDECLARED). Answers a Result: `done` with what history answered."""
+        self._count(run, "history_reads")
+        try:
+            if self.programs.get(run.program, run.version).manifest.history is None:
+                raise Forbidden(
+                    f'{run.program} does not say "history": "read" in glyphh.json.', code="E_HISTORY_UNDECLARED"
+                )
+            found = await asyncio.to_thread(self.records.all)
+            if ask.get("op") == "counts":
+                said = histories.counts(found, ask)
+            elif ask.get("op") == "runs":
+                said = histories.runs(found, ask)
+            else:
+                raise BadRequest("History answers runs or counts.", code="E_HISTORY")
+        except RrotorError as err:
+            return failed("history", err.code, err.message)
         return {"status": "done", "data": said}
 
     def _on_head(self, run: Run, what: str) -> None:

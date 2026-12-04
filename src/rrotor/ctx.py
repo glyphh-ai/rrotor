@@ -28,6 +28,7 @@ from rrotor.errors import (
     Wait,
 )
 from rrotor.graph import Graph
+from rrotor.history import History
 from rrotor.http import Http
 from rrotor.result import Result
 
@@ -259,6 +260,8 @@ class Ctx:
         self.graph: Graph = graph or Graph()
         self._clis = dict(clis or {})  # each CLI the manifest names: its allow and approval patterns (None: not here)
         self._request = request or _no_cli
+        # the runs of every program here (rrotor/history.py), read: a manifest without "history": "read" is refused
+        self.history: History = History(self._request)
         self._database = database  # the SQLite file, when the manifest asks for one
         self._db: sqlite3.Connection | None = None  # opened on first use
         self._secrets = secrets or Secrets()

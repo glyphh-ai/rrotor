@@ -60,7 +60,7 @@ def brought_in(version: Version) -> dict[str, Any]:
     m, app = version.manifest, version.manifest.app
     levels = {"read": ["read"], "write": ["read", "write"]}
     ada = m.ada if isinstance(m.ada, str) or m.ada is None else m.ada.access
-    given = (("graph", m.graph), ("ada", ada), ("duck", m.duck))
+    given = (("graph", m.graph), ("ada", ada), ("duck", m.duck), ("history", m.history))
     reach = [f"{part}:{level}" for part, held in given if held is not None for level in levels[held]]
     reach += [name for name, held in (("data", m.data), ("folders", m.folders), ("propose", m.propose)) if held]
     reach += [f"database:{d}" for d in m.databases] + [f"part:{n}" for n in m.needs]
