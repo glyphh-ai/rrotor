@@ -28,6 +28,7 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 | `network_test` `{programs, entry, fixtures?, expect?}` | `POST /v1/tests/network`: several versions run together on fixtures and forked stores ([testing a network](../concepts/reviews.md#testing-a-network)) |
 | `contract_check` `{from, to}` | `POST /v1/contracts/check`: whether one function's `outputs` are another's `inputs`, `{compatible, missing, mismatched}` ([contract](manifest.md#contract)) |
 | `run_status`, `run_log` `{run_id}` | A run's status and last `Result`; its log lines |
+| `run_grade` `{run_id, score, objective?, note?}` | `POST /v1/runs/{run_id}/grade`: a score from 0 to 1 kept on the run and in the outcomes ([outcomes and grades](../concepts/runs.md#outcomes-and-grades)) |
 | `approvals` | The runs waiting for the person's approval |
 | `audit_query` `{since?, until?, kind?, program?, run_id?, limit?}` | `GET /v1/audit` |
 | `cluster_status` | `GET /v1/cluster` |

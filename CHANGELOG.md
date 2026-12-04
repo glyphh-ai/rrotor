@@ -41,6 +41,11 @@ is named under **Migration** in its version, and the [release notes](docs/releas
   the whole rrotor (programs, graph, catalog, DuckDB, Ada, rules, access plan, apps, schedules, runs, audit) with
   every file's SHA-256 and the secrets each program needs, never a value; `system_import` / `POST /v1/import` check
   every hash first and add a bundle's programs' versions, never overwriting one.
+- **Outcomes and grades** ([runs](docs/concepts/runs.md#outcomes-and-grades)): every run ends with its `outcome`
+  (status, code, seconds, counts, rules broken, whether its data held to its outputs), kept on it and as a row of
+  the DuckDB table `outcomes`, read with `ctx.history.outcomes(where, params, limit)`; `ctx.grade` (`"grades":
+  true`) and `run_grade` (`POST /v1/runs/{id}/grade`) give a run a score, kept on it and in its row, an audit
+  event `run.graded`.
 - **Backups of a hosted rrotor** ([backups](docs/concepts/backups.md)): every `RROTOR_BACKUP_HOURS` a bundle is
   put at a presigned URL the server gives (`POST /v1/runtime/backups`, the runtime token the only credential, no
   storage key on the machine); `backups_list`, `backup_now`, `backup_restore`; a restore at boot from

@@ -74,6 +74,7 @@ from rrotord import duck as ducks
 from rrotord import history as histories
 from rrotord import log as logs
 from rrotord import network as networks
+from rrotord import outcomes as outcomes_
 from rrotord.ada import Ada
 from rrotord.audit import Audit, Who, acting, current, initiating, initiator_now
 from rrotord.connections import Connections
@@ -228,6 +229,7 @@ class Runner:
         # what a chain spent, a loop kept and a lineage's once keys answered, on /data (rrotord/lineage.py)
         data = records.root.parent
         self.chains, self.loops, self.once = Chains(data / "chains"), Loops(data / "loops"), Once(data / "once")
+        self.outcomes = outcomes_.Outcomes(data)  # each run's outcome and grades, a row (rrotord/outcomes.py)
         self.recurring: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}  # each run's next iteration, asked
         self.looping: set[asyncio.Task[None]] = set()  # next iterations being started
         self.networks: dict[str, networks.Network] = {}  # the network tests running, by id
@@ -992,6 +994,8 @@ class Runner:
             return self.program_contract(run, ask["contract"])
         if isinstance(ask.get("find"), dict):  # ctx.find, a read
             return self.program_find(run, ask["find"])
+        if isinstance(ask.get("grade"), dict):  # ctx.grade: a score on another run
+            return await self.program_grade(run, ask["grade"])
         if run.trial and run.network is not None and "propose" not in ask:
             return await self._networked(run, name, ask)
         if run.trial:
@@ -1660,13 +1664,56 @@ class Runner:
             if ask.get("op") == "counts":
                 tokens = self.inference.tokens() if self.inference is not None else None
                 said = histories.counts(found, ask, tokens)
+            elif ask.get("op") == "outcomes":
+                said = await asyncio.to_thread(self.outcomes.read, ask)
             elif ask.get("op") == "runs":
                 said = histories.runs(found, ask)
             else:
-                raise BadRequest("History answers runs or counts.", code="E_HISTORY")
+                raise BadRequest("History answers runs, counts or outcomes.", code="E_HISTORY")
         except RrotorError as err:
             return failed("history", err.code, err.message)
         return {"status": "done", "data": said}
+
+    async def program_grade(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.grade: a score given to another run (`grade`). Its manifest must say `"grades": true`
+        (E_GRADES_UNDECLARED); a test of a version grades nothing (E_TRIAL). Answers a Result: `done` with the
+        grade as kept."""
+        try:
+            if run.trial:
+                raise Forbidden("A test of a version grades nothing.", code="E_TRIAL")
+            if not self.programs.get(run.program, run.version).manifest.grades:
+                raise Forbidden(
+                    f'{run.program} does not say "grades": true in glyphh.json.', code="E_GRADES_UNDECLARED"
+                )
+            kept = await self.grade(
+                str(ask.get("run_id") or ""), ask.get("score"), ask.get("objective"), ask.get("note"), f"run:{run.id}"
+            )
+        except RrotorError as err:
+            return failed("grade", err.code, err.message)
+        return {"status": "done", "data": kept}
+
+    async def grade(self, run_id: str, score: Any, objective: Any, note: Any, by: str) -> dict[str, Any]:
+        """A grade given to a run (ctx.grade, run_grade): `{score, objective, note, by, at}`, kept on the run
+        (`Run.grades`, on the one the runner holds while it runs) and in its outcomes row, and an audit event
+        `run.graded`. A run of a test of a version is not graded (E_TRIAL)."""
+        given = outcomes_.grade(score, objective, note)
+        graded = self.current.get(run_id) or self.get(run_id)
+        if graded.trial:
+            raise Forbidden("A test of a version is not graded.", code="E_TRIAL")
+        kept = {**given, "by": by, "at": now()}
+        graded.grades.append(kept)
+        self.records.save(graded)
+        self._audit("run.graded", **about(graded), by=by, score=kept["score"], objective=kept["objective"])
+        if graded.final:
+            await self._kept(graded)
+        return {"run_id": graded.id, **kept}
+
+    async def _kept(self, run: Run) -> None:
+        """A run's outcomes row written, as it ended or was graded: a write that fails is logged, never the run's."""
+        try:
+            await asyncio.to_thread(self.outcomes.kept, run)
+        except Exception:
+            log.exception("a run's outcome was not kept", extra=about(run))
 
     def _on_head(self, run: Run, what: str) -> None:
         """What only the cluster's head does (a call, a write of DuckDB), refused on a follower: a run that went on
@@ -1864,8 +1911,10 @@ class Runner:
         spent = self.budget_spent.pop(run.id, None)
         if spent is not None:  # a budget refused it: whatever the CLI made of the refusal
             result = failed(run.function, BUDGET, spent)
-        result = self._contracted(run, result)
-        result = await self._judged(run, result)
+        held = self._contracted(run, result)
+        valid = held is result if result["status"] == "done" else None
+        asked = self.asked.pop(run.id, {})
+        result, broken = await self._judged(run, held, asked)
         run.status, run.result, run.pending, run.ended_at, run.waiting_since = (
             result["status"],
             result,
@@ -1873,7 +1922,9 @@ class Runner:
             now(),
             None,
         )
+        run.outcome = outcomes_.of(run.seconds, result, asked, broken, valid)
         self.records.save(run)
+        await self._kept(run)
         self.records.log(run.id, {"event": "ended", "status": run.status, "seconds": round(run.seconds, 3)})
         payload = {"inputs": run.inputs, "data": result.get("data")}
         self._audit("run.end", **about(run), outcome=outcome(run), seconds=round(run.seconds, 3), payload=payload)
@@ -1923,15 +1974,16 @@ class Runner:
         counts = self.asked.setdefault(run.id, {})
         counts[what] = counts.get(what, 0) + many
 
-    async def _judged(self, run: Run, result: dict[str, Any]) -> dict[str, Any]:
-        """The Result a run ends with, once its facts, as rrotor observed them, were checked against the rules kept
-        outside it (rrotord/rules.py). Facts that break them are an audit event and a line in its log; where the
-        rules' `on_broken` says `fail`, a run that did not fail by itself ends `failed` (`E_RULES_BROKEN`, with the
-        rules and the facts), else its Result stands. Rules that do not read, or a version gone meanwhile, are
-        logged and the Result stands."""
-        asked = self.asked.pop(run.id, {})
+    async def _judged(
+        self, run: Run, result: dict[str, Any], asked: dict[str, int]
+    ) -> tuple[dict[str, Any], list[str]]:
+        """The Result a run ends with, once its facts, as rrotor observed them (`asked`: what the runner counted),
+        were checked against the rules kept outside it (rrotord/rules.py), and the rules it broke. Facts that break
+        them are an audit event and a line in its log; where the rules' `on_broken` says `fail`, a run that did not
+        fail by itself ends `failed` (`E_RULES_BROKEN`, with the rules and the facts), else its Result stands. Rules
+        that do not read, or a version gone meanwhile, are logged and the Result stands."""
         if self.rules is None:
-            return result
+            return result, []
         try:
             found = self.programs.get(run.program, run.version)
             manifest, lines = found.manifest, self.records.lines(run.id, LOG_READ)
@@ -1942,19 +1994,20 @@ class Runner:
             verdict = await asyncio.to_thread(self.rules.judge, run.program, facts)
         except Exception:
             log.exception("a run's rules were not checked", extra=about(run))
-            return result
+            return result, []
         if verdict["verdict"] != "contradiction":
-            return result
+            return result, []
         fails = verdict["on_broken"] == "fail" and result["status"] != "failed"
         broken = {"rules": verdict["rules"], "facts": {name: facts[name] for name in verdict["facts"]}}
         noted = {**broken, "action": "failed" if fails else "recorded"}
         self.records.log(run.id, {"event": "rules broken", **noted})
         self._audit("rules.broken", **about(run), **noted)
         log.warning("a run broke its rules", extra={**about(run), **noted})
+        rules = [str(rule) for rule in verdict["rules"]]
         if not fails:
-            return result
+            return result, rules
         ended = failed("rules", "E_RULES_BROKEN", f"{run.program} broke its rules: {'; '.join(broken['rules'])}.")
-        return {**ended, "data": {**ended["data"], **broken}}
+        return {**ended, "data": {**ended["data"], **broken}}, rules
 
     def _cli_ended(self, run: Run, result: dict[str, Any], hidden: list[str]) -> dict[str, Any]:
         """A CLI's run as it ends: the files its command made or changed added to its Result, its working folder and

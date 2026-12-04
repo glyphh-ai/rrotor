@@ -4,8 +4,10 @@ the admin; another's is E_LOOP_MISSING, as one that is not here."""
 from __future__ import annotations
 
 import json
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
+from rrotord.api import forward
 from rrotord.backups import Backups
 from rrotord.runner.record import Run
 from tests.daemon.api.conftest import Api
@@ -99,6 +101,34 @@ async def test_backups_over_rest_and_mcp(api, tmp_path):
 
 
 DONE = "from rrotor import Result\n\ndef start(ctx, inputs):\n    return Result.done({'ok': True})\n"
+
+
+async def test_a_run_is_graded_over_rest_and_mcp_and_on_its_node(api):
+    s = api.services
+    begun(api)
+    status, body = await send(api, "POST", f"/v1/runs/{LOOP}/grade", json={"score": 0.5, "objective": "speed"})
+    assert (status, body["score"], body["by"]) == (200, 0.5, "local")
+    said: dict[str, Any] = await tool(api, "run_grade", run_id=LOOP, score=1)
+    assert said["structuredContent"]["score"] == 1.0
+    status, body = await send(api, "GET", f"/v1/runs/{LOOP}")
+    assert [g["score"] for g in body["grades"]] == [0.5, 1.0]
+    status, body = await send(api, "POST", f"/v1/runs/{LOOP}/grade", json={"score": -1})
+    assert (status, body["error"]["code"]) == (400, "E_GRADE")
+    asked: list[tuple[str, dict[str, Any]]] = []
+
+    async def relay(op: str, args: dict[str, Any], target: str | None = None) -> dict[str, Any]:
+        asked.append((op, args))
+        return {"result": {"relayed": op}}
+
+    s.cluster = cast(
+        Any, SimpleNamespace(role="follower", member=True, node_id="n1", state={"head": "n0"}, forward=relay)
+    )
+    far = "n0~00000000-0000-0000-0000-0000000000cc"
+    assert (await send(api, "POST", f"/v1/runs/{far}/grade", json={"score": 1}))[1] == {"relayed": "grade"}
+    s.cluster = None
+    assert asked == [("grade", {"run_id": far, "data": {"score": 1}})]
+    graded = await forward._serve(s, "grade", {"run_id": LOOP, "data": {"score": 0.25}})
+    assert graded["score"] == 0.25
 
 
 async def test_a_network_test_over_rest_and_mcp(api):

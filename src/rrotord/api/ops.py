@@ -1059,6 +1059,17 @@ async def run_log(s: Services, run_id: str) -> dict[str, Any]:
     return {"run_id": run.id, "lines": s.runner.records.lines(run.id)}
 
 
+async def run_grade(s: Services, run_id: str, given: dict[str, Any]) -> dict[str, Any]:
+    """A grade given to a run by its owner or the admin (docs/specs/chn-completion.md, 6): `{score, objective?,
+    note?}`, kept on the run and in its outcomes row, an audit event `run.graded`."""
+    far, node = forward.elsewhere(s, run_id)
+    if far:
+        return await forward.relayed(s, "grade", {"run_id": run_id, "data": given}, node)
+    owned(s, run_id)
+    by = reviewing.who(current().actor)
+    return await s.runner.grade(run_id, given.get("score"), given.get("objective"), given.get("note"), by)
+
+
 async def approvals(s: Services) -> list[dict[str, Any]]:
     """The runs waiting for an approval: in a cluster, every node's (a node that does not answer is left out). The
     caller's own, unless they are the admin."""

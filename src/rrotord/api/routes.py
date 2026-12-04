@@ -473,6 +473,9 @@ def setup(app: web.Application, s: Services) -> None:
     async def run_log(request: web.Request) -> web.Response:
         return web.json_response(await ops.run_log(s, request.match_info["run_id"]))
 
+    async def run_grade(request: web.Request) -> web.Response:
+        return web.json_response(await ops.run_grade(s, request.match_info["run_id"], await body(request)))
+
     async def approvals(_: web.Request) -> web.Response:
         return web.json_response({"approvals": await ops.approvals(s)})
 
@@ -813,6 +816,7 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_post("/v1/runs/{run_id}/cancel", cancel)
     app.router.add_get("/v1/runs/{run_id}", run_status)
     app.router.add_get("/v1/runs/{run_id}/log", run_log)
+    app.router.add_post("/v1/runs/{run_id}/grade", run_grade)
     app.router.add_get("/v1/loops/{loop}", loop_status)
     app.router.add_post("/v1/loops/{loop}/cancel", loop_cancel)
     app.router.add_post("/v1/contracts/check", contract_check)

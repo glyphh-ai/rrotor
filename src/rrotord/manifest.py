@@ -731,6 +731,8 @@ class Manifest(BaseModel):
     propose: bool = False
     # the runs' history of every program here (ctx.history): what ran and how it ended, never inputs or results
     history: Literal["read"] | None = None
+    # it may grade another run (ctx.grade): a score kept on that run and in the outcomes (rrotord/outcomes.py)
+    grades: bool = False
     # what it is and what it reads and makes (docs/reference/manifest.md, contract): for discovery, never a grant
     contract: Contract | None = None
     # its DuckDB tables, said: key, columns, and what publication will check (docs/reference/manifest.md, datasets)
@@ -822,6 +824,7 @@ class Manifest(BaseModel):
                 ("folders", self.folders),
                 ("propose", self.propose),
                 ("history", self.history),
+                ("grades", self.grades),
                 ("contract", self.contract),
                 ("datasets", self.datasets),
                 ("connections", self.connections),

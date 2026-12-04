@@ -150,6 +150,10 @@ async def run_log(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.run_log(s, ops.run_id_of(args))
 
 
+async def run_grade(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.run_grade(s, ops.run_id_of(args), args)
+
+
 async def contract_check(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return ops.contract_check(s, args)
 
@@ -1048,6 +1052,22 @@ TOOLS: tuple[Tool, ...] = (
     Tool("program_cancel", "Stop a run; its end runs.", RUN, program_cancel),
     Tool("run_status", "A run's status, timing and last Result.", RUN, run_status, True),
     Tool("run_log", "A run's log lines.", RUN, run_log, True),
+    Tool(
+        "run_grade",
+        "Grade a run: a score from 0 to 1, with the objective it scores and a note, kept on the run (run_status "
+        "shows its grades) and in the outcomes programs read with ctx.history.outcomes. Your own runs, or any for "
+        "the admin.",
+        _obj(
+            {
+                "run_id": {"type": "string"},
+                "score": {"type": "number", "minimum": 0, "maximum": 1},
+                "objective": {"type": "string"},
+                "note": {"type": "string"},
+            },
+            ["run_id", "score"],
+        ),
+        run_grade,
+    ),
     Tool(
         "loop_status",
         "A declared loop (a function's recurs, ctx.recur): its program, function, running iteration (current), the "
