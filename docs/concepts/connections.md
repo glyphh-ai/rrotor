@@ -66,6 +66,29 @@ opens it again once. No redirects are followed. The server is reached at a publi
 egress is; `RROTOR_CONNECTIONS_PRIVATE=on` lets connections reach private addresses
 ([configuration](../reference/configuration.md)).
 
+## Another rrotor as a connection
+
+Every MCP tool call a run makes carries its lineage, in headers rrotord builds from the run (a program never sets
+them; `rrotord/federation.py`): `Rrotor-Run` (the run's id), `Rrotor-Chain` (`{id, depth}`), `Rrotor-Initiator`
+(who started the work), `Rrotor-Budget` (`{runs, seconds, tokens}` left of its chain) and `Rrotor-Origin` (this
+rrotor's address). Any MCP server receives them, so a connection to a server outside the org learns the run's
+initiator.
+
+A rrotor receiving them on `/mcp` starts a `program_call`'s run as a member of the caller's chain: one deeper
+(refused past its own depth, `E_CALL_DEPTH`), its runs and seconds the smaller of its own budget and what was sent,
+and its initiator `{type: "remote", id: <origin>, via: <origin>, initiator: <sent>, caller: <who authenticated>}`:
+what was sent is a claim, kept beside the caller the gate authenticated, never in its place. Headers that do not
+read are ignored whole.
+
+A program calls a function on another rrotor with **`ctx.remote(connection, program, function="start",
+inputs=None, key=None)`**, through a connection to that rrotor's `/mcp` whose `tools` allow `program_call` (its
+credential a runtime key of that rrotor, `CONNECTION_<NAME>`). Once per run, as `ctx.call`: the remote run's data
+when it is done; a remote run that waits puts this run in waiting with its step and prompt, and the person's answer
+to this run is sent on with `program_continue` (the call asked again reads it with `run_status`); this run's end
+sends `program_cancel` for a remote run it opened (one that ended there refuses, and is let be). A remote run that
+fails, or a refusal, raises `CallError` (`E_REMOTE`, `E_CONNECTION_TOOL`, ...). In tests, `FakeConnection(runs=...)`
+answers it; in a network test, the fixture `connections["<conn>.program_call"]`.
+
 ## The Glyphh server's contract
 
 For an `app` connection rrotor asks `RROTOR_SERVER` over HTTPS with the licence key as the bearer

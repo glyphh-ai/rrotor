@@ -404,6 +404,38 @@ class Ctx:
         why = failed.get("reason") or f"the run ended {status}"
         raise CallError(f"{program}.{function}: {why}", str(failed.get("code") or "E_CALL"))
 
+    def remote(
+        self,
+        connection: str,
+        program: str,
+        function: str = "start",
+        inputs: Mapping[str, Any] | None = None,
+        *,
+        key: str | None = None,
+    ) -> Any:
+        """A function of a program on another rrotor, reached through `connection` (an MCP connection to that
+        rrotor whose `tools` allow `program_call`; docs/specs/chn-completion.md, 7): run there as a member of this
+        run's chain, with its lineage, budget and initiator sent by rrotor. Its Result's data once it is done. Once
+        per run, like ctx.call: the same call answers what it answered. A remote run that waits for a person puts
+        this run in waiting with its step, and the person's answer to this run goes on to it; this run's end
+        cancels it if it still waits. A remote run that fails, or a call refused, raises `CallError` with its
+        code."""
+        given = _json_value(dict(inputs or {}), "A remote call's inputs")
+        step = "remote:" + call_step(program, function, given, key).removeprefix("call:")
+        if step in self._state.checkpoints:
+            return self._state.checkpoints[step]
+        asked = {"program": program, "function": function, "inputs": given, "step": step}
+        answer = self.connections.remote(connection, asked)
+        status, data = answer.get("status"), answer.get("data")
+        if status == "done":
+            return self.checkpoint(step, lambda: data)
+        if status in ("needs_input", "needs_approval"):
+            waiting = Result(str(status), data, step=answer.get("step"), prompt=answer.get("prompt"))
+            raise Wait(waiting, {"kind": "call", "key": step, "run": str(answer.get("run_id") or "")})
+        failed: dict[str, Any] = data if isinstance(data, dict) else {}
+        why = failed.get("reason") or f"the run ended {status}"
+        raise CallError(f"{connection}: {program}.{function}: {why}", str(failed.get("code") or "E_CALL"))
+
     def propose(self, name: str, files: Mapping[str, str], *, note: str | None = None) -> dict[str, Any]:
         """A version of a program proposed to this rrotor's admin (docs/concepts/reviews.md, proposals by programs):
         `files` (each path in the version, to its text; glyphh.json naming `name`) placed as its next version, never

@@ -10,7 +10,7 @@ import functools
 from aiohttp import web
 from aiohttp.typedefs import Middleware
 
-from rrotord import apps
+from rrotord import apps, federation
 from rrotord.access import Access
 from rrotord.api import forward, ops
 from rrotord.api.cors import cors
@@ -33,6 +33,8 @@ def context(telemetry: Telemetry | None) -> Middleware:
     @web.middleware
     async def middleware(request: web.Request, handler: Handler) -> web.StreamResponse:
         token = WHO.set(None)
+        # the lineage another rrotor's run sent with an MCP request (rrotord/federation.py): read by program_call
+        sent = federation.SENT.set(federation.received(request.headers) if request.path == "/mcp" else None)
         try:
             if telemetry is None:
                 return await handler(request)
@@ -44,6 +46,7 @@ def context(telemetry: Telemetry | None) -> Middleware:
                 return response
         finally:
             WHO.reset(token)
+            federation.SENT.reset(sent)
 
     return middleware
 

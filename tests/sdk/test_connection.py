@@ -7,7 +7,7 @@ import types
 
 import pytest
 
-from rrotor import Connection, ConnectionsError, Http
+from rrotor import Connection, ConnectionsError, Http, Result
 from rrotor.connection import Connections
 from rrotor.ctx import Ctx, RunState
 from rrotor.testing import FakeConnection, Harness
@@ -76,6 +76,50 @@ def test_a_connection_answers_or_raises_with_the_code_rrotor_gave():
     with pytest.raises(ConnectionsError) as none:
         nowhere.call("x")
     assert none.value.code == "E_CONNECTION" and "No connection" in none.value.message
+
+
+REMOTE = module(
+    """
+from rrotor import CallError, Result
+
+def start(ctx, inputs):
+    try:
+        first = ctx.remote("far", inputs.get("program", "echo"), inputs=inputs.get("inputs"))
+        return Result.done({"first": first, "again": ctx.remote("far", inputs.get("program", "echo"))})
+    except CallError as err:
+        return Result.done({"code": err.code})
+"""
+)
+
+
+def test_a_remote_run_in_tests_answers_once_waits_and_refuses(tmp_path):
+    far = FakeConnection(
+        ["program_call"],
+        runs={
+            "echo.start": {"x": 1},
+            "asker.start": Result.needs_input("Which?"),
+            "bad.start": Result.failed("x", "no"),
+        },
+    )
+    h = Harness(REMOTE, tmp_path, connections={"far": far})
+    r = h.call("start", {})
+    assert r.data == {"first": {"x": 1}, "again": {"x": 1}} and far.remote_calls == [("echo.start", {})]
+    assert Harness(REMOTE, tmp_path, connections={"far": far}).call("start", {"program": "asker"}).status == (
+        "needs_input"
+    )
+    assert Harness(REMOTE, tmp_path, connections={"far": far}).call("start", {"program": "bad"}).data == {
+        "code": "E_CALL"
+    }
+    assert Harness(REMOTE, tmp_path, connections={"far": far}).call("start", {"program": "gone"}).data == {
+        "code": "E_REMOTE"
+    }
+    scoped = FakeConnection(["x"], runs={"echo.start": {}})
+    said = Harness(REMOTE, tmp_path, connections={"far": scoped}).call("start", {}).data
+    assert said == {"code": "E_CONNECTION_TOOL"}
+    refused = FakeConnection(["program_call"], refuse="E_CONNECTION")
+    assert Harness(REMOTE, tmp_path, connections={"far": refused}).call("start", {}).data == {"code": "E_CONNECTION"}
+    with pytest.raises(ConnectionsError):
+        Connections({}).remote("far", {})
 
 
 def test_a_ctx_with_no_connections_names_none(tmp_path):

@@ -70,5 +70,11 @@ class Connections:
             raise ConnectionsError.undeclared(name)
         return Connection(name, str(found.get("kind") or "mcp"), list(found.get("tools") or []), self._ask)
 
+    def remote(self, name: str, asked: dict[str, Any]) -> dict[str, Any]:
+        """A run on the rrotor this connection reaches, asked of rrotor (ctx.remote): its Result as JSON."""
+        if name not in self._declared:
+            raise ConnectionsError.undeclared(name)
+        return self._ask({"connection": name, "remote": asked})
+
     def names(self) -> list[str]:
         return sorted(self._declared)
