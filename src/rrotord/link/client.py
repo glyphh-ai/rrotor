@@ -92,9 +92,10 @@ class LinkClient:
         drops whatever was kept). A link that is off has none either."""
         return self.enabled and self.credentials.token is not None
 
-    async def owe(self, make: Callable[[int], dict[str, Any]], numbered: bool = True) -> None:
-        """Keep a message until the Cloud acknowledges it, and send it now if the link is up."""
-        message = self.outbox.add(make, numbered)
+    async def owe(self, make: Callable[[int], dict[str, Any]], numbered: bool = True, latest: bool = False) -> None:
+        """Keep a message until the Cloud acknowledges it, and send it now if the link is up; a `latest` one replaces
+        any of its type still owed."""
+        message = self.outbox.add(make, numbered, latest)
         await self._send(message)
 
     async def _send(self, message: dict[str, Any]) -> bool:

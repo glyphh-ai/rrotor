@@ -16,6 +16,14 @@ def test_messages_are_numbered_and_kept_until_acked(tmp_path):
     assert [m["id"] for m in Outbox(tmp_path).pending] == ["d"]
 
 
+def test_a_latest_message_replaces_one_of_its_type_still_owed(tmp_path):
+    box = Outbox(tmp_path)
+    box.add(lambda _seq: {"id": "d", "type": "deployed"}, numbered=False)
+    box.add(lambda _seq: {"id": "p1", "type": "programs"}, numbered=False, latest=True)
+    box.add(lambda _seq: {"id": "p2", "type": "programs"}, numbered=False, latest=True)
+    assert [m["id"] for m in Outbox(tmp_path).pending] == ["d", "p2"]
+
+
 def test_a_new_token_starts_the_counter_again(tmp_path):
     box = Outbox(tmp_path)
     box.restart("t1")

@@ -19,10 +19,11 @@ any that speaks this protocol.
 | down | `pause`, `resume` | Handled (a paused hosted runtime answers 402 `E_LIMIT` to all but `/healthz`); the server sends neither |
 | up | `result` | `seq`, `run_id`, the `Result`, seconds: only for a run a `call` opened |
 | up | `deployed` | program, version, commit SHA, `repo` (null unless from a repo), `manifest`, `by` (the Glyphh subject who published an app; null otherwise); after **every** deploy, by any route; not numbered, kept until acknowledged |
+| up | `programs` | `programs`: every program this rrotor holds (not a CLI, not an app), the whole list, each `{name, version (the active one; null: none is), commit_sha, kind, description, contract {classifications, purpose, side_effects} or null, functions [{name, description}], schedules [{name, function, cron, tz}], by (the Glyphh subject of a person who deployed it; null otherwise), initiator (sign-in, key, server, local, rrotor), builtin, deployed_at, versions [{version, commit_sha, deployed_at}]}`; never code, secrets, data or a schedule's inputs. At every welcome and after each deploy, activation, removal and rollback, only with a runtime token and a licence; not numbered, kept until acknowledged, and a newer list replaces one still owed. The server keeps it in place of the last |
 | up | `event` | `seq`, program, kind, data: `deploy_failed` `{version, commit_sha, code, message}` when a `deploy` or `activate` cannot be done |
 | up | `usage` | `seq`, `keys` (each runtime key that let a request in: `{key_sha256, calls, last_used_at}`) |
 | both | `ping`, `pong` | every 20 s |
-| both | `ack` | `of`: the `id` acknowledged (the server acks every `result`, `event`, `usage` and `deployed`) |
+| both | `ack` | `of`: the `id` acknowledged (the server acks every `result`, `event`, `usage`, `deployed` and `programs`) |
 
 - **Order and replay:** `result`, `event` and `usage` share one rising sequence number per runtime; rrotor keeps
   the unacknowledged ones on `/data` and replays them after a reconnect, and the server applies each number once.

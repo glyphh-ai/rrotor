@@ -198,6 +198,13 @@ def deployed(
     }
 
 
+def programs(entries: list[dict[str, Any]]) -> dict[str, Any]:
+    """Every program this rrotor holds, the whole list, after each deploy, activation, removal and rollback and at
+    every welcome: what each is (its manifest's words, functions, contract and schedules) and its versions, never its
+    code, secrets or data. The Cloud keeps it as the runtime's programs, in place of the last."""
+    return {"type": "programs", "id": new_id(), "programs": entries}
+
+
 def usage(seq: int, keys: list[dict[str, Any]]) -> dict[str, Any]:
     """Each runtime key's calls since the last report: `{key_sha256, calls, last_used_at}`, never the key."""
     return {"type": "usage", "id": new_id(), "seq": seq, "keys": keys}
