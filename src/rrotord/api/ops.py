@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from rrotord import ada as adas
 from rrotord import apps, clis, screening
+from rrotord import bundle as bundles
 from rrotord import graph as graphs
 from rrotord import licence as licences
 from rrotord import manifest as manifests
@@ -26,7 +27,7 @@ from rrotord import reason as reasons
 from rrotord import reviews as reviewing
 from rrotord import rules as rulesets
 from rrotord.api import forward
-from rrotord.audit import Who, acting, current
+from rrotord.audit import Who, acting, current, initiator_now
 from rrotord.cluster.transport import ClusterError
 from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, RrotorError, Unavailable
 from rrotord.guard import Guard
@@ -812,6 +813,46 @@ async def program_test(s: Services, name: str, data: dict[str, Any], caller: str
         program=name, function=function, inputs=inputs, version=found.version, caller=caller, origin="test", trial=True
     )
     return answer(run)
+
+
+def exports(s: Services) -> Path:
+    """Where the bundles a rrotor made are kept (never in a bundle themselves)."""
+    return Path(s.config.data) / "exports"
+
+
+async def system_export(s: Services, data: dict[str, Any]) -> tuple[Path, dict[str, Any]]:
+    """A bundle of this whole rrotor (docs/specs/chn-completion.md, 5; rrotord/bundle.py), written under
+    /data/exports: the admin's. `data: false` leaves DuckDB's databases and the programs' own data out;
+    `compression`: `zstd` or `gzip`. An audit event `bundle.export`. Answers the file and its bundle.json, with the
+    bundle's SHA-256 and bytes."""
+    admin_only(s, "An export")
+    with_data, method = data.get("data", True), data.get("compression")
+    if not isinstance(with_data, bool) or method not in (None, "zstd", "gzip"):
+        raise BadRequest("Send {data?: true or false, compression?: zstd or gzip}.", code="E_BUNDLE")
+    folder = exports(s)
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
+    path = folder / f"rrotor-{stamp}-{uuid.uuid4().hex[:8]}.bundle"
+
+    def made() -> dict[str, Any]:
+        with path.open("wb") as out:
+            return bundles.export(Path(s.config.data), out, s.programs, with_data, initiator_now(), method)
+
+    said = await asyncio.to_thread(made)
+    digest = await asyncio.to_thread(bundles.sha256, path)
+    said |= {"path": str(path), "sha256": digest, "bytes": path.stat().st_size}
+    noted(s, "bundle.export", path=path.name, sha256=digest, files=said["count"], data=with_data)
+    return path, said
+
+
+async def system_import(s: Services, path: Path) -> dict[str, Any]:
+    """A bundle's programs added to this rrotor (rrotord/bundle.py, import_programs), once every hash is checked:
+    the admin's. Restoring a whole rrotor is the boot restore's (rrotord/backups.py). An audit event
+    `bundle.import`."""
+    admin_only(s, "An import")
+    said = await asyncio.to_thread(bundles.import_programs, path, s.programs)
+    noted(s, "bundle.import", added=len(said["added"]), held=len(said["held"]))
+    return said
 
 
 def _may_test(s: Services, name: str, version: int) -> None:
