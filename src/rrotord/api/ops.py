@@ -948,6 +948,12 @@ async def loop_cancel(s: Services, loop_id: str) -> dict[str, Any]:
     return await s.runner.loop_cancel(loop_id)
 
 
+def contract_check(s: Services, data: dict[str, Any]) -> dict[str, Any]:
+    """Whether what one function answers is what another takes (docs/specs/chn-completion.md, 2): `{from, to,
+    compatible, missing, mismatched}`, from the two functions' `outputs` and `inputs` at their active versions."""
+    return s.runner.contract_check(text_of(data, "from"), text_of(data, "to"))
+
+
 def _loop_owned(s: Services, loop_id: str) -> None:
     try:
         owned(s, loop_id)

@@ -119,6 +119,16 @@ class Retry(BaseModel):
         return seconds_of(self.backoff) * float(2 ** (attempt - 1))
 
 
+class Conditions(BaseModel):
+    """What must hold of a function's inputs (`pre`) or of its inputs and outputs (`post`): variables and rules in
+    the language of the rules (rrotord/reason.py), each variable bound from the top-level field of the same name
+    (`pre`), or `in_<field>` and `out_<field>` (`post`). Checked by proof when the function is called or ends."""
+
+    model_config = ConfigDict(extra="forbid")
+    vars: dict[Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")], Any] = Field(max_length=50)
+    rules: list[Annotated[str, Field(min_length=1, max_length=1000)]] = Field(min_length=1, max_length=50)
+
+
 class Recurs(BaseModel):
     """A declared loop (`recurs`, docs/specs/chn-completion.md, 1): the function may run itself again with new inputs
     (ctx.recur), as a new run once this one ends `done`, at most `max` iterations in all, within `seconds` of the
@@ -172,6 +182,10 @@ class Function(BaseModel):
     on: list[Trigger] = Field([], max_length=50)
     retry: Retry | None = None  # a triggered run that failed, run again: at most `max` times, `backoff` doubling
     recurs: Recurs | None = None  # a loop it may run as (ctx.recur); none: it never runs itself again
+    # what must hold of its inputs before a run (`pre`) and of its inputs and outputs after one ends done (`post`),
+    # proved by rrotor (rrotord/contracts.py): a call that breaks `pre` is refused, a run that breaks `post` fails
+    pre: Conditions | None = None
+    post: Conditions | None = None
 
     @field_validator("calls")
     @classmethod
@@ -223,6 +237,15 @@ def dataset_kind(name: str) -> tuple[str, str]:
     return kind, found[kind] if kind in ("duck", "file", "sqlite") else ""
 
 
+class Cost(BaseModel):
+    """What one run of a program is expected to cost (`contract.cost`): said, kept in the graph and among the facts
+    the rules read (`expected_seconds`, `expected_tokens`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    seconds: float | None = Field(None, ge=0)
+    tokens: int | None = Field(None, ge=0)
+
+
 class Contract(BaseModel):
     """What a program is and what it reads and makes (`contract`, docs/reference/manifest.md)."""
 
@@ -233,6 +256,9 @@ class Contract(BaseModel):
     produces: list[DatasetId] = Field([], max_length=50)
     side_effects: Literal["none", "internal", "external"] | None = None
     idempotent: bool | None = None
+    # whether the same inputs always give the same outputs (no model, no clock, no outside call that varies)
+    deterministic: bool | None = None
+    cost: Cost | None = None  # what one run is expected to cost: its seconds and inference tokens
 
     @field_validator("classifications", "consumes", "produces")
     @classmethod

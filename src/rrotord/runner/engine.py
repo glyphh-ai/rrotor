@@ -57,6 +57,7 @@ import dataclasses
 import datetime as dt
 import json
 import logging
+import re
 import shutil
 import time
 from collections.abc import Awaitable, Callable, Iterator
@@ -68,7 +69,7 @@ from opentelemetry.trace import Span
 
 from rrotor.ctx import RunState, cli_step
 from rrotord import ada as adas
-from rrotord import clis
+from rrotord import clis, contracts
 from rrotord import duck as ducks
 from rrotord import history as histories
 from rrotord import log as logs
@@ -81,7 +82,7 @@ from rrotord.graph import WRITES, Graph
 from rrotord.guard import Guard
 from rrotord.inference import Inference, Meter, total
 from rrotord.lineage import Chains, Loops, Once
-from rrotord.manifest import OWN_ADDRESS, Manifest, check_inputs
+from rrotord.manifest import CALLEE, OWN_ADDRESS, Manifest, check_inputs
 from rrotord.otel import Telemetry
 from rrotord.parts import KNOWN, Parts
 from rrotord.policy import Principal
@@ -359,6 +360,10 @@ class Runner:
         if fn is None:
             raise NotFound(f"{program} has no function {function}.", code="E_FUNCTION_MISSING")
         check_inputs(fn, inputs)
+        refused = contracts.before(fn.pre, inputs)
+        if refused is not None:
+            why = "; ".join(refused.get("rules") or [refused.get("reason", "")]).rstrip(".")
+            raise BadRequest(f"{program}.{function}'s pre is broken: {why}.", code="E_PRECONDITION", **refused)
         given = self._given(found, folders)
         run = Run(
             run_id or new_id(self.node()), program, found.version, found.commit_sha, function, inputs, caller, origin
@@ -958,6 +963,8 @@ class Runner:
             return self.program_once(run, ask["once"])
         if isinstance(ask.get("recur"), dict):  # ctx.recur: the next iteration of a declared loop
             return self.program_recur(run, ask["recur"])
+        if isinstance(ask.get("contract"), dict):  # ctx.contract_check, a read
+            return self.program_contract(run, ask["contract"])
         if run.trial:
             step = CALL if isinstance(ask.get("call"), dict) else PROPOSE if "propose" in ask else CLI
             return failed(step, "E_TRIAL", "A test of a version runs no CLI, agent or other program, nor proposes.")
@@ -1392,6 +1399,49 @@ class Runner:
         self.records.log(run.id, {"event": "propose", "program": name, **said})
         return {"status": "done", "data": said}
 
+    # contracts (docs/specs/chn-completion.md, 2)
+
+    def function_of(self, named: Any, version: int | None = None) -> tuple[Version, Any]:
+        """A function by its `<program>.<function>`, at the program's active version (or `version`)."""
+        if not isinstance(named, str) or not re.match(CALLEE, named):
+            raise BadRequest(f"{named!r} is not <program>.<function>.", code="E_CONTRACT")
+        program, function = named.split(".")
+        found = self.programs.get(program, version)
+        fn = found.manifest.functions.get(function)
+        if fn is None:
+            raise NotFound(f"{program} has no function {function}.", code="E_FUNCTION_MISSING")
+        return found, fn
+
+    def contract_check(self, first: Any, second: Any) -> dict[str, Any]:
+        """Whether what `first` answers is what `second` takes, both `<program>.<function>` (rrotord/contracts.py,
+        compatible): `{from, to, compatible, missing, mismatched}`."""
+        (_, a), (_, b) = self.function_of(first), self.function_of(second)
+        return {"from": first, "to": second, **contracts.compatible(a.outputs, b.inputs)}
+
+    def program_contract(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.contract_check: whether one function's outputs are another's inputs, each its own or one
+        it may call (E_CALL_DENIED otherwise: what it may not call, it does not read the contract of)."""
+        first, second = ask.get("from"), ask.get("to")
+        try:
+            for named in (first, second):
+                if named != f"{run.program}.{run.function}" and not self.may_call(run, str(named)):
+                    raise Forbidden(f"{run.program} may not call {named}.", code="E_CALL_DENIED")
+            return {"status": "done", "data": self.contract_check(first, second)}
+        except RrotorError as err:
+            return failed("contract", err.code, err.message)
+
+    def may_call(self, run: Run, named: str) -> bool:
+        """Whether a run's function names `named` among its calls and the access plan grants it."""
+        try:
+            fn = self.programs.get(run.program, run.version).manifest.functions[run.function]
+            if named not in fn.calls or self.guard is None:
+                return False
+            program, function = named.split(".")
+            self.guard.access.require_call(self._who(run), program, function)  # a check: no audit event
+        except (RrotorError, KeyError, ValueError):
+            return False
+        return True
+
     async def program_history(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
         """A program's ctx.history (rrotord/history.py): the runs of every program here (`runs`), or their counts
         and the calls between them (`counts`), never inputs, results or state. Its manifest must say `"history":
@@ -1609,6 +1659,7 @@ class Runner:
         spent = self.budget_spent.pop(run.id, None)
         if spent is not None:  # a budget refused it: whatever the CLI made of the refusal
             result = failed(run.function, BUDGET, spent)
+        result = self._contracted(run, result)
         result = await self._judged(run, result)
         run.status, run.result, run.pending, run.ended_at, run.waiting_since = (
             result["status"],
@@ -1640,6 +1691,29 @@ class Runner:
         if run.loop is not None and used:
             self.loops.add_tokens(str(run.loop["id"]), used)
 
+    def _contracted(self, run: Run, result: dict[str, Any]) -> dict[str, Any]:
+        """A done run's Result held to its function's contract (rrotord/contracts.py): data its `outputs` refuses
+        ends it `failed` (E_OUTPUT), inputs and outputs that break its `post` too (E_POSTCONDITION). A CLI's run, or
+        a version gone meanwhile, is held to nothing."""
+        if result["status"] != "done":
+            return result
+        try:
+            fn = self.programs.get(run.program, run.version).manifest.functions[run.function]
+        except (RrotorError, KeyError):
+            return result
+        data = result.get("data")
+        wrong = contracts.output_error(fn.outputs, data)
+        if wrong is not None:
+            self.records.log(run.id, {"event": "outputs refused", "reason": wrong})
+            return failed(run.function, "E_OUTPUT", f"{run.program}.{run.function}'s outputs: {wrong}")
+        broken = contracts.after(fn.post, run.inputs, data)
+        if broken is None:
+            return result
+        self.records.log(run.id, {"event": "post broken", **broken})
+        why = "; ".join(broken.get("rules") or [broken.get("reason", "")]).rstrip(".")
+        ended = failed(run.function, "E_POSTCONDITION", f"{run.program}.{run.function}'s post is broken: {why}.")
+        return {**ended, "data": {**ended["data"], **broken}}
+
     def _count(self, run: Run, what: str, many: int = 1) -> None:
         counts = self.asked.setdefault(run.id, {})
         counts[what] = counts.get(what, 0) + many
@@ -1659,6 +1733,7 @@ class Runner:
             limit, named = self._seconds(run, found), len(manifest.clis)
             access = (manifest.graph, manifest.ada_access, manifest.duck)
             facts = observed(result["status"], run.seconds, limit, access, named, asked, lines)
+            facts |= contracts.facts(manifest.contract)
             verdict = await asyncio.to_thread(self.rules.judge, run.program, facts)
         except Exception:
             log.exception("a run's rules were not checked", extra=about(run))

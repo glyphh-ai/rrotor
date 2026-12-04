@@ -52,6 +52,15 @@ FACTS: dict[str, str] = {
     "connections_called": "the tools of its connections it called (ctx.connection), refused calls too",
     "inference_tokens": "the inference tokens the keyed hosts answered it, read and written (rrotord/inference.py)",
 }
+# What the program's contract says of it (rrotord/contracts.py, facts), beside what rrotor observed: each only when
+# the contract says it, so a rule over one binds the runs of programs that say it
+CONTRACT_FACTS: dict[str, str] = {
+    "deterministic": "its contract's deterministic: the same inputs always give the same outputs",
+    "idempotent": "its contract's idempotent",
+    "side_effects_external": "whether its contract's side_effects is external",
+    "expected_seconds": "its contract's cost.seconds: the seconds one run is expected to take",
+    "expected_tokens": "its contract's cost.tokens: the inference tokens one run is expected to spend",
+}
 BUILTIN: dict[str, Any] = {
     "vars": {
         "status": ["done", "failed"],
@@ -78,6 +87,11 @@ BUILTIN: dict[str, Any] = {
         "cli_calls": "int",
         "connections_called": "int",
         "inference_tokens": "int",
+        "deterministic": "bool",
+        "idempotent": "bool",
+        "side_effects_external": "bool",
+        "expected_seconds": "real",
+        "expected_tokens": "int",
     },
     "rules": [
         f"seconds <= limit_seconds + {SLACK}",

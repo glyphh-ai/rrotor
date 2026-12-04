@@ -34,6 +34,7 @@ ctx.history                   # every program's runs, read ("history": "read"): 
 ctx.propose(name, files, *, note=None)         # a version of a program proposed to the admin ("propose": true): {request, version, state, screening}
 ctx.recur(inputs)             # the next iteration of the loop this function declares ("recurs"): {loop, iteration} (loops)
 ctx.once(key, fn)             # fn() at most once in this run's lineage (its loop, else its chain): its kept answer after (loops)
+ctx.contract_check(a, b)      # whether a's outputs are b's inputs, each its own function or one it may call (manifest, contract)
 ctx.loop                      # this iteration's {id, iteration, started, max, seconds, tokens}, else None (loops)
 ctx.initiator                 # who or what started the work this run is part of: {type, id, via}, read only (loops)
 ctx.graph                     # the rrotor's graph ("graph": "read" or "write"): rows, upsert, search, node, … (the graph)
@@ -100,6 +101,10 @@ Ada with `ctx.ada`, not with the SDK: the sandbox has no route to a local rrotor
   `E_RECUR_UNDECLARED`, `E_RECUR_LIMIT`, `E_LOOP_CANCELLED`, `E_INPUTS`, `E_ONCE`, `E_TRIAL`. In the harness,
   `Harness(..., recurs=N, loop={...}, initiator={...})` keeps each next iteration asked in `h.recurred` (never run)
   and the once keys in `h.once`.
+- **`ctx.contract_check(a, b)`** rides the `cli` request (with `contract`): `{from, to, compatible, missing,
+  mismatched}` for two functions, each this run's own or one its `calls` names and the access plan grants. A refusal
+  raises `ComposeError`: `E_CALL_DENIED`, `E_CONTRACT`, `E_PROGRAM_MISSING`, `E_FUNCTION_MISSING`. In the harness,
+  `Harness(..., contracts={("a.f", "b.g"): {...}})` says what each pair answers; one not named is `E_CALL_DENIED`.
 - **A triggered function** ([triggers](../concepts/runs.md#triggers)) is called with `inputs = {"event": {id, kind,
   subject, ...}}` and `ctx.caller == "trigger"`.
 - **Approved learning:** under `"ada": {"access": "write", "learn": "approved"}`, `ctx.ada.grade(...,

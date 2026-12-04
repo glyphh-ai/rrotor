@@ -9,6 +9,7 @@ from rrotord.runner.record import Run
 from tests.daemon.api.conftest import Api
 from tests.daemon.api.test_mcp import tool
 from tests.daemon.api.test_routes import send
+from tests.fakes import install, manifest
 
 LOOP = "00000000-0000-0000-0000-0000000000aa"
 
@@ -33,3 +34,13 @@ async def test_a_loop_is_read_and_cancelled_over_rest_and_mcp(api):
     assert said["structuredContent"]["cancelled"] is True
     status, body = await send(api, "GET", "/v1/loops/00000000-0000-0000-0000-0000000000bb")
     assert (status, body["error"]["code"]) == (404, "E_LOOP_MISSING")
+
+
+async def test_a_contract_is_checked_over_rest_and_mcp(api):
+    install(api.services.programs, manifest("a", functions={"start": {"outputs": {"type": "object"}}}), "")
+    status, body = await send(api, "POST", "/v1/contracts/check", json={"from": "a.start", "to": "a.start"})
+    assert (status, body["compatible"]) == (200, True)
+    said: dict[str, Any] = await tool(api, "contract_check", **{"from": "a.start", "to": "a.start"})
+    assert said["structuredContent"]["compatible"] is True
+    status, body = await send(api, "POST", "/v1/contracts/check", json={"from": "a.start"})
+    assert status == 400

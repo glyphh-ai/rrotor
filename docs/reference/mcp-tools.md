@@ -23,6 +23,7 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 | `program_cancel` `{run_id}` | Stops a run |
 | `loop_status` `{loop}` | A declared loop: its program, function, running iteration, tokens, whether cancelled ([loops](../concepts/loops.md)) |
 | `loop_cancel` `{loop}` | Cancels a loop: its running iteration and every one after it |
+| `contract_check` `{from, to}` | `POST /v1/contracts/check`: whether one function's `outputs` are another's `inputs`, `{compatible, missing, mismatched}` ([contract](manifest.md#contract)) |
 | `run_status`, `run_log` `{run_id}` | A run's status and last `Result`; its log lines |
 | `approvals` | The runs waiting for the person's approval |
 | `audit_query` `{since?, until?, kind?, program?, run_id?, limit?}` | `GET /v1/audit` |

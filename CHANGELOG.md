@@ -23,6 +23,12 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 - **`initiator`** ([loops](docs/concepts/loops.md#who-started-it-initiator)): who or what started the root of the
   work a run is part of, copied unchanged to every child, iteration and triggered run, and on `run_status`, every
   audit event and log line of a run, `ctx.history` rows and `ctx.initiator`.
+- **Contracts enforced** ([manifest](docs/reference/manifest.md#pre-and-post)): a done run's data its function's
+  `outputs` refuses ends it `failed` (`E_OUTPUT`); a function's `pre` and `post` conditions, proved by Z3, refuse a
+  call (`E_PRECONDITION`) or fail a run (`E_POSTCONDITION`); a contract's `deterministic` and `cost`, and its
+  `side_effects`, `idempotent`, `deterministic` and `cost` among the facts a run's rules read; `contract_check`
+  (MCP), `POST /v1/contracts/check` and `ctx.contract_check(a, b)` for whether one function's outputs are another's
+  inputs.
 - **The CHN completion spec** ([docs/specs/chn-completion.md](docs/specs/chn-completion.md)).
 
 - **The app at the root** ([apps](docs/concepts/apps.md#the-app-at-the-root)): the admin sets one app a rrotor serves
