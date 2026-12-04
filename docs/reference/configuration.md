@@ -31,6 +31,7 @@ is required, or malformed, stops it at start with `E_CONFIG`, naming the variabl
 | `RROTOR_PLATFORM_ORIGIN` | none | The one web origin whose pages may read this rrotor from a browser (`GET /v1/folders`, `/v1/work`) |
 | `RROTOR_TICKET_PUBLIC_KEYS` | none | The Ed25519 public keys a work ticket may be signed with, comma-separated base64 ([the work routes](work-api.md)) |
 | `RROTOR_RELEASE_PUBLIC_KEY` | none | The key a part's signature is checked with ([parts](../concepts/parts.md)) |
+| `RROTOR_WELCOME` | `on` | `on`: a browser at the root is shown the welcome page (this rrotor's MCP address, to copy) while no app is set there. `off`: the root is as any path nothing is served at ([apps](../concepts/apps.md#the-app-at-the-root)) |
 | `RROTOR_CONNECTIONS_PRIVATE` | `off` | `on`: a program's MCP connections may reach private addresses (a server inside your network). Off, public ones only ([connections](../concepts/connections.md)) |
 
 ## The licence (optional)

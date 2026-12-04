@@ -62,8 +62,8 @@ async def test_the_admin_sets_the_app_served_at_the_root(local: Api):
         local, "POST", "/v1/apps", json=publish_body(files=files, functions=functions, program=ROWS)
     )
     assert status == 201, made
-    res = await local.client.get("/", headers=local.auth())  # none set: nothing at the root
-    assert res.status == 404 and (await res.json())["error"]["code"] == "E_NOT_FOUND"
+    res = await local.client.get("/", headers=local.auth())  # none set: the welcome page (tests/.../test_welcome.py)
+    assert res.status == 200 and "http://127.0.0.1:7777/mcp" in await res.text()
     assert (await local.client.get("/a.css")).status == 401  # nor its files: as any path, the token asked for
     status, body = await send(local, "PUT", "/v1/apps/default", json={"name": "board"})
     assert (status, body) == (200, {"default": "board", "url": "http://127.0.0.1:7777/"})
@@ -90,7 +90,7 @@ async def test_the_admin_sets_the_app_served_at_the_root(local: Api):
         assert (status, body["error"]["code"]) == (404, "E_APP_MISSING"), name
     status, body = await send(local, "PUT", "/v1/apps/default", json={"name": None})
     assert (status, body) == (200, {"default": None, "url": None})
-    assert (await local.client.get("/", headers=local.auth())).status == 404
+    assert "Connect Claude" in await (await local.client.get("/", headers=local.auth())).text()
     _, done = await rpc(local, "tools/call", {"name": "app_default", "arguments": {"name": "board"}})
     assert done["result"]["structuredContent"]["default"] == "board"
     assert apps.default_app(local.services.config.data) == "board"

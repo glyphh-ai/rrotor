@@ -14,6 +14,9 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 - **The app at the root** ([apps](docs/concepts/apps.md#the-app-at-the-root)): the admin sets one app a rrotor serves
   at its address alone (`PUT /v1/apps/default`, MCP `app_default`), with its calls, stream and files beside it.
+- **The welcome page** ([apps](docs/concepts/apps.md#the-app-at-the-root)): with no app at the root, a browser there
+  is shown rrotor's logo and this rrotor's MCP address with a copy button, open to anyone; `RROTOR_WELCOME=off`
+  turns it off, and an app set at the root replaces it.
 - **Public apps** ([apps](docs/concepts/apps.md#public-apps)): `app.public` opens an approved app to visitors nobody
   signed in; they call only `app.public_functions`, never answer a run, and each address is held to
   `RROTOR_PUBLIC_CALLS_PER_MINUTE` (30).

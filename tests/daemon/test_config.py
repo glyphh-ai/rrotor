@@ -124,6 +124,10 @@ def test_the_licence_keys_and_private_connections_are_read_from_the_environment(
     assert c.licence == (("RROTOR_LICENCE", "c.d"), ("GLYPHH_LICENSE_KEY", "a.b")) and "a.b" not in repr(c)
     assert config.load(SELF | {"RROTOR_LICENCE": "  "}).licence == () and not config.load(SELF).connections_private
     assert config.load(SELF | {"RROTOR_CONNECTIONS_PRIVATE": "on"}).connections_private
+    assert config.load(SELF).welcome and config.load(SELF | {"RROTOR_WELCOME": " "}).welcome  # on unless said off
+    assert not config.load(SELF | {"RROTOR_WELCOME": "OFF"}).welcome
+    with pytest.raises(RrotorError, match="RROTOR_WELCOME is on or off"):
+        config.load(SELF | {"RROTOR_WELCOME": "maybe"})
 
 
 def test_the_node_id_is_rrotor_node_id_or_the_hostname_made_one(monkeypatch):

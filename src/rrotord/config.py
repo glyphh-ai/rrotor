@@ -140,6 +140,9 @@ class Config:
     # RROTOR_CONNECTIONS_PRIVATE: on, a connection's MCP server may be at a private address (an org's own network);
     # off, the default, only public addresses are called, as the sandbox's egress allows (rrotord/connections.py)
     connections_private: bool = False
+    # RROTOR_WELCOME: on, the default, a browser at the root (`/`) is shown the welcome page (this rrotor's MCP
+    # address, rrotord/api/welcome.py) while no app is set there; off, the root is as any path nothing is served at
+    welcome: bool = True
 
     @property
     def public(self) -> bool:
@@ -487,5 +490,6 @@ def load(env: Mapping[str, str] | None = None) -> Config:
             (name, env[name].strip()) for name in ("RROTOR_LICENCE", "GLYPHH_LICENSE_KEY") if env.get(name, "").strip()
         ),
         connections_private=on_off(env, "RROTOR_CONNECTIONS_PRIVATE"),
+        welcome=on_off(env, "RROTOR_WELCOME", "on"),
         **cluster(env, mode, node_id, port),  # type: ignore[arg-type]
     )
