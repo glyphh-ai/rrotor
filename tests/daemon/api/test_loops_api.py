@@ -1,0 +1,35 @@
+"""Loops over REST and MCP (docs/specs/chn-completion.md, 1): a loop read and cancelled by its first run's owner or
+the admin; another's is E_LOOP_MISSING, as one that is not here."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from rrotord.runner.record import Run
+from tests.daemon.api.conftest import Api
+from tests.daemon.api.test_mcp import tool
+from tests.daemon.api.test_routes import send
+
+LOOP = "00000000-0000-0000-0000-0000000000aa"
+
+
+def begun(api: Api, owner: str | None = None) -> None:
+    runner = api.services.runner
+    run = Run(LOOP, "counter", 1, "a" * 40, "start", {}, "claude", "local")
+    run.status, run.owner = "done", owner
+    runner.records.save(run)
+    runner.loops.put(LOOP, {"program": "counter", "function": "start", "current": LOOP, "tokens": 0})
+
+
+async def test_a_loop_is_read_and_cancelled_over_rest_and_mcp(api):
+    begun(api)
+    status, body = await send(api, "GET", f"/v1/loops/{LOOP}")
+    assert (status, body["program"], body["cancelled"]) == (200, "counter", False)
+    status, body = await send(api, "POST", f"/v1/loops/{LOOP}/cancel")
+    assert (status, body) == (200, {"loop": LOOP, "cancelled": True, "run_id": None})
+    said: dict[str, Any] = await tool(api, "loop_status", loop=LOOP)
+    assert said["structuredContent"]["cancelled"] is True
+    said = await tool(api, "loop_cancel", loop=LOOP)
+    assert said["structuredContent"]["cancelled"] is True
+    status, body = await send(api, "GET", "/v1/loops/00000000-0000-0000-0000-0000000000bb")
+    assert (status, body["error"]["code"]) == (404, "E_LOOP_MISSING")

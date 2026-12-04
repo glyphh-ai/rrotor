@@ -32,6 +32,10 @@ ctx.agent(name, approve=False) -> Agent        # a session with a CLI that is an
 ctx.call(program, function, inputs=None, *, key=None)   # another program's function, a child run: its data (calls)
 ctx.history                   # every program's runs, read ("history": "read"): runs(program=None, function=None, limit=50), counts(since=None) (history)
 ctx.propose(name, files, *, note=None)         # a version of a program proposed to the admin ("propose": true): {request, version, state, screening}
+ctx.recur(inputs)             # the next iteration of the loop this function declares ("recurs"): {loop, iteration} (loops)
+ctx.once(key, fn)             # fn() at most once in this run's lineage (its loop, else its chain): its kept answer after (loops)
+ctx.loop                      # this iteration's {id, iteration, started, max, seconds, tokens}, else None (loops)
+ctx.initiator                 # who or what started the work this run is part of: {type, id, via}, read only (loops)
 ctx.graph                     # the rrotor's graph ("graph": "read" or "write"): rows, upsert, search, node, … (the graph)
 ctx.ada                       # the rrotor's Ada models ("ada": "read" or "write"): decide, record, models, … (Ada models)
 ctx.duck                      # its own DuckDB database ("duck": "read" or "write"): query, execute, load, tables, file, data, publish, watermark (DuckDB)
@@ -90,6 +94,12 @@ Ada with `ctx.ada`, not with the SDK: the sandbox has no route to a local rrotor
   `propose`) and is a checkpoint: the same files and note answer what they did. A refusal raises `ProposeError` with
   its `code`: `E_PROPOSE_UNDECLARED`, `E_PROPOSE`, `E_DEPLOY`, `E_BLOCKED`, `E_OWNER`, `E_RULES_PROPOSAL`,
   `E_REVIEW_QUEUE`, `E_TRIAL`.
+- **`ctx.recur` and `ctx.once`** ([loops](../concepts/loops.md)) ride the `cli` request (with `recur` and `once`).
+  `ctx.recur` asks for the next iteration of the loop the function declares, started once this run ends `done`.
+  `ctx.once` answers what a key answered before in the run's lineage. A refusal raises `LoopError` with its `code`:
+  `E_RECUR_UNDECLARED`, `E_RECUR_LIMIT`, `E_LOOP_CANCELLED`, `E_INPUTS`, `E_ONCE`, `E_TRIAL`. In the harness,
+  `Harness(..., recurs=N, loop={...}, initiator={...})` keeps each next iteration asked in `h.recurred` (never run)
+  and the once keys in `h.once`.
 - **A triggered function** ([triggers](../concepts/runs.md#triggers)) is called with `inputs = {"event": {id, kind,
   subject, ...}}` and `ctx.caller == "trigger"`.
 - **Approved learning:** under `"ada": {"access": "write", "learn": "approved"}`, `ctx.ada.grade(...,

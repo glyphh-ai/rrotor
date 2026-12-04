@@ -49,7 +49,8 @@ None is needed: everything that runs is free ([the licence](../concepts/licence.
 |---|---|---|
 | `RROTOR_UNATTENDED_CLEARANCE` | `1` | The clearance, 0 to 1, a run nobody called reads with: a schedule's, a trigger's ([access control](../concepts/access-control.md#classification-and-clearance)). A triggered run never reads with more than the run that caused its event |
 | `RROTOR_CALL_DEPTH` | `4` | How deep a chain of calls and triggered runs goes (`E_CALL_DEPTH`) ([calls](../concepts/runs.md#calls)) |
-| `RROTOR_CALL_RUNS`, `RROTOR_CALL_SECONDS` | `32`, `900` | A chain's budget: the child runs it may open, and the seconds from its first run (`E_BUDGET`) |
+| `RROTOR_CALL_RUNS`, `RROTOR_CALL_SECONDS` | `32`, `900` | A chain's budget: the child runs it may open, and the seconds from its first run (`E_BUDGET`); kept on `/data/chains/` |
+| `RROTOR_CHAIN_TOKENS` | none | The inference tokens one chain's runs may spend together (`E_BUDGET`; [loops](../concepts/loops.md#chain-budgets)) |
 | `RROTOR_INFERENCE_DAILY_TOKENS`, `RROTOR_INFERENCE_PERSON_DAILY_TOKENS`, `RROTOR_INFERENCE_RUN_TOKENS` | unset | The inference tokens the keyed hosts may answer a day, one person's day and one run; once one is spent, the next request is refused 429 and the run fails `E_INFERENCE_BUDGET` ([inference](../concepts/inference.md)) |
 | `RROTOR_TRIGGER_CONCURRENCY` | `4` | Triggered runs at once; the others wait in the queue ([triggers](../concepts/runs.md#triggers)) |
 | `RROTOR_TRIGGER_QUEUE` | `10000` | The events waiting past which a hook is refused 503 `E_QUEUE_FULL` (rrotor's own events are always kept) |

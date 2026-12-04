@@ -178,6 +178,34 @@ class ProposeError(ProgramError):
         self.code = code
 
 
+class LoopError(ProgramError):
+    """`ctx.recur` or `ctx.once` refused: a function that declares no loop (E_RECUR_UNDECLARED), a loop past its
+    iterations, seconds or tokens (E_RECUR_LIMIT) or cancelled (E_LOOP_CANCELLED), inputs its function refuses
+    (E_INPUTS), a once key refused (E_ONCE), or a test of a version (E_TRIAL)."""
+
+    def __init__(self, message: str, code: str = "E_RECUR") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class ComposeError(ProgramError):
+    """`ctx.find` or `ctx.contract_check` refused: what it asked for is not well formed (E_FIND, E_CONTRACT), or a
+    function it names is not on this rrotor (E_PROGRAM_MISSING, E_FUNCTION_MISSING)."""
+
+    def __init__(self, message: str, code: str = "E_FIND") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class GradeError(ProgramError):
+    """`ctx.grade` refused: a manifest that does not say `"grades": true` (E_GRADES_UNDECLARED), no such run
+    (E_RUN_MISSING), a score outside 0 to 1 (E_GRADE), or a test of a version (E_TRIAL)."""
+
+    def __init__(self, message: str, code: str = "E_GRADE") -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class ConnectionsError(ProgramError):
     """`ctx.connection` refused or failed: a connection the manifest does not name (E_CONNECTION_UNDECLARED), a tool
     outside its scope (E_CONNECTION_TOOL), a Glyphh-managed one on a rrotor with no licence (E_LICENSE_REQUIRED), or

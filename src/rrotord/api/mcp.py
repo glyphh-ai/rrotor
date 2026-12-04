@@ -137,6 +137,14 @@ async def run_status(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.run_status(s, ops.run_id_of(args))
 
 
+async def loop_status(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return ops.loop_status(s, ops.text_of(args, "loop"))
+
+
+async def loop_cancel(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.loop_cancel(s, ops.text_of(args, "loop"))
+
+
 async def run_log(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.run_log(s, ops.run_id_of(args))
 
@@ -1008,6 +1016,20 @@ TOOLS: tuple[Tool, ...] = (
     Tool("program_cancel", "Stop a run; its end runs.", RUN, program_cancel),
     Tool("run_status", "A run's status, timing and last Result.", RUN, run_status, True),
     Tool("run_log", "A run's log lines.", RUN, run_log, True),
+    Tool(
+        "loop_status",
+        "A declared loop (a function's recurs, ctx.recur): its program, function, running iteration (current), the "
+        "inference tokens its iterations spent and whether it was cancelled. loop is its first run's id.",
+        _obj({"loop": {"type": "string"}}, ["loop"]),
+        loop_status,
+        True,
+    ),
+    Tool(
+        "loop_cancel",
+        "Cancel a declared loop: its running iteration and every one after it.",
+        _obj({"loop": {"type": "string"}}, ["loop"]),
+        loop_cancel,
+    ),
     Tool(
         "approvals",
         "The runs waiting for the person's approval: run, program, step, prompt.",

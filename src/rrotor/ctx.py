@@ -20,6 +20,7 @@ from rrotor.errors import (
     CallError,
     CliError,
     DatabaseUndeclared,
+    LoopError,
     NotJson,
     ProposeError,
     SecretMissing,
@@ -244,7 +245,13 @@ class Ctx:
         duck: Duck | None = None,
         catalog: Catalog | None = None,
         connections: Connections | None = None,
+        initiator: Mapping[str, Any] | None = None,
+        loop: Mapping[str, Any] | None = None,
     ) -> None:
+        # who or what started the work this run is part of ({type, id, via}), read only: rrotor sets it, never a run
+        self.initiator: dict[str, Any] | None = dict(initiator) if initiator is not None else None
+        # the loop this run is an iteration of ({id, iteration, ...}: `recurs`, ctx.recur); None: it is in none
+        self.loop: dict[str, Any] | None = dict(loop) if loop is not None else None
         # the outside tool servers rrotor reaches for the program (rrotor/connection.py): none unless it names some
         self.connections: Connections = connections or Connections()
         self.data, self.home, self.clearance, self.caller = data, home, clearance, caller
@@ -404,6 +411,39 @@ class Ctx:
         raise ProposeError(
             f"A proposal of {name}: {failed.get('reason') or 'refused'}", str(failed.get("code") or "E_PROPOSE")
         )
+
+    def recur(self, inputs: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """The next iteration of the loop this function declares (`"recurs": {"max": N, ...}` in glyphh.json; docs/
+        specs/chn-completion.md, 1): the same function run again with `inputs`, a new run once this one ends
+        `done` (never if it fails), never a call inside this one. Answers `{loop, iteration}`, the next one's; the
+        last ask in a run is the one that goes. A function that declares no loop, a loop past its iterations, seconds
+        or tokens, or one cancelled raises `LoopError` with its code. `ctx.loop` is this iteration's
+        `{id, iteration, ...}` (None in a run that is no loop's yet)."""
+        given = _json_value(dict(inputs or {}), "A next iteration's inputs")
+        answer = self._request({"recur": {"inputs": given}})
+        data = answer.get("data")
+        if answer.get("status") == "done" and isinstance(data, dict):
+            return dict(data)
+        failed: dict[str, Any] = data if isinstance(data, dict) else {}
+        raise LoopError(str(failed.get("reason") or "refused"), str(failed.get("code") or "E_RECUR"))
+
+    def once(self, key: str, fn: Callable[[], Any]) -> Any:
+        """`fn()` at most once in this run's lineage (its loop, else its chain of calls): what it answered the first
+        time, kept by rrotor, is answered again to any run of the same lineage that reaches the same `key` (a next
+        iteration, a resumed run, a child), so a side effect is not done twice. The answer must be JSON."""
+        asked = self._request({"once": {"key": str(key)}})
+        data = asked.get("data")
+        if asked.get("status") != "done" or not isinstance(data, dict):
+            failed: dict[str, Any] = data if isinstance(data, dict) else {}
+            raise LoopError(str(failed.get("reason") or "refused"), str(failed.get("code") or "E_ONCE"))
+        if data.get("held"):
+            return data.get("value")
+        value = _json_value(fn(), "A once answer")
+        kept = self._request({"once": {"key": str(key), "value": value}})
+        if kept.get("status") != "done":
+            said: dict[str, Any] = kept["data"] if isinstance(kept.get("data"), dict) else {}
+            raise LoopError(str(said.get("reason") or "refused"), str(said.get("code") or "E_ONCE"))
+        return value
 
     def log(self, message: str, **detail: Any) -> None:
         self._sink("log", {"message": str(message), "detail": _json_value(detail, "A log line's detail")})

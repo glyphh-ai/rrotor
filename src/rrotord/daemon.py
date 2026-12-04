@@ -180,6 +180,7 @@ class Daemon:
             call_depth=c.call_depth,
             call_runs=c.call_runs,
             call_seconds=float(c.call_seconds),
+            chain_tokens=c.chain_tokens,
         )
         # the inference the keyed hosts answer, metered at the proxy and held to the budgets (rrotord/inference.py)
         self.runner.inference = Inference(c.data, c.inference_daily, c.inference_person_daily, c.inference_run)

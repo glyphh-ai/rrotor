@@ -119,6 +119,7 @@ The glyphh SDK sends a key with every write.
 | `POST /v1/clis/{name}/login` | The CLI's sign-in, a run: `needs_input` with `data: {url, urls, code, output}` to open on the person's phone, then `…/continue` with the code the page shows (a device code: any answer once signed in): `done` with `{exit_code, signed_in, output}`; 400 `E_CLI_LOGIN` when its manifest has no `login` ([CLIs](../concepts/clis.md), signing in) |
 | `POST /v1/runs/{id}/continue` | `{answer}`: the next `Result` |
 | `POST /v1/runs/{id}/cancel` | Stops it; `end` runs; `cancelled` |
+| `GET /v1/loops/{id}`, `POST /v1/loops/{id}/cancel` | A declared loop, by its first run's id ([loops](../concepts/loops.md)): read; cancelled (its running iteration and every one after it). 404 `E_LOOP_MISSING` |
 | `GET /v1/runs/{id}` | Status, function, times, seconds, the last `Result` |
 | `GET /v1/runs/{id}/log` | The run's log lines |
 | `GET /v1/approvals` | Runs waiting for approval: run, program, step, prompt, when |

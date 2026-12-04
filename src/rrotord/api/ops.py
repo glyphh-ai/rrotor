@@ -935,6 +935,26 @@ async def cancel(s: Services, run_id: str) -> dict[str, Any]:
     return answer(await s.runner.cancel(run_id))
 
 
+def loop_status(s: Services, loop_id: str) -> dict[str, Any]:
+    """A loop (docs/specs/chn-completion.md, 1): its program, function, running iteration, tokens and whether it was
+    cancelled. Its first run's owner's, or the admin's: another's is E_LOOP_MISSING."""
+    _loop_owned(s, loop_id)
+    return s.runner.loop_view(loop_id)
+
+
+async def loop_cancel(s: Services, loop_id: str) -> dict[str, Any]:
+    """A loop cancelled: its running iteration and every one after it."""
+    _loop_owned(s, loop_id)
+    return await s.runner.loop_cancel(loop_id)
+
+
+def _loop_owned(s: Services, loop_id: str) -> None:
+    try:
+        owned(s, loop_id)
+    except NotFound:
+        raise NotFound("There is no such loop.", code="E_LOOP_MISSING") from None
+
+
 async def run_status(s: Services, run_id: str) -> dict[str, Any]:
     far, node = forward.elsewhere(s, run_id)
     if far:

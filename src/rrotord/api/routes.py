@@ -419,6 +419,12 @@ def setup(app: web.Application, s: Services) -> None:
     async def cancel(request: web.Request) -> web.Response:
         return web.json_response(await ops.cancel(s, request.match_info["run_id"]))
 
+    async def loop_status(request: web.Request) -> web.Response:
+        return web.json_response(ops.loop_status(s, request.match_info["loop"]))
+
+    async def loop_cancel(request: web.Request) -> web.Response:
+        return web.json_response(await ops.loop_cancel(s, request.match_info["loop"]))
+
     async def run_status(request: web.Request) -> web.Response:
         return web.json_response(await ops.run_status(s, request.match_info["run_id"]))
 
@@ -765,6 +771,8 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_post("/v1/runs/{run_id}/cancel", cancel)
     app.router.add_get("/v1/runs/{run_id}", run_status)
     app.router.add_get("/v1/runs/{run_id}/log", run_log)
+    app.router.add_get("/v1/loops/{loop}", loop_status)
+    app.router.add_post("/v1/loops/{loop}/cancel", loop_cancel)
     app.router.add_get("/v1/approvals", approvals)
     app.router.add_post("/v1/hooks/{program}/{function}", hook)
     app.router.add_get("/v1/dead", runs_dead)

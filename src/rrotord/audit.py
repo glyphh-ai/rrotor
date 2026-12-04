@@ -61,6 +61,41 @@ def current() -> Who:
     return WHO.get() or RROTOR
 
 
+def initiator_of(who: Who) -> dict[str, Any]:
+    """Who started the root of a piece of work, as a run's `initiator` names them (docs/specs/chn-completion.md, 10):
+    a person by their sign-in's subject, a runtime key by the start of its hash, an app's page by its pass, the link,
+    the local token, or rrotor's own work by how it came (`via`: schedule, trigger, review, ...)."""
+    actor = who.actor
+    kind = str(actor.get("type") or "rrotor")
+    if kind == "key":
+        return {"type": "key", "id": f"key:{str(actor.get('key_sha256') or '')[:12]}", "via": who.via}
+    if kind == "sign-in":
+        return {"type": "person", "id": str(actor.get("sub") or ""), "via": who.via}
+    if kind in ("link", "server"):
+        return {"type": "server", "id": "glyphh", "via": who.via}
+    if kind == "rrotor":
+        return {"type": "rrotor", "id": who.via or "rrotor", "via": who.via}
+    return {"type": kind, "id": str(actor.get("sub") or actor.get("pass") or kind), "via": who.via}
+
+
+INITIATOR: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar("rrotor_initiator", default=None)
+
+
+def initiator_now() -> dict[str, Any]:
+    """The initiator of the work in hand: the run being handled's (`initiating`), else who is acting now."""
+    return INITIATOR.get() or initiator_of(current())
+
+
+@contextlib.contextmanager
+def initiating(initiator: dict[str, Any] | None) -> Iterator[None]:
+    """The work inside the block is part of what `initiator` started: a run it starts carries the same."""
+    token = INITIATOR.set(initiator)
+    try:
+        yield
+    finally:
+        INITIATOR.reset(token)
+
+
 @contextlib.contextmanager
 def acting(who: Who) -> Iterator[None]:
     token = WHO.set(who)
