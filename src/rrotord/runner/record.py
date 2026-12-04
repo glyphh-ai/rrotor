@@ -50,6 +50,9 @@ class Run:
     by: str | None = None  # the run that called it (ctx.call) or whose event triggered it; None: a caller's
     # who asked for it (owner_of): only they, or the admin, read it, answer it or cancel it
     owner: str | None = None
+    # a test of a version (program_test, docs/concepts/reviews.md, testing a version): no secret, no network, no
+    # CLI, agent, call or connection, nothing written, nothing emitted and no trigger fired
+    trial: bool = False
 
     @property
     def final(self) -> bool:
@@ -70,6 +73,7 @@ class Run:
             "ended_at": self.ended_at,
             "seconds": round(self.seconds, 3),
             "result": self.result,
+            **({"trial": True} if self.trial else {}),
         }
 
 

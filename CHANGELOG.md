@@ -23,6 +23,10 @@ is named under **Migration** in its version, and the [release notes](docs/releas
   when publishing (its functions' `requirements.lock`).
 - **Dependencies wait for the admin** ([reviews](docs/concepts/reviews.md#dependencies)): a deploy that brings in a
   new or changed package, host, CLI, CLI install or page library waits, its request naming what comes in.
+- **Testing a version** ([reviews](docs/concepts/reviews.md#testing-a-version)): `POST /v1/programs/{name}/test`
+  (MCP `program_test`) runs any placed version, a waiting one too, held tight: no secret, no network, no CLI, agent,
+  call or connection, nothing written, nothing emitted, no trigger fired (`E_TRIAL`); the run says `trial`, audited
+  `run.test`.
 
 ### Security
 

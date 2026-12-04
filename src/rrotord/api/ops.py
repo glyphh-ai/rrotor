@@ -62,6 +62,7 @@ def answer(run: Run) -> dict[str, Any]:
         "step": result.get("step"),
         "prompt": result.get("prompt"),
         "seconds": round(run.seconds, 3),
+        **({"trial": True} if run.trial else {}),
     }
 
 
@@ -776,6 +777,37 @@ async def call(s: Services, data: dict[str, Any], caller: str = "claude", origin
         folders=data.get("folders"),
     )
     await forward.committed(s, term)
+    return answer(run)
+
+
+async def program_test(s: Services, name: str, data: dict[str, Any], caller: str = "claude") -> dict[str, Any]:
+    """A test of one version of a program, a placed one too (one waiting for review): a run held tight
+    (docs/concepts/reviews.md, testing a version): no secret, no network, no CLI, agent, call or connection, no folder,
+    the graph, Ada and DuckDB read at most, its files and data read-only, nothing emitted and no trigger fired. The
+    admin's, the program's owner's, or the contributor's whose request the version waits on (`E_OWNER` for anyone
+    else). An audit event `run.test`; the run says `trial`."""
+    function, inputs, version = data.get("function", "start"), data.get("inputs") or {}, data.get("version")
+    if (
+        not isinstance(function, str)
+        or not isinstance(inputs, dict)
+        or isinstance(version, bool)
+        or not isinstance(version, int)
+    ):
+        raise BadRequest("Send {version, function?, inputs?}.")
+    if forward.follower(s):
+        return await forward.relayed(s, "program_test", {"program": name, "data": data, "caller": caller})
+    found = s.programs.get(named(name), version)
+    if not admin(s):
+        held, by = reviews(s), reviewing.who(current().actor)
+        asked = {r["by"] for r in held.pending(name) if r.get("version") == found.version}
+        if held.owners.get(name) != by and by not in asked:
+            raise Forbidden(
+                f"A test of {name} is its owner's, the admin's, or the contributor's whose change waits.",
+                code="E_OWNER",
+            )
+    run = await s.runner.call(
+        program=name, function=function, inputs=inputs, version=found.version, caller=caller, origin="test", trial=True
+    )
     return answer(run)
 
 

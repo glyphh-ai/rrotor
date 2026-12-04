@@ -53,6 +53,22 @@ A contributor calls only a program's active version (`E_VERSION_UNREVIEWED`: tes
 Making an earlier version active again, whether by a deploy of an old commit or `restore`, is the admin's alone
 (`E_ADMIN`). A version's number is never used twice: a rejected version 2 leaves the next deploy version 3.
 
+## Testing a version
+
+Any placed version, one waiting for review too, can be tried before anyone approves it: `POST
+/v1/programs/{name}/test` `{version, function?, inputs?}` (MCP `program_test`). It is the admin's, the program's
+owner's, or the contributor's whose request the version waits on (`E_OWNER` for anyone else). The run is held
+tight, whatever the version's manifest says:
+
+- no secret: none of the vault's values reaches it, and `ctx.secrets` is empty;
+- no network: no host, no connection, no key set by the proxy;
+- no CLI, agent or other program (`ctx.cli`, `ctx.agent`, `ctx.call`), no connection call, and no folder;
+- the graph, Ada and DuckDB are read, never written, and its files and data are mounted read-only;
+- nothing it emits reaches a page, and its end fires no trigger.
+
+What it is refused answers `E_TRIAL` in the program. The run says `trial: true` and its origin is `test`; it is an
+audit event `run.test`, not `run.call`, and it is the caller's own, as any run.
+
 ## Screening
 
 Every change a contributor proposes is screened before the admin reads it, by `review_guard`

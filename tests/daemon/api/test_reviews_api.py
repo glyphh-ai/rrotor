@@ -662,3 +662,35 @@ async def test_the_rules_are_the_heads_and_a_rrotor_without_a_graph_keeps_none(t
     monkeypatch.setattr(s.runner, "graph", None)
     status, body = await team.send(team.admin, "GET", "/v1/rules")
     assert (status, body["error"]["code"]) == (503, "E_GRAPH")
+
+
+# program_test (docs/concepts/reviews.md, testing a version): a version waiting for review tried before anyone
+# approves it, held tight, by who may.
+
+
+async def test_a_waiting_version_is_tested_by_who_proposed_it_and_the_admin(team: Team, tmp_path: Path, monkeypatch):
+    _, one = bundled(tmp_path, "sample")
+    _, made = await team.send(team.member, "POST", "/v1/programs/deploy", json=one)
+    asked = {"version": made["version"], "inputs": {"n": 1}}
+    status, tried = await team.send(team.member, "POST", "/v1/programs/sample/test", json=asked)
+    assert (status, tried["status"], tried["trial"], tried["data"]) == (200, "done", True, {"echo": {"n": 1}})
+    status, body = await team.send(team.person, "POST", "/v1/programs/sample/test", json=asked)
+    assert (status, body["error"]["code"]) == (403, "E_OWNER")  # another contributor's
+    assert (await by_mcp(team, team.admin, "program_test", program="sample", version=1))["status"] == "done"
+    status, body = await team.send(team.member, "POST", "/v1/programs/sample/test", json={"version": "1"})
+    assert (status, body["error"]["code"]) == (400, "E_BAD_REQUEST")
+    status, body = await team.send(team.member, "POST", "/v1/programs/sample/test", json={"version": 9})
+    assert (status, body["error"]["code"]) == (404, "E_VERSION_MISSING")
+    run = team.api.services.runner.records.load(tried["run_id"])
+    assert run is not None and (run.trial, run.origin) == (True, "test")
+    served: list[str] = []
+
+    async def relayed(s_: Any, op: str, args: dict[str, Any], target: Any = None) -> dict[str, Any]:
+        served.append(op)
+        monkeypatch.setattr(forward, "follower", lambda s_: False)
+        return await forward._serve(team.api.services, op, args)
+
+    monkeypatch.setattr(forward, "follower", lambda s_: True)
+    monkeypatch.setattr(forward, "relayed", relayed)
+    assert (await ops.program_test(team.api.services, "sample", {"version": 1}))["trial"] is True
+    assert served == ["program_test"]  # a follower's test is the head's

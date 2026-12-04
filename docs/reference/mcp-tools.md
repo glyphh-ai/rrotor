@@ -14,6 +14,7 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 | `reviews` `{state?}` | `GET /v1/reviews`: what waits for the admin ([reviews](../concepts/reviews.md)) |
 | `program_approve` `{request, note?, purge?}`, `program_reject` `{request, note?, block?}` | `POST /v1/reviews/{id}/approve`, `/reject`: the admin decides a request (`block`: and blocks whoever sent it) |
 | `contributor_block` `{contributor, blocked?, note?}` | `PUT`/`DELETE /v1/contributors/{who}/block`: the admin blocks a contributor, or lets them back |
+| `program_test` `{program, version, function?, inputs?}` | `POST /v1/programs/{name}/test`: a test of one version, a waiting one too, held tight ([testing a version](../concepts/reviews.md#testing-a-version)) |
 | `program_revoke` `{program, purge?, note?}`, `program_restore` `{program, version?}` | `POST /v1/programs/{name}/revoke`, `/restore`: the admin takes a program out of use and brings it back |
 | `program_data` `{program}`, `program_purge` `{program}` | `GET /v1/programs/{name}/data`, `POST …/purge`: what a program keeps here, and pulling what it wrote |
 | `<program>__<function>`, `<app>__open` | A program's or an app's page shown in the conversation ([applets](../concepts/applets.md)) |

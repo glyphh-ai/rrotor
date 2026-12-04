@@ -121,6 +121,10 @@ async def program_call(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.call(s, args)
 
 
+async def program_test(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.program_test(s, ops.text_of(args, "program"), args)
+
+
 async def program_continue(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.resume(s, ops.run_id_of(args), args.get("answer"))
 
@@ -965,6 +969,22 @@ TOOLS: tuple[Tool, ...] = (
             ["program"],
         ),
         program_call,
+    ),
+    Tool(
+        "program_test",
+        "Test one version of a program, a version waiting for review too: a run held tight, with no secret, no "
+        "network, no CLI, agent, call or connection, the graph, Ada and DuckDB read at most, nothing written, "
+        "nothing emitted. The admin's, the program's owner's, or the contributor's whose change waits.",
+        _obj(
+            {
+                "program": {"type": "string"},
+                "version": {"type": "integer", "minimum": 1},
+                "function": {"type": "string", "default": "start"},
+                "inputs": {"type": "object"},
+            },
+            ["program", "version"],
+        ),
+        program_test,
     ),
     Tool(
         "program_continue",

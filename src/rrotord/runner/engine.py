@@ -264,22 +264,28 @@ class Runner:
         folders: Any = None,
         chain: dict[str, Any] | None = None,
         by: str | None = None,
+        trial: bool = False,
     ) -> Run:
         """A run opened and its first Result; the call is an audit event either way (`refused` with its code when it
         never became a run). `folders`: the machine's folders the run is given (rrotord/folders.py); the call is
         refused whole when the program's manifest takes none or the rrotor's owner does not offer one of them.
         `chain` and `by`: the chain a called or triggered run is part of, and the run that called it or caused its
-        event (docs/concepts/runs.md, calls), in its audit event too."""
+        event (docs/concepts/runs.md, calls), in its audit event too. `trial`: a test of a version, held tight
+        (`run.test`, not `run.call`): no secret, no network, no CLI, agent, call or connection, no folder, nothing
+        written, nothing emitted, no trigger fired."""
         linked = {"by": by, "depth": chain["depth"]} if chain is not None else {}
+        kind = "run.test" if trial else "run.call"
         try:
+            if trial and folders:
+                raise Forbidden("A test of a version is given no folders.", code="E_TRIAL")
             run = await self._call(
-                program, function, inputs, version, caller, origin, run_id, clearance, folders, chain, by
+                program, function, inputs, version, caller, origin, run_id, clearance, folders, chain, by, trial
             )
         except RrotorError as err:
             asked = {"program": program, "version": version, "function": function, "run_id": run_id}
-            self._audit("run.call", **asked, **linked, outcome={"status": "refused", "code": err.code})
+            self._audit(kind, **asked, **linked, outcome={"status": "refused", "code": err.code})
             raise
-        self._audit("run.call", **about(run), **linked, outcome=outcome(run), seconds=round(run.seconds, 3))
+        self._audit(kind, **about(run), **linked, outcome=outcome(run), seconds=round(run.seconds, 3))
         return run
 
     async def _call(
@@ -295,6 +301,7 @@ class Runner:
         folders: Any = None,
         chain: dict[str, Any] | None = None,
         by: str | None = None,
+        trial: bool = False,
     ) -> Run:
         if not self.layers.ready:
             raise Unavailable(
@@ -313,7 +320,7 @@ class Runner:
         )
         run.clearance, run.subject, run.folders = clearance, clis.subject_of(current().actor), given
         run.owner = owner_of(current().actor)
-        run.chain, run.by = chain, by
+        run.chain, run.by, run.trial = chain, by, trial
         self.records.save(run)
         self.records.log(run.id, {"event": "called", "function": function, "caller": caller, "version": found.version})
         with logs.bind(**about(run)):
@@ -741,7 +748,7 @@ class Runner:
         except RrotorError as err:
             await self._finish(run, failed("folders", err.code, err.message))
             return
-        values, refused = self._secrets(run, found)
+        values, refused = ({}, None) if run.trial else self._secrets(run, found)
         if refused is not None:
             await self._finish(run, refused)
             return
@@ -750,10 +757,12 @@ class Runner:
             self.hidden[run.id] = hidden
         if self.guard is not None and "sqlite" in manifest.databases:  # its database, in the catalog as it is now
             self.guard.sqlite(run.program, self.programs.data(run.program) / "db.sqlite3")
-        hosts = manifest.egress()  # its hosts, and each MCP connection's
+        hosts = frozenset() if run.trial else manifest.egress()  # its hosts, and each MCP connection's
         socket = await self.proxy.open(run.id, hosts, lambda e: self.records.log(run.id, e)) if hosts else None
         given = tuple((g.path, g.write) for g in shared)
         mounts = dataclasses.replace(self._mounts(run.program, found, socket), folders=given)
+        if run.trial:  # its files and data read, never written; what else it asks is refused here (`_held`)
+            mounts = dataclasses.replace(mounts, readonly=True)
         await self._start(
             run,
             found,
@@ -767,7 +776,7 @@ class Runner:
             hosts=sorted(hosts),
             clearance=run.clearance,
             caller=run.caller,
-            secrets={"declared": manifest.secrets, "values": values},
+            secrets={"declared": [] if run.trial else manifest.secrets, "values": values},
             sqlite="sqlite" in manifest.databases,
             clis={name: self._cli_patterns(name) for name in manifest.clis},
             graph=manifest.graph,
@@ -787,6 +796,7 @@ class Runner:
         detail = {"connection": name, "tool": tool if isinstance(tool, str) else None}
         try:
             manifest = self.programs.get(run.program, run.version).manifest
+            self._held(run, "connection call")
             self._on_head(run, "A connection call")  # its credential is the head's vault's
             data = await self._connection_call(run, manifest, name, tool, ask.get("arguments"))
         except RrotorError as err:
@@ -876,6 +886,9 @@ class Runner:
         command's step (the worker asked for it), so a program cannot skip one. Answers the command's Result. With
         `agent` in what it asks, a call of a session with the CLI as an agent (`program_agent`)."""
         name, args, stdin = str(ask.get("cli") or ""), ask.get("args"), ask.get("stdin")
+        if run.trial:
+            step = CALL if isinstance(ask.get("call"), dict) else CLI
+            return failed(step, "E_TRIAL", "A test of a version runs no CLI, agent or other program.")
         if isinstance(ask.get("call"), dict):  # ctx.call rides the same request (rrotor/ctx.py)
             return await self.program_call(run, ask["call"])
         if isinstance(ask.get("agent"), dict):
@@ -917,6 +930,7 @@ class Runner:
             access = self.programs.get(run.program, run.version).manifest.graph
             if access is None:
                 raise Forbidden(f"{run.program} does not name the graph in its glyphh.json.", code="E_GRAPH_UNDECLARED")
+            self._held(run, "write of the graph", op in WRITES)
             if op in WRITES and access != "write":
                 raise Forbidden(
                     f'{run.program} reads the graph: writing needs "graph": "write".', code="E_GRAPH_READONLY"
@@ -951,6 +965,7 @@ class Runner:
             access = manifest.ada_access
             if access is None:
                 raise Forbidden(f"{run.program} does not name ada in its glyphh.json.", code="E_ADA_UNDECLARED")
+            self._held(run, "record to Ada", op in adas.WRITES)
             if op in adas.WRITES and access != "write":
                 raise Forbidden(f'{run.program} asks Ada: recording needs "ada": "write".', code="E_ADA_READONLY")
             if manifest.ada_learn == "approved" and graded(op, args):
@@ -1100,6 +1115,12 @@ class Runner:
             return Principal("agent", agent, run.clearance, via=run.program)
         return Principal("program", run.program, run.clearance)
 
+    @staticmethod
+    def _held(run: Run, what: str, op: bool = True) -> None:
+        """What a test of a version does not do (`op`: this ask is one), refused 403 `E_TRIAL`."""
+        if run.trial and op:
+            raise Forbidden(f"A test of a version makes no {what}.", code="E_TRIAL")
+
     def _on_head(self, run: Run, what: str) -> None:
         """What only the cluster's head does (a call, a write of DuckDB), refused on a follower: a run that went on
         here after its node was deposed (a waiting run continued) would act on what is no longer the head's."""
@@ -1133,6 +1154,7 @@ class Runner:
             manifest = self.programs.get(run.program, run.version).manifest
             if manifest.duck is None:
                 raise Forbidden(f"{run.program} does not name duck in its glyphh.json.", code="E_DUCK_UNDECLARED")
+            self._held(run, "write of DuckDB", write)
             if write and manifest.duck != "write":
                 raise Forbidden(f'{run.program} only reads: a write needs "duck": "write".', code="E_DUCK_READONLY")
             if self.guard is None:
@@ -1305,7 +1327,7 @@ class Runner:
         self._audit("run.end", **about(run), outcome=outcome(run), seconds=round(run.seconds, 3), payload=payload)
         if self.telemetry is not None:
             self.telemetry.ended(run.program, run.function, run.status, run.seconds)
-        if self.triggers is not None:
+        if self.triggers is not None and not run.trial:
             self.triggers.ended(run)  # its event's end, and the events of those on its completion
         await self._tell(run)
 
@@ -1387,6 +1409,8 @@ class Runner:
             state.checkpoints[str(message.get("key"))] = message.get("value")
             run.state = state.to_json()
             self.records.save(run)
+        elif message.get("op") == "emit" and run.trial:
+            self.records.log(run.id, {"message": "A test of a version emits nothing.", "detail": {}})
         elif message.get("op") == "emit":  # for the pages following the program, its secrets masked (streams.py)
             hidden = self.hidden.get(run.id)
             data = masked(message.get("data"), hidden) if hidden else message.get("data")

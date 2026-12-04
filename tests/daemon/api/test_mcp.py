@@ -49,6 +49,7 @@ async def test_initialize_discover_ping_and_the_tools_listed(api):
         "app_default",
         "programs_list",
         "program_call",
+        "program_test",
         "program_continue",
         "program_cancel",
         "run_status",

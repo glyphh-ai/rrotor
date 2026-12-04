@@ -227,6 +227,9 @@ def setup(app: web.Application, s: Services) -> None:
 
         return handler
 
+    async def program_test(request: web.Request) -> web.Response:
+        return web.json_response(await ops.program_test(s, request.match_info["name"], await body(request)))
+
     async def program_revoke(request: web.Request) -> web.Response:
         data = await body(request) if request.body_exists else {}
         name, purge = request.match_info["name"], data.get("purge") is True
@@ -664,6 +667,7 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_delete("/v1/programs/{name}", program_remove)
     app.router.add_delete("/v1/programs/{name}/versions/{version}", program_remove)
     app.router.add_post("/v1/programs/{name}/revoke", program_revoke)
+    app.router.add_post("/v1/programs/{name}/test", program_test)
     app.router.add_post("/v1/programs/{name}/restore", program_restore)
     app.router.add_get("/v1/programs/{name}/data", program_data)
     app.router.add_post("/v1/programs/{name}/purge", program_purge)
