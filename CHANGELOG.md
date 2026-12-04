@@ -41,6 +41,12 @@ is named under **Migration** in its version, and the [release notes](docs/releas
   the whole rrotor (programs, graph, catalog, DuckDB, Ada, rules, access plan, apps, schedules, runs, audit) with
   every file's SHA-256 and the secrets each program needs, never a value; `system_import` / `POST /v1/import` check
   every hash first and add a bundle's programs' versions, never overwriting one.
+- **Federation over MCP** ([connections](docs/concepts/connections.md#another-rrotor-as-a-connection)): every MCP
+  connection that says `"rrotor": true` carries `Rrotor-Run`, `Rrotor-Chain`, `Rrotor-Initiator`, `Rrotor-Budget`
+  and `Rrotor-Origin` on its calls, built by rrotord (any other server is sent none); a rrotor receiving them
+  starts the run one deeper in the chain with the smaller budget and the
+  sent initiator kept as a claim beside the authenticated caller; `ctx.remote` runs a function on another rrotor,
+  its waiting mapped back to the caller and its answer sent on, cancelled with the caller.
 - **Outcomes and grades** ([runs](docs/concepts/runs.md#outcomes-and-grades)): every run ends with its `outcome`
   (status, code, seconds, counts, rules broken, whether its data held to its outputs), kept on it and as a row of
   the DuckDB table `outcomes`, read with `ctx.history.outcomes(where, params, limit)`; `ctx.grade` (`"grades":

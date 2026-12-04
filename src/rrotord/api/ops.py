@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from rrotord import ada as adas
-from rrotord import apps, clis, screening
+from rrotord import apps, clis, federation, screening
 from rrotord import bundle as bundles
 from rrotord import graph as graphs
 from rrotord import licence as licences
@@ -27,13 +27,13 @@ from rrotord import reason as reasons
 from rrotord import reviews as reviewing
 from rrotord import rules as rulesets
 from rrotord.api import forward
-from rrotord.audit import Who, acting, current, initiator_now
+from rrotord.audit import Who, acting, current, initiator_now, initiator_of
 from rrotord.cluster.transport import ClusterError
 from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, RrotorError, Unavailable
 from rrotord.guard import Guard
 from rrotord.programs import Version
 from rrotord.reviews import Reviews
-from rrotord.runner.record import Run
+from rrotord.runner.record import Run, new_id
 from rrotord.scheduler import Scheduler
 from rrotord.triggers import Triggers
 from rrotord.vault import Vault
@@ -777,6 +777,16 @@ async def call(s: Services, data: dict[str, Any], caller: str = "claude", origin
     ):
         return await forward.relayed(s, "call", {"data": data, "caller": caller})
     term = forward.leading(s) if forward.writes(s, program, function, version) else None
+    joined: dict[str, Any] = {}
+    sent = federation.SENT.get()
+    if sent is not None:  # another rrotor's run called: this one joins its chain (rrotord/federation.py)
+        r = s.runner
+        run_id = new_id(r.node())
+        chain, spent = federation.joined(
+            sent, run_id, f"{program}.{function}", r.call_depth, r.call_runs, r.call_seconds
+        )
+        r.chains.add(run_id, runs=spent)
+        joined = {"run_id": run_id, "chain": chain, "initiator": federation.initiator(sent, initiator_of(current()))}
     run = await s.runner.call(
         program=program,
         function=function,
@@ -786,6 +796,7 @@ async def call(s: Services, data: dict[str, Any], caller: str = "claude", origin
         origin=origin,
         clearance=float(clearance),
         folders=data.get("folders"),
+        **joined,
     )
     await forward.committed(s, term)
     return answer(run)

@@ -654,19 +654,43 @@ class FakeConnection:
         answers: Mapping[str, ToolAnswer] | None = None,
         kind: str = "mcp",
         refuse: str | None = None,
+        runs: Mapping[str, Any] | None = None,
     ) -> None:
         self.tools, self.answers, self.kind, self.refuse = list(tools), dict(answers or {}), kind, refuse
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        # ctx.remote: what each `<program>.<function>` of the rrotor it reaches answers (a Result, its data, or a
+        # function of the inputs answering either); `remote_calls` lists (program.function, inputs)
+        self.runs = dict(runs or {})
+        self.rrotor = runs is not None  # a connection given runs is another rrotor's ("rrotor": true)
+        self.remote_calls: list[tuple[str, dict[str, Any]]] = []
 
     def ask(self, ask: dict[str, Any]) -> dict[str, Any]:
         """One call of a tool, answered as rrotor answers the worker."""
-        tool, arguments = str(ask["tool"]), dict(ask.get("arguments") or {})
         if self.refuse is not None:
             return {"status": "failed", "data": {"code": self.refuse, "reason": f"Refused: {self.refuse}."}}
+        if "remote" in ask:
+            return self._remote(ask["remote"])
+        tool, arguments = str(ask["tool"]), dict(ask.get("arguments") or {})
         self.calls.append((tool, arguments))
         given = self.answers.get(tool, {"content": [], "isError": False})
         result = dict(given(arguments) if callable(given) else given)
         return {"status": "done", "data": {"content": [], "isError": False, **result}}
+
+    def _remote(self, ask: dict[str, Any]) -> dict[str, Any]:
+        callee, inputs = f"{ask['program']}.{ask['function']}", dict(ask["inputs"])
+        if not self.rrotor:
+            reason = 'This connection has no runs (on rrotor: it does not say "rrotor": true).'
+            return {"status": "failed", "data": {"code": "E_CONNECTION_NOT_RROTOR", "reason": reason}}
+        if "program_call" not in self.tools:
+            reason = f"This connection's tools do not allow program_call: {', '.join(self.tools) or 'none'}."
+            return {"status": "failed", "data": {"code": "E_CONNECTION_TOOL", "reason": reason}}
+        if callee not in self.runs:
+            return {"status": "failed", "data": {"code": "E_REMOTE", "reason": f"{callee} is not in this test's runs."}}
+        self.remote_calls.append((callee, inputs))
+        said = self.runs[callee]
+        answer = said(inputs) if callable(said) else said
+        found = answer if isinstance(answer, Result) else Result.done(answer)
+        return {**found.to_json(), "run_id": f"remote:{callee}"}
 
 
 class FakeCatalog:

@@ -69,7 +69,7 @@ from opentelemetry.trace import Span
 
 from rrotor.ctx import RunState, cli_step
 from rrotord import ada as adas
-from rrotord import clis, contracts
+from rrotord import clis, contracts, federation
 from rrotord import duck as ducks
 from rrotord import history as histories
 from rrotord import log as logs
@@ -106,6 +106,7 @@ log = logging.getLogger("rrotor.runner")
 # a chain of calls (docs/concepts/runs.md, calls): how deep it goes, and the runs and seconds its children share
 CALL_DEPTH, CALL_RUNS, CALL_SECONDS = 4, 32, 900.0
 CALL = "call"  # a child run's origin, and the step a refused call fails at
+REMOTE = "remote:"  # a child on another rrotor, as its caller's state keeps it: remote:<connection>:<its id>
 FOUND_MAX = 200  # the functions one ctx.find answers at most
 PROPOSE = "propose"  # the step a refused proposal (ctx.propose) fails at
 BUDGET = "E_INFERENCE_BUDGET"  # a run an inference budget refused (rrotord/inference.py)
@@ -692,8 +693,12 @@ class Runner:
             if run.status not in WAITING:
                 raise Conflict("This run is not waiting for an answer.", code="E_RUN_STATE", run_status=run.status)
             if (run.pending or {}).get("kind") == CALL:  # it waits on a child it called: the answer is the child's
+                child = str((run.pending or {}).get("run"))
                 with contextlib.suppress(RrotorError):  # one that ended meanwhile: the caller reads how, run again
-                    await self.resume(str((run.pending or {}).get("run")), answer)
+                    if child.startswith(REMOTE):  # a run on another rrotor (ctx.remote)
+                        await self._remote_continue(run, child, answer)
+                    else:
+                        await self.resume(child, answer)
             with bound(run):
                 self.current[run.id] = run  # what its worker's checkpoints and commands go to from here
                 state = RunState.from_json(run.state)
@@ -872,6 +877,8 @@ class Runner:
         (rrotord/connections.py). Counted among the run's facts, noted in its log and an audit event `connection.call`
         with the program, the connection, the tool and the outcome, never the arguments. Answers a Result: `done`
         with the tool's result."""
+        if isinstance(ask.get("remote"), dict):  # ctx.remote: a run on another rrotor, followed
+            return await self.program_remote(run, str(ask.get("connection") or ""), ask["remote"])
         name, tool = str(ask.get("connection") or ""), ask.get("tool")
         self._count(run, "connections_called")
         detail = {"connection": name, "tool": tool if isinstance(tool, str) else None}
@@ -898,10 +905,97 @@ class Runner:
         self.records.log(run.id, {"event": "connection", **detail, "is_error": data["isError"]})
         return {"status": "done", "data": data}
 
-    async def _connection_call(self, run: Run, manifest: Manifest, name: str, tool: Any, arguments: Any) -> Any:
-        """The call itself, kept as the run's while in flight, so a cancel or the run's end stops it: refused
-        E_CANCELLED, its answer never given."""
-        task = asyncio.ensure_future(self.connections.call(run.program, manifest, name, tool, arguments, run.id))
+    async def program_remote(self, run: Run, name: str, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.remote: a function of a program on another rrotor, reached through the connection `name`
+        (its tools must allow `program_call`), run there as a member of this run's chain (rrotord/federation.py).
+        Answers the remote run's Result with its reference (`run_id`: `remote:<connection>:<id>`), kept in this run's
+        state by the call's step: the same call again (a resumed run asks again) reads that run as it stands now
+        (`run_status`), so a waiting remote run puts this one in waiting with its step, and the person's answer goes
+        on with `program_continue`. An audit event `connection.call` either way."""
+        step = str(ask.get("step") or "")
+        self._count(run, "connections_called")
+        detail = {"connection": name, "tool": "program_call", "remote": True}
+        try:
+            manifest = self.programs.get(run.program, run.version).manifest
+            link = Connections.declared(manifest, run.program, name)
+            if not link.rrotor:
+                raise Forbidden(
+                    f'{run.program}\'s connection {name} is not another rrotor: say "rrotor": true on it to reach '
+                    "one with ctx.remote.",
+                    code="E_CONNECTION_NOT_RROTOR",
+                )
+            Connections.scoped(link, run.program, name, "program_call")
+            if run.network is not None:  # a network test's fixture answers it
+                faked = self.networks[run.network].connection(name, "program_call").get("structuredContent")
+                return faked if isinstance(faked, dict) and "status" in faked else {"status": "done", "data": faked}
+            self._held(run, "remote call")
+            self._on_head(run, "A remote call")
+            held = RunState.from_json(self.current.get(run.id, run).state).calls.get(step)
+            if held is not None:
+                remote = held.split(":", 2)[2]
+                shown = await self._remote_said(run, manifest, name, "run_status", {"run_id": remote})
+                said = {**dict(shown.get("result") or {"status": shown.get("status")}), "run_id": remote}
+            else:
+                given = {k: ask.get(k) for k in ("program", "function", "inputs")}
+                said = await self._remote_said(run, manifest, name, "program_call", given, follow=False)
+                remote = str(said.get("run_id") or "")
+                if not remote:
+                    raise Unavailable(f"The rrotor at {name} answered no run.", code="E_CONNECTION")
+                self._remember(run, step, f"remote:{name}:{remote}")
+        except RrotorError as err:
+            self._audit("connection.call", **about(run), **detail, outcome={"status": "refused", "code": err.code})
+            return failed("connection", err.code, err.message)
+        self._audit("connection.call", **about(run), **detail, outcome={"status": said.get("status"), "code": None})
+        self.records.log(
+            run.id, {"event": "remote", "connection": name, "run_id": remote, "status": said.get("status")}
+        )
+        return {**said, "run_id": f"remote:{name}:{remote}"}
+
+    async def _remote_said(
+        self, run: Run, manifest: Manifest, name: str, tool: str, arguments: dict[str, Any], follow: bool = True
+    ) -> dict[str, Any]:
+        """What another rrotor's tool answered of a run there: its structured content, refused as the connection's
+        failure when the tool failed or gave none."""
+        data = await self._connection_call(run, manifest, name, tool, arguments, follow=follow)
+        said = data.get("structuredContent")
+        if data.get("isError") or not isinstance(said, dict):
+            text = " ".join(str(c.get("text") or "") for c in data.get("content") or [] if isinstance(c, dict))
+            raise Unavailable(f"The rrotor at {name} refused {tool}: {text.strip() or 'no answer'}.", code="E_REMOTE")
+        return said
+
+    async def _remote_continue(self, run: Run, reference: str, answer: Any) -> None:
+        """The person's answer to a run waiting on a remote run, sent on to it (`program_continue`)."""
+        _, name, remote = reference.split(":", 2)
+        manifest = self.programs.get(run.program, run.version).manifest
+        await self._remote_said(run, manifest, name, "program_continue", {"run_id": remote, "answer": answer})
+
+    async def _remote_cancel(self, run: Run, reference: str) -> None:
+        """A remote run this run opened, cancelled as it ends (`program_cancel`): one that ended there refuses, and
+        is let be."""
+        _, name, remote = reference.split(":", 2)
+        with contextlib.suppress(RrotorError):
+            manifest = self.programs.get(run.program, run.version).manifest
+            await self._remote_said(run, manifest, name, "program_cancel", {"run_id": remote})
+
+    def sent_with(self, run: Run) -> dict[str, str]:
+        """The headers a run's MCP connection calls carry (rrotord/federation.py): built here, from the run."""
+        return federation.headers(run.id, self.chain_of(run), run.initiator, self.remaining(run), self.address)
+
+    async def _connection_call(
+        self, run: Run, manifest: Manifest, name: str, tool: Any, arguments: Any, follow: bool = False
+    ) -> Any:
+        """The call itself, with the run's lineage, kept as the run's while in flight, so a cancel or the run's end
+        stops it: refused E_CANCELLED, its answer never given. `follow`: rrotor's own ask of another rrotor about a
+        run it opened there (`Connections.follow`), outside the connection's scope. The lineage goes only to a
+        connection the manifest says is another rrotor (`"rrotor": true`): any other server is sent none."""
+        link = manifest.connections.get(name)
+        lineage = self.sent_with(run) if link is not None and link.rrotor else None
+        made = (
+            self.connections.follow(run.program, manifest, name, tool, arguments, lineage)
+            if follow
+            else self.connections.call(run.program, manifest, name, tool, arguments, run.id, lineage)
+        )
+        task = asyncio.ensure_future(made)
         self.connecting.setdefault(run.id, set()).add(task)
         try:
             return await task
@@ -1446,7 +1540,7 @@ class Runner:
             self.records.log(run.id, {"event": "loop ended", "status": run.status})
         if run.loop is not None:
             self.once.drop(str(run.loop["id"]))
-        elif run.chain is None:
+        elif run.chain is None or run.chain["id"] == run.id:  # a root's (a remote caller's run's too)
             self.once.drop(run.id)
 
     async def _iterate(self, run: Run, inputs: dict[str, Any], loop: dict[str, Any]) -> None:
@@ -1513,6 +1607,9 @@ class Runner:
     async def _end_children(self, run: Run) -> None:
         """The children a run called that still wait, cancelled with it."""
         for child in RunState.from_json(run.state).calls.values():
+            if child.startswith(REMOTE):
+                await self._remote_cancel(run, child)
+                continue
             found = self.records.load(child)
             if found is not None and not found.final:
                 with contextlib.suppress(RrotorError):
