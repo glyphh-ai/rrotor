@@ -18,6 +18,7 @@ is required, or malformed, stops it at start with `E_CONFIG`, naming the variabl
 | `RROTOR_DATA` | `/data` | The volume everything is kept on ([the data volume](data-volume.md)) |
 | `RROTOR_RUN_DIR` | `/tmp/rrotor` | Scratch for runs in flight: sockets, bundles. A tmpfs in the container |
 | `RROTOR_LOG_LEVEL` | `INFO` | The level of the JSON log lines on stdout |
+| `RROTOR_LOG_RING` | `10000` | The log lines, run log lines and audit events kept in memory for `GET /v1/logs`, `logs_tail` and `rrotord logs` ([the tail](../operations/observability.md)) |
 
 ## What callers and programs may be given
 

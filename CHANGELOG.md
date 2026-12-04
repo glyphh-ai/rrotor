@@ -41,6 +41,10 @@ is named under **Migration** in its version, and the [release notes](docs/releas
   the whole rrotor (programs, graph, catalog, DuckDB, Ada, rules, access plan, apps, schedules, runs, audit) with
   every file's SHA-256 and the secrets each program needs, never a value; `system_import` / `POST /v1/import` check
   every hash first and add a bundle's programs' versions, never overwriting one.
+- **The log drain, tailable** ([observability](docs/operations/observability.md)): the last `RROTOR_LOG_RING`
+  daemon log lines, run log lines and audit events in memory, each with a cursor; `GET /v1/logs` (filters
+  `program`, `run`, `level`, `origin`, `stream`, `since`, `limit`; `follow=1` as server-sent events), MCP
+  `logs_tail` and `rrotord logs [-f]`, the admin's alone.
 - **Federation over MCP** ([connections](docs/concepts/connections.md#another-rrotor-as-a-connection)): every MCP
   connection that says `"rrotor": true` carries `Rrotor-Run`, `Rrotor-Chain`, `Rrotor-Initiator`, `Rrotor-Budget`
   and `Rrotor-Origin` on its calls, built by rrotord (any other server is sent none); a rrotor receiving them

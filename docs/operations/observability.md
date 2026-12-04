@@ -15,6 +15,23 @@ turns on server-side logging. The link's `usage` (with a server) is not telemetr
 - **Audit events** and the store they are kept in, on one node and at a cluster's head, are in
   [audit](../concepts/audit.md).
 
+- **The tail** (`rrotord/tail.py`): the last `RROTOR_LOG_RING` lines (10,000), kept in memory on each node, of three
+  streams: `daemon` (every log line, as stdout prints it), `run` (every line of a run's log) and `audit` (every audit
+  event), each with its cursor `seq`. A line written while a run is handled carries its `run_id`, `program` and
+  `initiator`. The admin reads it (anyone else: 403 `E_ADMIN`; no ring: 503 `E_LOGS_OFF`):
+  - `GET /v1/logs?program&run&level&origin&stream&since&limit`: `{lines, next}`, the newest `limit` (100; 1000)
+    that match, oldest first; `level` is at least that level (a run's and an audit's lines are `info`), `origin` the
+    initiator's id, `since` a cursor (the lines after it: pass `next` to read on). With `follow=1`, server-sent
+    events that stay open (`id` the cursor, `data` the line; `Last-Event-ID` reads on), a `: ping` comment every
+    15 seconds with none.
+  - MCP `logs_tail` with the same filters.
+  - `rrotord logs [-f] [--program --run --level --origin --stream --since --limit]`: one JSON line each on stdout,
+    from the rrotor at `RROTOR_URL` with the key in `RROTOR_KEY`, or, without `RROTOR_URL`, this node's own local
+    API (`docker compose exec rrotor rrotord logs -f`).
+  - The glyphh SDK: `glyphh rrotor logs -f`, Python `Rrotor(...).logs(follow=True)` and a TypeScript async iterator.
+
+  The tail is this node's: in a cluster, each node's own.
+
 - **The drain** (`rrotord/drain.py`, `rrotord/otel.py`): with `OTEL_EXPORTER_OTLP_ENDPOINT` (or a per-signal
   endpoint) set, logs, metrics, traces and audit events go by OTLP over HTTP with protobuf to the customer's
   collector, through OpenTelemetry's own exporters, so `OTEL_EXPORTER_OTLP_*` mean what OpenTelemetry says;

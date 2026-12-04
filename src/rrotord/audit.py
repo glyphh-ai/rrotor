@@ -32,6 +32,7 @@ from typing import Any
 
 from aiohttp import web
 
+from rrotord import tail
 from rrotord.errors import BadRequest
 
 notes = logging.getLogger("rrotor")
@@ -215,6 +216,7 @@ class Audit:
         if self.payloads and payload:
             event.update({k: clip(v) for k, v in payload.items()})
         self._append(event)
+        tail.note("audit", event)
         return event
 
     def days(self) -> list[str]:

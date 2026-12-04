@@ -31,6 +31,7 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 | `run_grade` `{run_id, score, objective?, note?}` | `POST /v1/runs/{run_id}/grade`: a score from 0 to 1 kept on the run and in the outcomes ([outcomes and grades](../concepts/runs.md#outcomes-and-grades)) |
 | `approvals` | The runs waiting for the person's approval |
 | `audit_query` `{since?, until?, kind?, program?, run_id?, limit?}` | `GET /v1/audit` |
+| `logs_tail` `{program?, run?, level?, origin?, stream?, since?, limit?}` | `GET /v1/logs`: the admin's tail of this node's log lines, run log lines and audit events, `{lines, next}` ([the tail](../operations/observability.md)) |
 | `cluster_status` | `GET /v1/cluster` |
 | `connections_list` `{program?}` | `GET /v1/connections`: each program's connections, never a secret ([connections](../concepts/connections.md)) |
 | `connection_test` `{program, connection}` | `POST /v1/programs/{name}/connections/{connection}/test`: one `tools/list`, each tool with `in_scope` |

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from rrotord import ada as adas
-from rrotord import apps, clis, federation, screening
+from rrotord import apps, clis, federation, screening, tail
 from rrotord import bundle as bundles
 from rrotord import graph as graphs
 from rrotord import licence as licences
@@ -1079,6 +1079,20 @@ async def run_grade(s: Services, run_id: str, given: dict[str, Any]) -> dict[str
     owned(s, run_id)
     by = reviewing.who(current().actor)
     return await s.runner.grade(run_id, given.get("score"), given.get("objective"), given.get("note"), by)
+
+
+def logs_ring(s: Services) -> tail.Ring:
+    """The ring of this node's log lines, for the admin alone (E_ADMIN); none kept: E_LOGS_OFF (503)."""
+    admin_only(s, "The log")
+    if tail.RING is None:
+        raise Unavailable("This rrotor keeps no log lines to tail.", code="E_LOGS_OFF")
+    return tail.RING
+
+
+def logs_tail(s: Services, ask: dict[str, Any]) -> dict[str, Any]:
+    """The newest log lines that match (docs/specs/chn-completion.md, 9): `{lines, next}`, `next` the cursor to ask
+    `since` with for the lines after them."""
+    return logs_ring(s).read(tail.wanted(ask))
 
 
 async def approvals(s: Services) -> list[dict[str, Any]]:
