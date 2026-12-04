@@ -111,17 +111,28 @@ def replay(machine: str, cache: str | None = None) -> web.Response:
     return web.Response(status=200, headers=headers)
 
 
+def moved(request: web.Request, host: str) -> web.Response:
+    """A permanent redirect to the same path and query at the host a renamed rrotor is at now (308: the method and
+    body are kept). Never cached by Fly's proxy: the old host's own answer may change when its days are over."""
+    return web.Response(status=308, headers={"Location": f"https://{host}{request.path_qs}"})
+
+
 async def route_self(request: web.Request, config: Config, router: Router | None) -> web.Response | None:
-    """A self-hosted rrotor: nothing for its own host; for another host under its domain, on Fly, a replay to the
-    machine the Cloud names for it (once: never a request Fly replayed already); 421 for anything else."""
+    """A self-hosted rrotor: nothing for its own host; for another host under its domain, on Fly, a redirect to where
+    the Cloud says a renamed rrotor is now, else a replay to the machine the Cloud names for it (once: never a request
+    Fly replayed already); 421 for anything else."""
     name = request.host.rsplit(":", 1)[0].lower().rstrip(".")
     if name == config.public_host:
         return None
-    host = under(name, config.public_domain) if router is not None and REPLAYED not in request.headers else None
-    machine = await router.machine(host) if router is not None and host is not None else None
-    if machine is None or machine == config.machine_id:
-        raise misdirected(request.host)
-    return replay(machine, host)
+    host = under(name, config.public_domain) if router is not None else None
+    if router is not None and host is not None:
+        now = await router.moved(host)
+        if now is not None:
+            return moved(request, now)
+        machine = await router.machine(host) if REPLAYED not in request.headers else None
+        if machine is not None and machine != config.machine_id:
+            return replay(machine, host)
+    raise misdirected(request.host)
 
 
 def public_url(request: web.Request, exact: str | None = None) -> str:
