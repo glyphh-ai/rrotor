@@ -32,6 +32,7 @@ over REST and MCP. Every access to data passes one access plan. It is a research
 | [Access control](concepts/access-control.md) | The access plan every data access passes first: principals, grants by column and by time, the worked example |
 | [Reasoning by proof](concepts/reasoning.md) | A claim checked against rules and facts with Z3 |
 | [Rules on every run](concepts/rules.md) | What rrotor observed of a run, checked against rules it keeps itself |
+| [Inference](concepts/inference.md) | The tokens the CLIs' vendor keys are answered with, metered at the proxy, and the budgets they are held to |
 | [Audit](concepts/audit.md) | Every act an event, kept on disk |
 | [Apps](concepts/apps.md) | Pages published to a rrotor and served to an org's people |
 | [Applets](concepts/applets.md) | A program's or an app's page shown inside Claude, as an MCP App |

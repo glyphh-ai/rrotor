@@ -27,6 +27,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import overload
 
 from rrotord.errors import RrotorError
 from rrotord.folders import roots_of
@@ -122,6 +123,11 @@ class Config:
     call_depth: int = 4
     call_runs: int = 32
     call_seconds: int = 900
+    # RROTOR_INFERENCE_DAILY_TOKENS, _PERSON_DAILY_TOKENS, _RUN_TOKENS: the inference tokens the keyed hosts may
+    # answer a day, a day for one person, and in one run (rrotord/inference.py); none: no budget
+    inference_daily: int | None = None
+    inference_person_daily: int | None = None
+    inference_run: int | None = None
     # RROTOR_TRIGGER_CONCURRENCY: triggered runs at once; RROTOR_TRIGGER_QUEUE: the events waiting past which a hook
     # is refused (rrotord/triggers.py)
     trigger_concurrency: int = 4
@@ -187,7 +193,11 @@ def on_off(env: Mapping[str, str], name: str, default: str = "off") -> bool:
     return value == "on"
 
 
-def count(env: Mapping[str, str], name: str, default: int) -> int:
+@overload
+def count(env: Mapping[str, str], name: str, default: int) -> int: ...
+@overload
+def count(env: Mapping[str, str], name: str, default: None) -> int | None: ...
+def count(env: Mapping[str, str], name: str, default: int | None) -> int | None:
     """A whole number of at least 1."""
     text = env.get(name, "").strip()
     if not text:
@@ -466,6 +476,9 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         call_depth=count(env, "RROTOR_CALL_DEPTH", 4),
         call_runs=count(env, "RROTOR_CALL_RUNS", 32),
         call_seconds=count(env, "RROTOR_CALL_SECONDS", 900),
+        inference_daily=count(env, "RROTOR_INFERENCE_DAILY_TOKENS", None),
+        inference_person_daily=count(env, "RROTOR_INFERENCE_PERSON_DAILY_TOKENS", None),
+        inference_run=count(env, "RROTOR_INFERENCE_RUN_TOKENS", None),
         trigger_concurrency=count(env, "RROTOR_TRIGGER_CONCURRENCY", 4),
         trigger_queue=count(env, "RROTOR_TRIGGER_QUEUE", 10000),
         duck_max=int(amount(env, "RROTOR_DUCK_MAX", SIZES, 10 << 30, "10g or 512m")),

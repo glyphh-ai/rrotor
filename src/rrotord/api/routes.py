@@ -795,6 +795,10 @@ def connections(app: web.Application, s: Services) -> None:
     async def license_show(_: web.Request) -> web.Response:
         return web.json_response(await ops.license_show(s))
 
+    async def inference_usage(_: web.Request) -> web.Response:
+        return web.json_response(await ops.inference_usage(s))
+
     app.router.add_get("/v1/connections", connections_list)
     app.router.add_post("/v1/programs/{name}/connections/{connection}/test", connection_test)
     app.router.add_get("/v1/licence", license_show)
+    app.router.add_get("/v1/inference", inference_usage)

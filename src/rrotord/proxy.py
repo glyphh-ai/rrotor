@@ -6,8 +6,9 @@ every connection, let through or refused, in the run's log (docs/concepts/sandbo
 A CLI's vendor keys (its manifest's `keys`, docs/concepts/clis.md) never enter the sandbox: the CLI is pointed at
 `http://<host>`, and a plain-HTTP request for a keyed host (absolute-form, as a client sends one through a proxy) is
 forwarded here over HTTPS to that host, any credential the client sent dropped and the key's header set on the way
-out; one request per connection, its response passed back as the host sent it. Any other plain-HTTP request is
-refused."""
+out; one request per connection, its response passed back as the host sent it (uncompressed: the proxy asks for it
+so), and read for its tokens as it passes (rrotord/inference.py), the request refused 429 once a budget is spent.
+Any other plain-HTTP request is refused."""
 
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from rrotor.http import host_allowed
+from rrotord.inference import Meter, Reading
 from rrotord.sni import record_length, server_name
 
 log = logging.getLogger("rrotor.proxy")
@@ -78,10 +80,15 @@ def public(address: str) -> bool:
         return False
 
 
-async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+async def _pipe(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter, tap: Callable[[bytes], None] | None = None
+) -> None:
+    """Bytes from `reader` to `writer` as they come; `tap` reads each chunk too, once it is sent on."""
     try:
         while chunk := await reader.read(65536):
             writer.write(chunk)
+            if tap is not None:
+                tap(chunk)
             await writer.drain()
     except (ConnectionError, OSError):
         pass
@@ -101,11 +108,13 @@ class Gate:
         connector: Connect = connect,
         keyed: Keyed | None = None,
         secure: Secure = connect_tls,
+        meter: Meter | None = None,
     ) -> None:
         self.hosts, self.record, self.resolver, self.connector = hosts, record, resolver, connector
         # a value that could end its header line is no key: never sent
         self.keyed = {h: k for h, k in (keyed or {}).items() if k[1].isprintable() and k[1].strip() == k[1]}
         self.secure = secure
+        self.meter = meter  # the run's inference, metered from the keyed hosts' responses and held to its budgets
 
     async def _addresses(self, writer: asyncio.StreamWriter, host: str) -> list[str] | None:
         """The host's public addresses; None (refused, and said so) when it has none or does not resolve."""
@@ -140,11 +149,15 @@ class Gate:
                 length = int(field.strip()) if field.strip().isdigit() else -1
             if lower == "transfer-encoding":
                 return self._refuse(writer, host, "a keyed request sends its length", "411 Length Required")
-            if lower not in DROPPED and lower != header.lower() and not lower.startswith("proxy-"):
+            plain = lower not in DROPPED and lower != "accept-encoding"  # the response comes as it is, to be read
+            if plain and lower != header.lower() and not lower.startswith("proxy-"):
                 kept.append((name.strip(), field.strip()))
         if not 0 <= length <= BODY_MAX:
             return self._refuse(writer, host, "a keyed request's body is 32 MB at most", "413 Payload Too Large")
         body = await asyncio.wait_for(reader.readexactly(length), WAIT * 6)
+        spent = self.meter.spent() if self.meter is not None else None
+        if spent is not None:
+            return self._refuse(writer, host, spent, "429 Too Many Requests")
         addresses = await self._addresses(writer, host)
         if addresses is None:
             return None
@@ -154,12 +167,17 @@ class Gate:
             return self._refuse(writer, host, "could not connect", "502 Bad Gateway")
         path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
         sent = [f"{method} {path} HTTP/1.1", f"Host: {host}", *(f"{n}: {v}" for n, v in kept)]
-        sent += [f"{header}: {value}", "Connection: close", f"Content-Length: {length}", "", ""]
+        sent += [f"{header}: {value}", "Accept-Encoding: identity", "Connection: close", f"Content-Length: {length}"]
         self.record({"proxy": "keyed", "host": host, "method": method})
-        up_writer.write("\r\n".join(sent).encode("latin-1") + body)
+        up_writer.write("\r\n".join([*sent, "", ""]).encode("latin-1") + body)
         await up_writer.drain()
-        await _pipe(up_reader, writer)  # the response as the host sent it; it closes after one
-        up_writer.close()
+        reading = Reading() if self.meter is not None else None
+        try:  # the response as the host sent it, read for its tokens as it passes; it closes after one
+            await _pipe(up_reader, writer, reading.feed if reading is not None else None)
+        finally:
+            up_writer.close()
+            if self.meter is not None and reading is not None:
+                self.meter.add(*reading.used())
         return None
 
     def _refuse(self, writer: asyncio.StreamWriter, host: str, why: str, status: str = "403 Forbidden") -> None:
@@ -236,12 +254,15 @@ class EgressProxy:
         self.root, self.resolver, self.connector, self.secure = root, resolver, connector, secure
         self.servers: dict[str, asyncio.Server] = {}
 
-    async def open(self, run_id: str, hosts: frozenset[str], record: Record, keyed: Keyed | None = None) -> Path:
-        """The run's socket; `keyed`: the hosts whose key the proxy sets (a CLI's keys), by host."""
+    async def open(
+        self, run_id: str, hosts: frozenset[str], record: Record, keyed: Keyed | None = None, meter: Meter | None = None
+    ) -> Path:
+        """The run's socket; `keyed`: the hosts whose key the proxy sets (a CLI's keys), by host; `meter`: what
+        meters their responses (rrotord/inference.py)."""
         self.root.mkdir(parents=True, exist_ok=True)
         path = self.root / f"{run_id}.sock"
         path.unlink(missing_ok=True)
-        gate = Gate(hosts, record, self.resolver, self.connector, keyed, self.secure)
+        gate = Gate(hosts, record, self.resolver, self.connector, keyed, self.secure, meter)
         self.servers[run_id] = await asyncio.start_unix_server(gate.handle, path=str(path))
         path.chmod(0o600)
         return path

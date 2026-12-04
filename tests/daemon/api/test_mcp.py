@@ -121,6 +121,7 @@ async def test_initialize_discover_ping_and_the_tools_listed(api):
         "connections_list",
         "connection_test",
         "license_show",
+        "inference_usage",
     ]
     assert tools[3]["annotations"]["readOnlyHint"] is True and tools[4]["inputSchema"]["required"] == ["program"]
     assert tools[1]["inputSchema"]["required"] == ["name", "title", "files"]

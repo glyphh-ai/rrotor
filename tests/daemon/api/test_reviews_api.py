@@ -22,6 +22,7 @@ from rrotord.audit import Audit
 from rrotord.catalogue import Catalogue
 from rrotord.errors import Forbidden, RrotorError
 from rrotord.graph import Graph
+from rrotord.inference import Inference
 from rrotord.manifest import Manifest
 from rrotord.programs import Version
 from rrotord.rules import PROPOSAL_FACTS, PROPOSALS, Rules, proposed
@@ -772,3 +773,20 @@ async def test_a_proposal_is_refused_when_it_is_not_one(team: Team, monkeypatch:
     assert (asked["step"], asked["data"]["code"]) == ("propose", "E_TRIAL")
     with pytest.raises(RrotorError, match="names it"):
         await ops.propose(s, run, "x", {"glyphh.json": "[]"}, None)
+
+
+# The inference metered here (rrotord/inference.py): the admin sees all of it, anyone else their own.
+
+
+async def test_the_admin_sees_all_the_inference_and_a_member_their_own(team: Team, tmp_path: Path):
+    status, body = await team.send(team.member, "GET", "/v1/inference")
+    assert (status, body) == (200, {"budgets": {"daily": None, "person_daily": None, "run": None}, "days": []})
+    s = team.api.services
+    s.runner.inference = Inference(tmp_path / "metered", daily=1000)
+    s.runner.inference.add("r1", "billing", member_of(team), 10, 5)
+    s.runner.inference.add("r2", "billing", "dana", 1, 1)
+    status, mine = await team.send(team.member, "GET", "/v1/inference")
+    assert (status, mine["owner"], [d["total"] for d in mine["days"]]) == (200, member_of(team), [15])
+    assert "people" not in mine["days"][0] and mine["budgets"]["daily"] == 1000
+    everything = await by_mcp(team, team.admin, "inference_usage")
+    assert everything["days"][0]["total"] == 17 and set(everything["days"][0]["people"]) == {member_of(team), "dana"}

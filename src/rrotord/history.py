@@ -54,10 +54,11 @@ def runs(found: Iterable[Run], ask: dict[str, Any]) -> dict[str, Any]:
     return {"runs": [row(r) for r in reversed(rows[-limit:])]}
 
 
-def counts(found: Iterable[Run], ask: dict[str, Any]) -> dict[str, Any]:
+def counts(found: Iterable[Run], ask: dict[str, Any], tokens: dict[str, int] | None = None) -> dict[str, Any]:
     """Each program's functions' runs by status (`{program: {function: {done, failed, ...}}}`), started at `since`
     or later (an ISO time; none: all), and the calls between them (`[{from, to, via, runs}]`, `<program>.<function>`
-    each, `via` the kind of the child's caller: `program` for a call, `trigger`)."""
+    each, `via` the kind of the child's caller: `program` for a call, `trigger`). With `tokens` (each run's inference
+    tokens, by its id: rrotord/inference.py), each function's `inference_tokens` too."""
     since = ask.get("since")
     if not (since is None or isinstance(since, str)):
         raise BadRequest("Ask {since?}: an ISO time.", code="E_HISTORY")
@@ -70,6 +71,8 @@ def counts(found: Iterable[Run], ask: dict[str, Any]) -> dict[str, Any]:
             continue
         held = programs.setdefault(r.program, {}).setdefault(r.function, {})
         held[r.status] = held.get(r.status, 0) + 1
+        if tokens is not None:
+            held["inference_tokens"] = held.get("inference_tokens", 0) + tokens.get(r.id, 0)
         if r.by in named:
             edge = (named[r.by], f"{r.program}.{r.function}", kind(r.caller))
             edges[edge] = edges.get(edge, 0) + 1

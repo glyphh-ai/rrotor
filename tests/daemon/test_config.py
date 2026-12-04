@@ -335,8 +335,12 @@ def test_calls_and_triggers_are_bounded_as_the_operator_says():
         "RROTOR_CALL_SECONDS": "60",
         "RROTOR_TRIGGER_CONCURRENCY": "1",
         "RROTOR_TRIGGER_QUEUE": "10",
+        "RROTOR_INFERENCE_DAILY_TOKENS": "1000000",
+        "RROTOR_INFERENCE_RUN_TOKENS": "50000",
     }
+    assert (c.inference_daily, c.inference_person_daily, c.inference_run) == (None, None, None)  # no budget
     c = config.load(SELF | given)
+    assert (c.inference_daily, c.inference_person_daily, c.inference_run) == (1000000, None, 50000)
     assert (c.unattended_clearance, c.call_depth, c.call_runs, c.call_seconds) == (0.4, 2, 5, 60)
     assert (c.trigger_concurrency, c.trigger_queue) == (1, 10)
     for bad in ("half", "1.5", "-0.1"):

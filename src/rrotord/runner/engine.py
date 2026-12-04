@@ -79,6 +79,7 @@ from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, RrotorErro
 from rrotord.folders import Folders
 from rrotord.graph import WRITES, Graph
 from rrotord.guard import Guard
+from rrotord.inference import Inference, Meter
 from rrotord.manifest import OWN_ADDRESS, Manifest, check_inputs
 from rrotord.otel import Telemetry
 from rrotord.parts import KNOWN, Parts
@@ -102,6 +103,7 @@ log = logging.getLogger("rrotor.runner")
 CALL_DEPTH, CALL_RUNS, CALL_SECONDS = 4, 32, 900.0
 CALL = "call"  # a child run's origin, and the step a refused call fails at
 PROPOSE = "propose"  # the step a refused proposal (ctx.propose) fails at
+BUDGET = "E_INFERENCE_BUDGET"  # a run an inference budget refused (rrotord/inference.py)
 PROPOSAL_FILES, PROPOSAL_BYTES = 500, 4 * 1024 * 1024  # what one proposal's files may hold: files, and bytes
 # places and settles a program's proposal (rrotord/api/ops.py, propose): the run, the program, its files, a note
 Proposer = Callable[[Run, str, dict[str, str], str | None], Awaitable[dict[str, Any]]]
@@ -210,6 +212,9 @@ class Runner:
         self.spent: dict[str, int] = {}  # each chain's children so far, by the chain's id (its budget of runs)
         self.triggers: Triggers | None = None  # the queue of events a run's end, a publication or a write adds to
         self.proposer: Proposer | None = None  # a program's proposal placed and settled; none: none is taken
+        # the inference the keyed hosts answer, metered and held to budgets (rrotord/inference.py); none: not metered
+        self.inference: Inference | None = None
+        self.budget_spent: dict[str, str] = {}  # the runs a budget refused, and why: each ends E_INFERENCE_BUDGET
         # what calls the programs' connections (rrotord/connections.py); none given: MCP ones only, with no licence
         self.connections = connections or Connections(vault, None)
         self.connecting: dict[str, set[asyncio.Task[dict[str, Any]]]] = {}  # each run's connection calls in flight
@@ -537,7 +542,8 @@ class Runner:
         reached = {own.hostname} if own is not None and own.scheme == "https" and own.hostname else set()
         hosts = frozenset(manifest.hosts) | reached
         record = lambda e: self.records.log(run.id, e)  # noqa: E731
-        socket = await self.proxy.open(run.id, hosts, record, keyed) if hosts or keyed else None
+        meter = self._meter(run) if keyed and self.inference is not None else None
+        socket = await self.proxy.open(run.id, hosts, record, keyed, meter) if hosts or keyed else None
         folder = self.programs.folder(run.program)
         if by_program:  # never a person's HOME (their sign-in) nor the CLI's own: one of the calling program's
             home = clis.program_home(folder, run.caller.removeprefix("program:")) if cli.home else None
@@ -587,6 +593,23 @@ class Runner:
         if speaks is not None:
             spec["agent"] = {"prompt": run.inputs.get("prompt")}
         await self._start(run, found, mounts, cli=spec, function=CLI, hosts=sorted(hosts), **paths)
+
+    def _meter(self, run: Run) -> Meter:
+        """A CLI run's inference, as its proxy meets it: counted to the run, the program that ran the CLI (else the
+        CLI), its owner and the day; a budget spent is an audit event `inference.refused`, and the run ends
+        E_INFERENCE_BUDGET."""
+        assert self.inference is not None  # noqa: S101  (only metered where it is kept)
+        program = run.caller.removeprefix("program:") if run.caller.startswith("program:") else run.program
+        owner = run.owner or "unknown"
+
+        def refused(why: str) -> None:
+            if run.id not in self.budget_spent:
+                self._audit(
+                    "inference.refused", **about(run), owner=owner, outcome={"status": "refused", "code": BUDGET}
+                )
+            self.budget_spent[run.id] = why
+
+        return Meter(self.inference, run.id, program, owner, refused, lambda n: self._count(run, "inference_tokens", n))
 
     def _parts_refused(self, program: str, found: Version) -> dict[str, Any] | None:
         """Why the run cannot go: a part its manifest asks for is not installed."""
@@ -1177,7 +1200,8 @@ class Runner:
                 )
             found = await asyncio.to_thread(self.records.all)
             if ask.get("op") == "counts":
-                said = histories.counts(found, ask)
+                tokens = self.inference.tokens() if self.inference is not None else None
+                said = histories.counts(found, ask, tokens)
             elif ask.get("op") == "runs":
                 said = histories.runs(found, ask)
             else:
@@ -1378,6 +1402,9 @@ class Runner:
         self.spent.pop(run.id, None)  # a chain that began here: its budget with it
         if (self.records.folder(run.id) / WORK).is_dir():  # a CLI's run: only it has a working folder
             result = self._cli_ended(run, result, hidden or [])
+        spent = self.budget_spent.pop(run.id, None)
+        if spent is not None:  # a budget refused it: whatever the CLI made of the refusal
+            result = failed(run.function, BUDGET, spent)
         result = await self._judged(run, result)
         run.status, run.result, run.pending, run.ended_at, run.waiting_since = (
             result["status"],

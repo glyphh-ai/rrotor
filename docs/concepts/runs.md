@@ -114,6 +114,7 @@ Result, its state). A watchdog, a report, a program that tunes its own schedule.
 - **`ctx.history.counts(since=None)`**: each program's functions' runs by status, started at `since` (an ISO time)
   or later, `{programs: {program: {function: {done, failed, ...}}}, calls: [{from, to, via, runs}]}`: the calls
   between them counted from each run's `by`, `via` the kind of the child's caller (`program` for a call, `trigger`).
+  Where inference is metered ([inference](inference.md)), each function's `inference_tokens` too.
 
 A test of a version is never in it (and a test may read it). It reads this node's records, as the rest of the runs'
 routes do. `history` widens what a version reads (its `access`: `history:read`), so a deploy that adds it waits

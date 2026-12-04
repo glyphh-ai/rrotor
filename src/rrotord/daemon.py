@@ -37,6 +37,7 @@ from rrotord.errors import RrotorError
 from rrotord.folders import Folders
 from rrotord.graph import Graph
 from rrotord.guard import Guard
+from rrotord.inference import Inference
 from rrotord.introspect import Introspector
 from rrotord.keys import public_key
 from rrotord.licence import Licence
@@ -180,6 +181,8 @@ class Daemon:
             call_runs=c.call_runs,
             call_seconds=float(c.call_seconds),
         )
+        # the inference the keyed hosts answer, metered at the proxy and held to the budgets (rrotord/inference.py)
+        self.runner.inference = Inference(c.data, c.inference_daily, c.inference_person_daily, c.inference_run)
         leading = self._leading
         # the events functions run on, kept on the volume (rrotord/triggers.py); a publication applied is one
         self.triggers = Triggers(

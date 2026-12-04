@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from rrotord.inference import Inference
 from rrotord.reviews import brought_in
 from rrotord.runner.record import Run
 from tests.daemon.runner.test_engine import Env
@@ -62,6 +63,10 @@ async def test_a_program_reads_every_programs_runs_and_their_counts(env):
     limited = await env.runner.call(program="watcher", function="start", inputs={"runs": {"limit": 1}})
     assert len(outcome(limited)["data"]["runs"]) == 1
     assert "history:read" in brought_in(env.programs.active("watcher"))["access"]  # it widens what a version reads
+    env.runner.inference = Inference(env.programs.root)  # metered: each function's tokens counted too
+    env.runner.inference.add(first.id, "worker", "local", 3, 4)
+    metered = await env.runner.call(program="watcher", function="start", inputs={})
+    assert outcome(metered)["data"]["counts"]["programs"]["worker"]["start"] == {"done": 2, "inference_tokens": 7}
 
 
 async def test_history_is_refused_without_the_manifests_word_or_a_good_ask(env):

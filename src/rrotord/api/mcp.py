@@ -849,6 +849,10 @@ async def license_show(s: Services, _: dict[str, Any]) -> dict[str, Any]:
     return await ops.license_show(s)
 
 
+async def inference_usage(s: Services, _: dict[str, Any]) -> dict[str, Any]:
+    return await ops.inference_usage(s)
+
+
 # Connections (rrotord/connections.py) and the licence (rrotord/licence.py)
 CONNECTION_TOOLS = (
     Tool(
@@ -875,6 +879,15 @@ CONNECTION_TOOLS = (
         "is free; a licence adds signing in through Glyphh, Glyphh-managed connections and the catalogue's review.",
         _obj({}),
         license_show,
+        True,
+    ),
+    Tool(
+        "inference_usage",
+        "The inference tokens the CLIs' vendor keys were answered with here, metered at the proxy, each day's (newest "
+        "first) by person and program, with the budgets (RROTOR_INFERENCE_*). The admin sees all of it; anyone else "
+        "their own.",
+        _obj({}),
+        inference_usage,
         True,
     ),
 )

@@ -53,8 +53,10 @@ def test_a_runs_facts_are_what_rrotor_observed_of_it():
         "clis_declared": 1,
         "cli_calls": 1,
         "connections_called": 0,
+        "inference_tokens": 0,
     }
     assert observed("done", 1, 60, (None, None, None), 0, {"connections_called": 2}, [])["connections_called"] == 2
+    assert observed("done", 1, 60, (None, None, None), 0, {"inference_tokens": 9}, [])["inference_tokens"] == 9
     refused = [{"proxy": "refused", "host": "evil.example"}] * 2
     other = observed("needs_input", 1, 60, (None, None), 0, {"ada_writes": 4}, refused)
     assert (other["status"], other["graph_access"], other["hosts_refused"]) == ("failed", "none", 2)

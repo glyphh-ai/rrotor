@@ -50,6 +50,7 @@ FACTS: dict[str, str] = {
     "clis_declared": "the CLIs its manifest names",
     "cli_calls": "the CLI commands it asked for, refused ones too",
     "connections_called": "the tools of its connections it called (ctx.connection), refused calls too",
+    "inference_tokens": "the inference tokens the keyed hosts answered it, read and written (rrotord/inference.py)",
 }
 BUILTIN: dict[str, Any] = {
     "vars": {
@@ -76,6 +77,7 @@ BUILTIN: dict[str, Any] = {
         "clis_declared": "int",
         "cli_calls": "int",
         "connections_called": "int",
+        "inference_tokens": "int",
     },
     "rules": [
         f"seconds <= limit_seconds + {SLACK}",
@@ -214,6 +216,7 @@ def observed(
         "clis_declared": clis,
         "cli_calls": asked.get("cli_calls", 0),
         "connections_called": asked.get("connections_called", 0),
+        "inference_tokens": asked.get("inference_tokens", 0),
     }
 
 

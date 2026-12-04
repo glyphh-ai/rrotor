@@ -14,6 +14,7 @@ import pytest
 from rrotord import clis
 from rrotord.audit import Audit, Who, acting
 from rrotord.errors import BadRequest, Forbidden, Unavailable
+from rrotord.inference import Inference
 from rrotord.sandbox.probe import Layers
 from rrotord.vault import Vault
 from tests.daemon.runner.test_engine import Env
@@ -193,9 +194,9 @@ async def test_a_clis_key_is_set_by_the_proxy_and_never_in_its_env(env, monkeypa
     opened: list[Any] = []
     open_proxy = env.proxy.open
 
-    async def noting(run_id: str, hosts: frozenset[str], record: Any, keyed: Any = None) -> Any:
+    async def noting(run_id: str, hosts: frozenset[str], record: Any, keyed: Any = None, meter: Any = None) -> Any:
         opened.append(keyed)
-        return await open_proxy(run_id, hosts, record, keyed)
+        return await open_proxy(run_id, hosts, record, keyed, meter)
 
     monkeypatch.setattr(env.proxy, "open", noting)
     key = {"secret": "KEY", "host": "api.vendor.com", "header": "x-api-key", "env": "VENDOR_KEY"}
@@ -207,6 +208,39 @@ async def test_a_clis_key_is_set_by_the_proxy_and_never_in_its_env(env, monkeypa
     data = outcome(await env.runner.cli_run(cli="tool", args=[]))["data"]
     assert data["stdout"] == "rrotor-proxied-key http://api.vendor.com/v1\n"
     assert opened[-1] == {"api.vendor.com": ("x-api-key", "Key sk-vendor-123456")}
+
+
+async def test_a_clis_inference_is_metered_and_a_spent_budget_fails_its_run(env, monkeypatch, tmp_path):
+    env.runner.inference = Inference(tmp_path / "metered", daily=10)
+    open_proxy = env.proxy.open
+
+    async def answering(run_id: str, hosts: frozenset[str], record: Any, keyed: Any = None, meter: Any = None) -> Any:
+        assert meter is not None and meter.spent() is None  # what the proxy asks before each request
+        meter.add(3, 4)  # a response's tokens
+        meter.add(0, 0)  # one that said none
+        if meter.inference.spent(run_id, meter.owner) is None:
+            meter.add(5, 0)
+        assert meter.spent() is not None and meter.spent() is not None  # spent: refused, audited once
+        return await open_proxy(run_id, hosts, record, keyed, meter)
+
+    monkeypatch.setattr(env.proxy, "open", answering)
+    key = {"secret": "KEY", "host": "api.vendor.com", "header": "x-api-key", "env": "VENDOR_KEY", "base_url": "URL"}
+    await deploy(env, cli={"keys": [key]}, secrets=["KEY"])
+    env.runner.vault.set("tool", "KEY", "sk-vendor-123456")
+    with acting(Who({"type": "sign-in", "sub": "dana"})):
+        run = await env.runner.cli_run(cli="tool", args=[], caller="program:billing")
+    result = outcome(run)
+    assert (run.status, result["data"]["code"]) == ("failed", "E_INFERENCE_BUDGET")
+    assert env.runner.inference.runs[run.id] == {
+        "program": "billing",
+        "owner": "dana",
+        "day": dt.datetime.now(dt.UTC).date().isoformat(),
+        "input": 8,
+        "output": 4,
+    }
+    events = env.runner.audit.read(None, 50)[0]
+    assert [e["owner"] for e in events if e["kind"] == "inference.refused"] == ["dana"]
+    assert env.runner.budget_spent == {}
 
 
 async def test_a_denied_argument_is_refused_wherever_it_stands(env):
@@ -223,9 +257,9 @@ async def test_a_cli_that_asks_this_rrotor_gets_its_address_and_where_it_is_publ
     opened: list[frozenset[str]] = []
     open_proxy = env.proxy.open
 
-    async def noting(run_id: str, hosts: frozenset[str], record: Any, keyed: Any = None) -> Any:
+    async def noting(run_id: str, hosts: frozenset[str], record: Any, keyed: Any = None, meter: Any = None) -> Any:
         opened.append(hosts)
-        return await open_proxy(run_id, hosts, record, keyed)
+        return await open_proxy(run_id, hosts, record, keyed, meter)
 
     monkeypatch.setattr(env.proxy, "open", noting)
     script = '#!/bin/sh\necho "$GLYPHH_ADA_URL ${HTTPS_PROXY:-no proxy}"\n'

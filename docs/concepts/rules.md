@@ -17,6 +17,7 @@ rrotor observed of it (never what the program says of itself) is checked against
 | `hosts_allowed`, `hosts_refused` | The connections its sandbox made to declared hosts, and those it tried to any other |
 | `clis_declared`, `cli_calls` | The CLIs its manifest names, and the commands it asked for, refused ones too |
 | `connections_called` | The tool calls it asked of its [connections](connections.md), refused ones too |
+| `inference_tokens` | The [inference](inference.md) tokens the keyed hosts answered it, read and written |
 
 The default rules are built in: a run ends within its time; it reads the graph only if its manifest names it and
 writes it only with `"graph": "write"`; it asks the Ada models only if its manifest names them and writes to them
@@ -51,8 +52,9 @@ the Ada models, refused asks too: a write is what needs `"ada": "write"`, [Ada m
 [publication](duck.md#publication)), `access_denied` (each `E_ACCESS_DENIED` the access plan answered its `ctx.graph`, `ctx.ada` or
 `ctx.duck`), `agent_datasets` and `agent_classified` (the datasets its queries run `as_agent` read, and those of
 them classified above 0, [access control](access-control.md#agents)), `hosts_allowed` and
-`hosts_refused` (the egress proxy's lines in its log), `clis_declared`, `cli_calls` and `connections_called` (the
-tool calls it asked of its connections, refused ones too). The rules are the node
+`hosts_refused` (the egress proxy's lines in its log), `clis_declared`, `cli_calls`, `connections_called` (the
+tool calls it asked of its connections, refused ones too) and `inference_tokens` (what the proxy metered of its
+keyed hosts' answers, [inference](inference.md)). The rules are the node
 `ruleset`/`default` (until its owner writes one, the built-in rules: `seconds <= limit_seconds + 20`,
 `implies(graph_reads > 0, graph_access != 'none')`, `implies(graph_writes > 0, graph_access == 'write')`,
 `implies(ada_reads > 0, ada_access != 'none')`, `implies(ada_writes > 0, ada_access == 'write')`,

@@ -28,6 +28,7 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 | `connections_list` `{program?}` | `GET /v1/connections`: each program's connections, never a secret ([connections](../concepts/connections.md)) |
 | `connection_test` `{program, connection}` | `POST /v1/programs/{name}/connections/{connection}/test`: one `tools/list`, each tool with `in_scope` |
 | `license_show` | `GET /v1/licence`: the licence's state, never the key ([the licence](../concepts/licence.md)) |
+| `inference_usage` | `GET /v1/inference`: the inference tokens metered at the proxy, by day, person and program, with the budgets; the admin's whole, anyone else's their own ([inference](../concepts/inference.md)) |
 | `secrets_list` `{program}`, `secret_set` `{program, name, value}`, `secret_delete` `{program, name}` | A program's secrets ([secrets](../concepts/secrets.md)): names only back, never a value |
 | `secrets_form` `{program}` | The secrets form ([secrets](../concepts/secrets.md)): `{program, secrets, unset, how}`, shown in the panel `ui://rrotor/secrets/1`, where the person types each value; never a value in the chat |
 | `graph_schema`, `graph_search` `{query, types?, limit?, expand?}`, `graph_node` `{type, key}`, `graph_nodes` `{type, where?, limit?, offset?}`, `graph_neighbours` `{type, key, rel?, direction?, depth?, limit?}` | The graph, read: `GET /v1/graph` and `POST /v1/graph/{op}` ([the graph](../concepts/graph.md)) |

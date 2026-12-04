@@ -1422,6 +1422,18 @@ async def connection_test(s: Services, program: Any, name: Any) -> dict[str, Any
     return {**detail, "kind": connection.kind, "scope": list(connection.tools), "tools": tools}
 
 
+async def inference_usage(s: Services) -> dict[str, Any]:
+    """The inference metered on this node (rrotord/inference.py), the newest day first, with the budgets: the admin
+    sees each day's tokens, its people's and its programs'; anyone else their own alone (`owner`: who they are)."""
+    held = s.runner.inference
+    if held is None:
+        return {"budgets": {"daily": None, "person_daily": None, "run": None}, "days": []}
+    if admin(s):
+        return held.view(None)
+    mine = reviewing.who(current().actor)
+    return {**held.view(mine), "owner": mine}
+
+
 async def license_show(s: Services) -> dict[str, Any]:
     """The licence: none, valid (its tier and expiry), expired or bad. Never the key itself."""
     return licences.view_of(s.licence)

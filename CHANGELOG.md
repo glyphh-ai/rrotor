@@ -34,6 +34,12 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 - **History** ([runs](docs/concepts/runs.md#history)): a program with `"history": "read"` reads every program's runs
   with `ctx.history.runs(program=, function=, limit=)` and `ctx.history.counts(since=)` (by status, with the calls
   between them), never inputs, results or state; `HistoryError`, `FakeHistory`.
+- **Inference metered, and budgets** ([inference](docs/concepts/inference.md)): the egress proxy reads each keyed
+  host's response as it passes (Anthropic, OpenAI and Gemini usage, JSON or streamed, never buffered) and counts the
+  tokens to the run, program, owner and day; `RROTOR_INFERENCE_DAILY_TOKENS`, `_PERSON_DAILY_TOKENS` and
+  `_RUN_TOKENS` refuse the next request 429 once spent (`inference.refused`, the run `E_INFERENCE_BUDGET`);
+  `GET /v1/inference` (MCP `inference_usage`), the run fact `inference_tokens`, and each function's in
+  `ctx.history.counts`.
 
 ### Security
 
