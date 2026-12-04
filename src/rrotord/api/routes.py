@@ -428,6 +428,9 @@ def setup(app: web.Application, s: Services) -> None:
     async def contract_check(request: web.Request) -> web.Response:
         return web.json_response(ops.contract_check(s, await body(request)))
 
+    async def network_test(request: web.Request) -> web.Response:
+        return web.json_response(await ops.network_test(s, await body(request)))
+
     async def run_status(request: web.Request) -> web.Response:
         return web.json_response(await ops.run_status(s, request.match_info["run_id"]))
 
@@ -777,6 +780,7 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_get("/v1/loops/{loop}", loop_status)
     app.router.add_post("/v1/loops/{loop}/cancel", loop_cancel)
     app.router.add_post("/v1/contracts/check", contract_check)
+    app.router.add_post("/v1/tests/network", network_test)
     app.router.add_get("/v1/approvals", approvals)
     app.router.add_post("/v1/hooks/{program}/{function}", hook)
     app.router.add_get("/v1/dead", runs_dead)

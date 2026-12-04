@@ -69,6 +69,39 @@ tight, whatever the version's manifest says:
 What it is refused answers `E_TRIAL` in the program. The run says `trial: true` and its origin is `test`; it is an
 audit event `run.test`, not `run.call`, and it is the caller's own, as any run.
 
+## Testing a network
+
+Several versions are tried together with `POST /v1/tests/network` (MCP `network_test`):
+
+```json
+{
+  "programs": {"intake": 4, "triage": 7},
+  "entry": {"program": "intake", "function": "start", "inputs": {"ticket": 1}},
+  "fixtures": {
+    "connections": {"crm.lookup": {"result": {"name": "Ada"}, "tokens": 0}},
+    "agents": {"claude": {"reply": "refund", "tokens": 900}},
+    "clis": {"gh": {"exit_code": 0, "stdout": "clean"}}
+  },
+  "expect": {"status": "done", "outputs": {"type": "object", "required": ["route"]}}
+}
+```
+
+Each program's test must be the caller's, as for one version (`E_OWNER`). Every run is a test of its version, held
+as above, except:
+
+- `ctx.call` runs between the programs under test only, at the versions given (a proposed one too); any other is
+  refused `E_NETWORK`. `calls` and the grants of `call` still hold.
+- Connections, agents and CLIs answer from `fixtures`, never the network: one without a fixture fails
+  `E_FIXTURE`. A fixture's `tokens` are counted.
+- The graph, DuckDB and Ada are forked: copied into a throwaway folder at the start, read and written there, and
+  deleted at the end. The real ones are never written.
+- A loop's iterations (`ctx.recur`) run to their end; contracts (`outputs`, `pre`, `post`) are held as ever.
+
+It answers `{test, passed, entry, expect, runs: [{run_id, program, function, version, status, seconds, by,
+code}], calls: [{from, to}], tokens}`. `passed`: the entry ended as `expect.status` says (`done` unless said), its
+data meets `expect.outputs`, and no run broke a contract or missed a fixture. A run still waiting at the end is
+cancelled. An audit event `network.test`; each run says `network`.
+
 ## Proposals by programs
 
 A program whose manifest says `"propose": true` may propose a version of a program itself, with

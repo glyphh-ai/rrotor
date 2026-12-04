@@ -73,6 +73,7 @@ from rrotord import clis, contracts
 from rrotord import duck as ducks
 from rrotord import history as histories
 from rrotord import log as logs
+from rrotord import network as networks
 from rrotord.ada import Ada
 from rrotord.audit import Audit, Who, acting, current, initiating, initiator_now
 from rrotord.connections import Connections
@@ -229,6 +230,7 @@ class Runner:
         self.chains, self.loops, self.once = Chains(data / "chains"), Loops(data / "loops"), Once(data / "once")
         self.recurring: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}  # each run's next iteration, asked
         self.looping: set[asyncio.Task[None]] = set()  # next iterations being started
+        self.networks: dict[str, networks.Network] = {}  # the network tests running, by id
         self.triggers: Triggers | None = None  # the queue of events a run's end, a publication or a write adds to
         self.proposer: Proposer | None = None  # a program's proposal placed and settled; none: none is taken
         # the inference the keyed hosts answer, metered and held to budgets (rrotord/inference.py); none: not metered
@@ -297,6 +299,7 @@ class Runner:
         trial: bool = False,
         initiator: dict[str, Any] | None = None,
         loop: dict[str, Any] | None = None,
+        network: str | None = None,
     ) -> Run:
         """A run opened and its first Result; the call is an audit event either way (`refused` with its code when it
         never became a run). `folders`: the machine's folders the run is given (rrotord/folders.py); the call is
@@ -325,6 +328,7 @@ class Runner:
                 trial,
                 initiator,
                 loop,
+                network,
             )
         except RrotorError as err:
             asked = {"program": program, "version": version, "function": function, "run_id": run_id}
@@ -349,6 +353,7 @@ class Runner:
         trial: bool = False,
         initiator: dict[str, Any] | None = None,
         loop: dict[str, Any] | None = None,
+        network: str | None = None,
     ) -> Run:
         if not self.layers.ready:
             raise Unavailable(
@@ -371,7 +376,9 @@ class Runner:
         )
         run.clearance, run.subject, run.folders = clearance, clis.subject_of(current().actor), given
         run.owner = owner_of(current().actor)
-        run.chain, run.by, run.trial, run.loop = chain, by, trial, loop
+        run.chain, run.by, run.trial, run.loop, run.network = chain, by, trial, loop, network
+        if network is not None:
+            self.networks[network].runs.append(run.id)
         run.initiator = initiator or initiator_now()  # a root's, from who asked; else the root's, unchanged
         self.records.save(run)
         self.records.log(run.id, {"event": "called", "function": function, "caller": caller, "version": found.version})
@@ -850,7 +857,7 @@ class Runner:
             loop=run.loop,
             secrets={"declared": [] if run.trial else manifest.secrets, "values": values},
             sqlite="sqlite" in manifest.databases,
-            clis={name: self._cli_patterns(name) for name in manifest.clis},
+            clis={name: self._cli_patterns(name) or self._faked(run, name) for name in manifest.clis},
             graph=manifest.graph,
             ada=manifest.ada_access,
             duck=manifest.duck,
@@ -868,9 +875,18 @@ class Runner:
         detail = {"connection": name, "tool": tool if isinstance(tool, str) else None}
         try:
             manifest = self.programs.get(run.program, run.version).manifest
-            self._held(run, "connection call")
-            self._on_head(run, "A connection call")  # its credential is the head's vault's
-            data = await self._connection_call(run, manifest, name, tool, ask.get("arguments"))
+            if run.network is not None:  # a network test's fixture answers it
+                link = manifest.connections.get(name)
+                if link is None or tool not in link.tools:
+                    raise Forbidden(
+                        f"{run.program} does not name {name}.{tool} among its connections.",
+                        code="E_CONNECTION_UNDECLARED",
+                    )
+                data = self.networks[run.network].connection(name, tool)
+            else:
+                self._held(run, "connection call")
+                self._on_head(run, "A connection call")  # its credential is the head's vault's
+                data = await self._connection_call(run, manifest, name, tool, ask.get("arguments"))
         except RrotorError as err:
             self._audit("connection.call", **about(run), **detail, outcome={"status": "refused", "code": err.code})
             self.records.log(run.id, {"event": "connection", **detail, "code": err.code})
@@ -899,6 +915,14 @@ class Runner:
     def _stop_connections(self, run_id: str) -> None:
         for task in self.connecting.pop(run_id, set()):
             task.cancel()
+
+    def _faked(self, run: Run, name: str) -> dict[str, Any] | None:
+        """A CLI not installed here, in a network test: its fixture answers it, so the worker may ask (spoken to as
+        an agent when the fixture is an agent's)."""
+        net = self.networks.get(str(run.network))
+        if net is None:
+            return None
+        return {"allow": [], "approvals": [], "agent": name in (net.fixtures.get("agents") or {})}
 
     def _cli_patterns(self, name: str) -> dict[str, Any] | None:
         """What a program's ctx.cli and ctx.agent check first of a CLI it names: its allow and approval patterns, and
@@ -968,6 +992,8 @@ class Runner:
             return self.program_contract(run, ask["contract"])
         if isinstance(ask.get("find"), dict):  # ctx.find, a read
             return self.program_find(run, ask["find"])
+        if run.trial and run.network is not None and "propose" not in ask:
+            return await self._networked(run, name, ask)
         if run.trial:
             step = CALL if isinstance(ask.get("call"), dict) else PROPOSE if "propose" in ask else CLI
             return failed(step, "E_TRIAL", "A test of a version runs no CLI, agent or other program, nor proposes.")
@@ -1014,24 +1040,25 @@ class Runner:
             access = self.programs.get(run.program, run.version).manifest.graph
             if access is None:
                 raise Forbidden(f"{run.program} does not name the graph in its glyphh.json.", code="E_GRAPH_UNDECLARED")
-            self._held(run, "write of the graph", op in WRITES)
+            self._held(run, "write of the graph", op in WRITES, forked=True)
             if op in WRITES and access != "write":
                 raise Forbidden(
                     f'{run.program} reads the graph: writing needs "graph": "write".', code="E_GRAPH_READONLY"
                 )
-            if self.graph is None:
+            graph = self.networks[run.network].graph if run.network is not None else self.graph
+            if graph is None:
                 raise Unavailable("This rrotor keeps no graph.", code="E_GRAPH")
             who = self._who(run)
             if self.guard is not None:
                 self.guard.graph_before(who, op, ask)
-            data = await self.graph.call(op, ask, run.program)
+            data = await graph.call(op, ask, run.program)
             if self.guard is not None:
                 data = self.guard.graph_after(who, op, ask, data)
         except RrotorError as err:
             return self._refused(run, "graph", err)
         if op in WRITES:
             self.records.log(run.id, {"event": "graph", "op": op, **data})
-            if self.triggers is not None:
+            if self.triggers is not None and not run.trial:
                 self.triggers.written(op, Guard.types(ask), run)
         return {"status": "done", "data": data}
 
@@ -1049,12 +1076,13 @@ class Runner:
             access = manifest.ada_access
             if access is None:
                 raise Forbidden(f"{run.program} does not name ada in its glyphh.json.", code="E_ADA_UNDECLARED")
-            self._held(run, "record to Ada", op in adas.WRITES)
+            self._held(run, "record to Ada", op in adas.WRITES, forked=True)
             if op in adas.WRITES and access != "write":
                 raise Forbidden(f'{run.program} asks Ada: recording needs "ada": "write".', code="E_ADA_READONLY")
             if manifest.ada_learn == "approved" and graded(op, args):
                 self._approved(run, op, approval)
-            if self.ada is None:
+            ada = self.networks[run.network].ada if run.network is not None else self.ada
+            if ada is None:
                 raise Unavailable("This rrotor keeps no Ada models.", code="E_ADA")
             asked = args.get("clearance")
             if not isinstance(asked, int | float) or asked > run.clearance:
@@ -1062,7 +1090,7 @@ class Runner:
             who = self._who(run)
             if self.guard is not None:
                 self.guard.ada_before(who, op, args)
-            data = await self.ada.call(op, args, run.program)
+            data = await ada.call(op, args, run.program)
             if self.guard is not None:
                 data = self.guard.ada_after(who, op, args, data)
         except RrotorError as err:
@@ -1170,7 +1198,9 @@ class Runner:
         try:
             if version is not None and (isinstance(version, bool) or not isinstance(version, int) or version < 1):
                 raise BadRequest("A call's version is a whole number from 1.", code="E_VERSION")
-            if version is not None:
+            if run.network is not None:  # a network test calls only its programs, at their versions
+                version = self.networks[run.network].version(program)
+            elif version is not None:
                 self.pinnable(program, version)
             if not self.declares(run, program, function, version):
                 raise Forbidden(
@@ -1197,6 +1227,8 @@ class Runner:
                 chain=chain,
                 by=run.id,
                 initiator=run.initiator,
+                trial=run.trial,
+                network=run.network,
             )
         except RrotorError as err:
             if not started:
@@ -1251,6 +1283,76 @@ class Runner:
         except Exception:
             log.exception("a call's edge was not written", extra=about(run))
 
+    async def _networked(self, run: Run, name: str, ask: dict[str, Any]) -> dict[str, Any]:
+        """What a run in a network test asks beside the stores: a call of another program under test, or a CLI or
+        an agent its manifest names, answered from the test's fixtures (E_FIXTURE without one)."""
+        if isinstance(ask.get("call"), dict):
+            return await self.program_call(run, ask["call"])
+        net = self.networks[str(run.network)]
+        self._count(run, "cli_calls")
+        try:
+            if name not in self.programs.get(run.program, run.version).manifest.clis:
+                raise Forbidden(f"{run.program} does not name the CLI {name} in its clis.", code="E_CLI_UNDECLARED")
+            if isinstance(ask.get("agent"), dict):
+                said = net.agent(name, ask["agent"])
+                self.records.log(run.id, {"event": "fixture", "agent": name})
+                return said
+            data = net.cli(name)
+        except RrotorError as err:
+            return failed(CLI, err.code, err.message)
+        self.records.log(run.id, {"event": "fixture", "cli": name})
+        return {"status": "done", "data": data}
+
+    async def network_test(self, data: dict[str, Any], caller: str = "claude") -> dict[str, Any]:
+        """A network test (docs/specs/chn-completion.md, 4; rrotord/network.py): the entry run, as a test of a
+        version, with the other programs under test at their versions; its calls among them allowed, its
+        connections, agents and CLIs answered from fixtures, its graph, DuckDB and Ada forked into a throwaway
+        folder, its loops' iterations run to their end. Answers each run, the tree of calls, the fixtures' tokens
+        and whether it passed. An audit event `network.test`."""
+        programs, entry, fixtures, expect = networks.asked(data)
+        for name, version in programs.items():
+            self.programs.get(name, version)
+        net = networks.Network(new_id(self.node()), programs, fixtures, networks.folder())
+        try:
+            await asyncio.to_thread(self._forked, net)
+            self.networks[net.id] = net
+            first = await self.call(
+                program=str(entry["program"]),
+                function=str(entry.get("function") or "start"),
+                inputs=dict(entry.get("inputs") or {}),
+                version=programs[str(entry["program"])],
+                caller=caller,
+                origin="test",
+                trial=True,
+                network=net.id,
+            )
+            while net.tasks:
+                await asyncio.gather(*list(net.tasks), return_exceptions=True)
+            for run_id in list(net.runs):
+                found = self.records.load(run_id)
+                if found is not None and not found.final:
+                    await self.cancel(run_id)
+            runs = [r for r in (self.records.load(i) for i in net.runs) if r is not None]
+            said = networks.answered(net, runs, self.records.load(first.id) or first, expect)
+        finally:
+            self.networks.pop(net.id, None)
+            await asyncio.to_thread(net.close)
+        self._audit("network.test", test=net.id, programs=programs, passed=said["passed"], runs=len(said["runs"]))
+        return said
+
+    def _forked(self, net: networks.Network) -> None:
+        """A network test's stores: the graph, Ada's models and DuckDB copied into its folder."""
+        net.graph = networks.fork_graph(self.graph, net.folder)
+        if self.ada is not None:
+            networks.fork_tree(self.ada.root, net.folder / "ada")
+            net.ada = adas.Ada(net.folder)
+        if self.guard is not None:
+            duck = None
+            if self.guard.ducks is not None:
+                networks.fork_tree(self.guard.ducks.folder, net.folder / "duck")
+                duck = ducks.Duck(net.folder, self.programs.files, self.programs.data)
+            net.guard = Guard(self.guard.access, duck, self.guard.audit, net.graph)
+
     # loops and lineage (docs/specs/chn-completion.md, 1)
 
     def lineage(self, run: Run) -> str:
@@ -1286,7 +1388,7 @@ class Runner:
                 raise Forbidden(
                     f"{run.program}.{run.function} declares no loop (recurs) in glyphh.json.", code="E_RECUR_UNDECLARED"
                 )
-            self._held(run, "next iteration")
+            self._held(run, "next iteration", forked=True)
             if not isinstance(inputs, dict):
                 raise BadRequest("A next iteration's inputs are an object.", code="E_INPUTS")
             check_inputs(fn, inputs)
@@ -1331,6 +1433,10 @@ class Runner:
             task = asyncio.create_task(self._iterate(run, *asked))
             self.looping.add(task)
             task.add_done_callback(self.looping.discard)
+            if run.network is not None and run.network in self.networks:  # its test waits for it
+                held = self.networks[run.network].tasks
+                held.add(task)
+                task.add_done_callback(held.discard)
             return
         if asked is not None:
             self.records.log(run.id, {"event": "loop ended", "status": run.status})
@@ -1362,6 +1468,8 @@ class Runner:
                     by=run.id,
                     initiator=run.initiator,
                     loop=loop,
+                    trial=run.trial,
+                    network=run.network,
                 )
             except RrotorError as err:
                 log.warning("a loop's next iteration was refused", extra={**about(run), "code": err.code})
@@ -1414,9 +1522,10 @@ class Runner:
         return Principal("program", run.program, run.clearance)
 
     @staticmethod
-    def _held(run: Run, what: str, op: bool = True) -> None:
-        """What a test of a version does not do (`op`: this ask is one), refused 403 `E_TRIAL`."""
-        if run.trial and op:
+    def _held(run: Run, what: str, op: bool = True, forked: bool = False) -> None:
+        """What a test of a version does not do (`op`: this ask is one), refused 403 `E_TRIAL`; in a network test,
+        what its forked stores take (`forked`) is done to them."""
+        if run.trial and op and not (forked and run.network is not None):
             raise Forbidden(f"A test of a version makes no {what}.", code="E_TRIAL")
 
     async def program_propose(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
@@ -1592,16 +1701,17 @@ class Runner:
             manifest = self.programs.get(run.program, run.version).manifest
             if manifest.duck is None:
                 raise Forbidden(f"{run.program} does not name duck in its glyphh.json.", code="E_DUCK_UNDECLARED")
-            self._held(run, "write of DuckDB", write)
+            self._held(run, "write of DuckDB", write, forked=True)
             if write and manifest.duck != "write":
                 raise Forbidden(f'{run.program} only reads: a write needs "duck": "write".', code="E_DUCK_READONLY")
-            if self.guard is None:
+            guard = self.networks[run.network].guard if run.network is not None else self.guard
+            if guard is None:
                 raise Unavailable("This rrotor keeps no DuckDB.", code="E_DUCK")
             if agent is not None and agent not in manifest.clis:
                 raise Forbidden(f"{run.program} does not name the CLI {agent} in its clis.", code="E_CLI_UNDECLARED")
             if write:
                 self._on_head(run, "A write of DuckDB")
-            data = await self.guard.duck(self._who(run, agent), run.program, op, ask, manifest.datasets, run.id)
+            data = await guard.duck(self._who(run, agent), run.program, op, ask, manifest.datasets, run.id)
         except RrotorError as err:
             if isinstance(err.detail.get("publication"), dict):
                 self._published(run, err.detail["publication"])
@@ -1617,7 +1727,7 @@ class Runner:
         if agent is not None:
             fed = sorted(set((ask.get("use") or {}).values()))
             self._count(run, "agent_datasets", len(fed))
-            self._count(run, "agent_classified", sum(self.guard.access.entry(n)["classification"] > 0 for n in fed))
+            self._count(run, "agent_classified", sum(guard.access.entry(n)["classification"] > 0 for n in fed))
             self.records.log(run.id, {"event": "agent_data", "agent": agent, "datasets": fed})
             self._audit("agent.data", **about(run), agent=agent, datasets=fed, outcome={"status": "done", "code": None})
         return {"status": "done", "data": data}

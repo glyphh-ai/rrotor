@@ -153,6 +153,10 @@ async def contract_check(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return ops.contract_check(s, args)
 
 
+async def network_test(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.network_test(s, args)
+
+
 async def approvals(s: Services, _: dict[str, Any]) -> dict[str, Any]:
     return {"approvals": await ops.approvals(s)}
 
@@ -1042,6 +1046,24 @@ TOOLS: tuple[Tool, ...] = (
         _obj({"from": {"type": "string"}, "to": {"type": "string"}}, ["from", "to"]),
         contract_check,
         True,
+    ),
+    Tool(
+        "network_test",
+        "Test several program versions together (proposed ones too): programs {name: version}, entry {program, "
+        "function?, inputs?}, fixtures {connections: {'<conn>.<tool>': {result, tokens?}}, agents: {'<cli>': {reply, "
+        "tokens?}}, clis: {'<cli>': {exit_code, stdout, tokens?}}}, expect {status?, outputs?}. Calls among them run; "
+        "nothing reaches out; the graph, DuckDB and Ada are forked copies. Answers each run, the calls, tokens, "
+        "passed.",
+        _obj(
+            {
+                "programs": {"type": "object"},
+                "entry": {"type": "object"},
+                "fixtures": {"type": "object"},
+                "expect": {"type": "object"},
+            },
+            ["programs", "entry"],
+        ),
+        network_test,
     ),
     Tool(
         "approvals",

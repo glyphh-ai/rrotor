@@ -33,6 +33,10 @@ is named under **Migration** in its version, and the [release notes](docs/releas
   `@<CLASSIFICATION>`), each callee still granted by the access plan; `ctx.find(classification=, consumes=,
   produces=, feeds=)` lists only what a run may call; `ctx.call(..., version=N)` pins an approved version
   (`E_VERSION_UNAPPROVED`, `E_VERSION_MISSING`); the caller's run keeps `called`, and the graph an edge `run_called`.
+- **Network tests** ([testing a network](docs/concepts/reviews.md#testing-a-network)): `network_test` (MCP) and
+  `POST /v1/tests/network` run several versions together, proposed ones too: calls among them allowed, connections,
+  agents and CLIs answered from fixtures (`E_FIXTURE`), the graph, DuckDB and Ada forked and thrown away, loops run
+  to their end, contracts held; answers each run, the calls, the fixtures' tokens and `passed`.
 - **The CHN completion spec** ([docs/specs/chn-completion.md](docs/specs/chn-completion.md)).
 
 - **The app at the root** ([apps](docs/concepts/apps.md#the-app-at-the-root)): the admin sets one app a rrotor serves

@@ -44,3 +44,19 @@ async def test_a_contract_is_checked_over_rest_and_mcp(api):
     assert said["structuredContent"]["compatible"] is True
     status, body = await send(api, "POST", "/v1/contracts/check", json={"from": "a.start"})
     assert status == 400
+
+
+DONE = "from rrotor import Result\n\ndef start(ctx, inputs):\n    return Result.done({'ok': True})\n"
+
+
+async def test_a_network_test_over_rest_and_mcp(api):
+    install(api.services.programs, manifest("a"), DONE)
+    asked = {"programs": {"a": 1}, "entry": {"program": "a"}}
+    status, body = await send(api, "POST", "/v1/tests/network", json=asked)
+    assert (status, body["passed"], body["entry"]["data"]) == (200, True, {"ok": True})
+    said: dict[str, Any] = await tool(api, "network_test", **asked)
+    assert said["structuredContent"]["passed"] is True
+    status, body = await send(api, "POST", "/v1/tests/network", json={"programs": "a"})
+    assert (status, body["error"]["code"]) == (400, "E_NETWORK")
+    status, body = await send(api, "POST", "/v1/tests/network", json={"programs": {"a": "1"}, "entry": {}})
+    assert (status, body["error"]["code"]) == (400, "E_NETWORK")
