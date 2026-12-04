@@ -24,7 +24,9 @@ The same operations are MCP tools: [the MCP tools](mcp-tools.md). Every stable c
   ([hosted machines](../operations/hosted-machines.md)); a self-hosted one only `RROTOR_PUBLIC_HOST`; any other `Host` is 421 `E_HOST`.
   A self-hosted rrotor Glyphh runs in its one Fly app replays another rrotor's host under the same domain to the
   machine the server's `POST /v1/runtime/route` names (`rrotord/route.py`,
-  [several rrotors in one Fly app](../operations/hosted-machines.md#several-rrotors-in-one-fly-app)).
+  [several rrotors in one Fly app](../operations/hosted-machines.md#several-rrotors-in-one-fly-app)), and a host a
+  rrotor was renamed from, while the server still names it with `moved_to`, is answered 308 to the same path and
+  query at its host now.
 - **Open:** `GET /healthz`, `GET /readyz`, and `GET /.well-known/oauth-protected-resource` (and `…/mcp`): `{resource:
   https://<address>/mcp, authorization_servers: [RROTOR_SERVER], scopes_supported: [account]}` (with no server,
   `authorization_servers` is empty). A refusal is 401

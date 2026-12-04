@@ -12,6 +12,9 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ### Added
 
+- **A renamed hosted rrotor's old host redirects** ([hosted machines](docs/operations/hosted-machines.md)): a host
+  the server's `POST /v1/runtime/route` answers with `moved_to` is answered 308 to the same path and query at that
+  host, from any machine, a replayed request too, and only to a host one label under the same domain.
 - **The app at the root** ([apps](docs/concepts/apps.md#the-app-at-the-root)): the admin sets one app a rrotor serves
   at its address alone (`PUT /v1/apps/default`, MCP `app_default`), with its calls, stream and files beside it.
 - **The welcome page** ([apps](docs/concepts/apps.md#the-app-at-the-root)): with no app at the root, a browser there

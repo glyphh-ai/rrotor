@@ -77,3 +77,8 @@ sequenceDiagram
   (`/mcp`). `fly-replay` carries bodies up to 1 MB.
 - **When every machine is stopped**, Fly starts one, perhaps not the host's; it boots and replays, then stops again
   when idle.
+- **A renamed rrotor's old host** (the server's `hosting_rename`, its `docs/specs/hosting.md#renaming`): for 30 days
+  the server answers it with the rrotor's machine and `moved_to`, its host now, and whichever machine has the request
+  answers 308 to the same path and query there (`api/gate.py`), a request Fly replayed already too; never cached by
+  Fly's proxy. Then the server answers 404 and it is 421 `E_HOST` like any unknown host. Claude's connector at the
+  old address is added again at the new one: its sign-in was bound to the old address.
