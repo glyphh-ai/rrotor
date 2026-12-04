@@ -661,6 +661,7 @@ class FakeConnection:
         # ctx.remote: what each `<program>.<function>` of the rrotor it reaches answers (a Result, its data, or a
         # function of the inputs answering either); `remote_calls` lists (program.function, inputs)
         self.runs = dict(runs or {})
+        self.rrotor = runs is not None  # a connection given runs is another rrotor's ("rrotor": true)
         self.remote_calls: list[tuple[str, dict[str, Any]]] = []
 
     def ask(self, ask: dict[str, Any]) -> dict[str, Any]:
@@ -677,6 +678,9 @@ class FakeConnection:
 
     def _remote(self, ask: dict[str, Any]) -> dict[str, Any]:
         callee, inputs = f"{ask['program']}.{ask['function']}", dict(ask["inputs"])
+        if not self.rrotor:
+            reason = 'This connection has no runs (on rrotor: it does not say "rrotor": true).'
+            return {"status": "failed", "data": {"code": "E_CONNECTION_NOT_RROTOR", "reason": reason}}
         if "program_call" not in self.tools:
             reason = f"This connection's tools do not allow program_call: {', '.join(self.tools) or 'none'}."
             return {"status": "failed", "data": {"code": "E_CONNECTION_TOOL", "reason": reason}}

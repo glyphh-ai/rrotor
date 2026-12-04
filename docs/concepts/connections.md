@@ -68,11 +68,12 @@ egress is; `RROTOR_CONNECTIONS_PRIVATE=on` lets connections reach private addres
 
 ## Another rrotor as a connection
 
-Every MCP tool call a run makes carries its lineage, in headers rrotord builds from the run (a program never sets
-them; `rrotord/federation.py`): `Rrotor-Run` (the run's id), `Rrotor-Chain` (`{id, depth}`), `Rrotor-Initiator`
-(who started the work), `Rrotor-Budget` (`{runs, seconds, tokens}` left of its chain) and `Rrotor-Origin` (this
-rrotor's address). Any MCP server receives them, so a connection to a server outside the org learns the run's
-initiator.
+A connection that says `"rrotor": true` (`{"mcp": "https://other-rrotor/mcp", "tools": ["program_call"],
+"rrotor": true}`) is another rrotor's `/mcp`. Its calls, and only its, carry the run's lineage, in headers rrotord
+builds from the run (a program never sets them; `rrotord/federation.py`): `Rrotor-Run` (the run's id),
+`Rrotor-Chain` (`{id, depth}`), `Rrotor-Initiator` (who started the work), `Rrotor-Budget` (`{runs, seconds,
+tokens}` left of its chain) and `Rrotor-Origin` (this rrotor's address). Any other MCP server is sent none of them:
+the initiator, a person's id, never leaves for a server the manifest does not say is a rrotor.
 
 A rrotor receiving them on `/mcp` starts a `program_call`'s run as a member of the caller's chain: one deeper
 (refused past its own depth, `E_CALL_DEPTH`), its runs and seconds the smaller of its own budget and what was sent,
@@ -81,7 +82,8 @@ what was sent is a claim, kept beside the caller the gate authenticated, never i
 read are ignored whole.
 
 A program calls a function on another rrotor with **`ctx.remote(connection, program, function="start",
-inputs=None, key=None)`**, through a connection to that rrotor's `/mcp` whose `tools` allow `program_call` (its
+inputs=None, key=None)`**, through a connection that says `"rrotor": true` (else `E_CONNECTION_NOT_RROTOR`) and
+whose `tools` allow `program_call` (its
 credential a runtime key of that rrotor, `CONNECTION_<NAME>`). Once per run, as `ctx.call`: the remote run's data
 when it is done; a remote run that waits puts this run in waiting with its step and prompt, and the person's answer
 to this run is sent on with `program_continue` (the call asked again reads it with `run_status`); this run's end

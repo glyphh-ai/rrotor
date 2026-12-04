@@ -665,11 +665,16 @@ class Connection(BaseModel):
     mcp: str | None = None
     app: Annotated[str, Field(pattern=APP_SLUG)] | None = None
     tools: list[Annotated[str, Field(pattern=TOOL)]] = Field([], max_length=500)
+    # the server is another rrotor's /mcp: its calls carry the run's lineage (rrotord/federation.py), and ctx.remote
+    # reaches it; any other server is sent none
+    rrotor: bool = False
 
     @model_validator(mode="after")
     def _kind(self) -> Connection:
         if (self.mcp is None) == (self.app is None):
             raise ValueError('a connection is {"mcp": "https://..."} or {"app": "<app>"}, one of them')
+        if self.rrotor and self.mcp is None:
+            raise ValueError('"rrotor": true is a connection to another rrotor\'s /mcp, {"mcp": "https://..."}')
         if self.mcp is not None:
             parts = urlsplit(self.mcp)
             try:

@@ -118,6 +118,9 @@ def test_a_remote_run_in_tests_answers_once_waits_and_refuses(tmp_path):
     assert said == {"code": "E_CONNECTION_TOOL"}
     refused = FakeConnection(["program_call"], refuse="E_CONNECTION")
     assert Harness(REMOTE, tmp_path, connections={"far": refused}).call("start", {}).data == {"code": "E_CONNECTION"}
+    plain = FakeConnection(["program_call"])  # no runs: not another rrotor
+    said = Harness(REMOTE, tmp_path, connections={"far": plain}).call("start", {}).data
+    assert said == {"code": "E_CONNECTION_NOT_RROTOR"}
     with pytest.raises(ConnectionsError):
         Connections({}).remote("far", {})
 

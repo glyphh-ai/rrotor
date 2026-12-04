@@ -917,8 +917,15 @@ class Runner:
         detail = {"connection": name, "tool": "program_call", "remote": True}
         try:
             manifest = self.programs.get(run.program, run.version).manifest
+            link = Connections.declared(manifest, run.program, name)
+            if not link.rrotor:
+                raise Forbidden(
+                    f'{run.program}\'s connection {name} is not another rrotor: say "rrotor": true on it to reach '
+                    "one with ctx.remote.",
+                    code="E_CONNECTION_NOT_RROTOR",
+                )
+            Connections.scoped(link, run.program, name, "program_call")
             if run.network is not None:  # a network test's fixture answers it
-                Connections.scoped(Connections.declared(manifest, run.program, name), run.program, name, "program_call")
                 faked = self.networks[run.network].connection(name, "program_call").get("structuredContent")
                 return faked if isinstance(faked, dict) and "status" in faked else {"status": "done", "data": faked}
             self._held(run, "remote call")
@@ -979,8 +986,10 @@ class Runner:
     ) -> Any:
         """The call itself, with the run's lineage, kept as the run's while in flight, so a cancel or the run's end
         stops it: refused E_CANCELLED, its answer never given. `follow`: rrotor's own ask of another rrotor about a
-        run it opened there (`Connections.follow`), outside the connection's scope."""
-        lineage = self.sent_with(run)
+        run it opened there (`Connections.follow`), outside the connection's scope. The lineage goes only to a
+        connection the manifest says is another rrotor (`"rrotor": true`): any other server is sent none."""
+        link = manifest.connections.get(name)
+        lineage = self.sent_with(run) if link is not None and link.rrotor else None
         made = (
             self.connections.follow(run.program, manifest, name, tool, arguments, lineage)
             if follow

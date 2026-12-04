@@ -16,6 +16,7 @@ import pytest
 from rrotord import federation
 from rrotord.connections import Connections, Reply
 from rrotord.errors import Forbidden
+from rrotord.manifest import Connection
 from rrotord.runner.record import Run
 from tests.daemon.api.conftest import Api, open_api
 from tests.fakes import install, manifest, outcome
@@ -70,7 +71,8 @@ async def pair(tmp_path: Path, short_dir: Path) -> AsyncIterator[tuple[Api, Api,
     s.runner.address = "https://near.example.com"
     s.runner.connections = Connections(s.runner.vault, None, post=bridge)
     tools = ["program_call"]
-    install(s.programs, manifest("caller", connections={"far": {"mcp": FAR, "tools": tools}}), CALLER, sha="a" * 40)
+    far_link = {"mcp": FAR, "tools": tools, "rrotor": True}
+    install(s.programs, manifest("caller", connections={"far": far_link}), CALLER, sha="a" * 40)
     assert s.runner.vault is not None
     s.runner.vault.set("caller", "CONNECTION_FAR", f"Bearer {far.token}")
     install(far.services.programs, manifest("echo"), ECHO, sha="b" * 40)
@@ -134,9 +136,40 @@ async def test_a_remote_call_refused_there_is_the_callers_error(pair):
 async def test_a_connection_that_does_not_allow_program_call_is_refused(pair):
     near, _, _ = pair
     s = near.services
-    install(s.programs, manifest("caller", connections={"far": {"mcp": FAR, "tools": ["x"]}}), CALLER, "d" * 40, 2)
+    link = {"mcp": FAR, "tools": ["x"], "rrotor": True}
+    install(s.programs, manifest("caller", connections={"far": link}), CALLER, "d" * 40, 2)
     run = await s.runner.call(program="caller", function="start", inputs={})
     assert outcome(run)["data"]["code"] == "E_CONNECTION_TOOL"
+
+
+PLAIN = """
+from rrotor import Result
+
+def start(ctx, inputs):
+    return Result.done(ctx.connection("far").call("program_call", {"program": "echo", "inputs": {"x": 2}}))
+"""
+
+
+async def test_a_server_not_said_to_be_a_rrotor_is_sent_no_lineage_and_is_not_reached_by_remote(pair):
+    near, far, bridge = pair
+    s = near.services
+    plain = {"mcp": FAR, "tools": ["program_call"]}  # the same server, not said to be a rrotor
+    install(s.programs, manifest("plain", connections={"far": plain}), PLAIN, sha="e" * 40)
+    assert s.runner.vault is not None
+    s.runner.vault.set("plain", "CONNECTION_FAR", f"Bearer {far.token}")
+    run = await s.runner.call(program="plain", function="start", inputs={})
+    assert run.status == "done" and outcome(run)["data"]["isError"] is False
+    every = [h for h, _ in bridge.sent]
+    assert every and not any(name.startswith("Rrotor-") for h in every for name in h)
+    install(s.programs, manifest("caller", connections={"far": plain}), CALLER, "f" * 40, 2)
+    run = await s.runner.call(program="caller", function="start", inputs={})
+    assert outcome(run)["data"]["code"] == "E_CONNECTION_NOT_RROTOR"
+    assert not any(name.startswith("Rrotor-") for h, _ in bridge.sent for name in h)
+
+
+def test_only_a_connection_to_another_rrotors_mcp_says_rrotor():
+    with pytest.raises(ValueError, match="rrotor"):
+        Connection.model_validate({"app": "gmail", "tools": [], "rrotor": True})
 
 
 async def test_a_remote_that_answers_no_run_and_a_remote_call_in_a_network_test(pair, monkeypatch):
