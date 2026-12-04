@@ -187,6 +187,16 @@ def browsing(request: web.Request, root: Callable[[], str | None]) -> bool:
     return (paged(request, root) and "token" not in request.match_info) or request.path.startswith("/auth/")
 
 
+def welcoming(request: web.Request, config: Config, root: Callable[[], str | None]) -> bool:
+    """A browser at the root while the welcome page is shown there (rrotord/api/welcome.py): GET or HEAD of `/`,
+    RROTOR_WELCOME on and no app set at the root. The page names only this host and its MCP address, so it is open
+    to anyone; the request is marked, so the handler shows the page even if an app is set there meanwhile."""
+    if not config.welcome or request.path != "/" or request.method not in ("GET", "HEAD") or root() is not None:
+        return False
+    request["welcome"] = True
+    return True
+
+
 def door_of(request: web.Request) -> str:
     """The door of the app a request under a pass is for: its path without the pass (what reopens the page)."""
     return request.path.replace(f"/@{request.match_info['token']}", "", 1) or "/"
@@ -246,6 +256,8 @@ def gate(
             return await handler(request)
         if request.host not in hosts:
             raise Forbidden("This API answers only on its loopback address.", code="E_HOST")
+        if welcoming(request, config, root):
+            return await handler(request)
         viewer = by_pass(request, root, passes)
         if viewer is not None:  # an app's page, whose origin is its own: the pass, not the Origin, says it may
             admit(request, viewer)
@@ -301,6 +313,8 @@ def gate(
         )
         if elsewhere is not None:
             return elsewhere
+        if welcoming(request, config, root):
+            return await handler(request)
         if request.path in SIGN_IN or request.path.startswith("/auth/"):
             return await handler(request)
         if linked(request.path):

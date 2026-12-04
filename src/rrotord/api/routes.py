@@ -25,7 +25,7 @@ from rrotord import ada as adas
 from rrotord import drain as drains
 from rrotord.access import Access
 from rrotord.aggregate import ClusterAudit
-from rrotord.api import mcp, ops, work
+from rrotord.api import mcp, ops, welcome, work
 from rrotord.api.gate import METADATA, SCOPE, public_url, viewer_roles
 from rrotord.audit import Audit, client_of, current
 from rrotord.browser import Browser
@@ -539,6 +539,12 @@ def setup(app: web.Application, s: Services) -> None:
         where = f"{prefix(request)}@{token}/{request.match_info.get('path', '')}" + (f"?{rest}" if rest else "")
         raise web.HTTPFound(where, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
+    async def root_door(request: web.Request) -> web.Response:
+        """The root: the welcome page while the gate shows it there (rrotord/api/welcome.py), else the app set there."""
+        if request.get("welcome"):
+            return welcome.page(request, s.config)
+        return await app_door(request)
+
     def passed(request: web.Request) -> int | None:
         """The version the request's pass opened (a reviewer's draft), else None: the active one."""
         version: int | None = request["pass"]["version"]
@@ -778,7 +784,7 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_route("OPTIONS", "/@{token}/{path:.*}", app_preflight, name="app:root-preflight")
     app.router.add_get("/@{token}/", app_page, name="app:root-page")
     app.router.add_get("/@{token}/{path:.+}", app_page, name="app:root-file")
-    app.router.add_get("/", app_door, name="app:root-door")
+    app.router.add_get("/", root_door, name="app:root-door")
     app.router.add_get(ROOT_FILE, app_door, name="app:root-door-file")
 
 
