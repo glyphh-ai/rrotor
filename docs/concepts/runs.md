@@ -136,6 +136,30 @@ routes do. `history` widens what a version reads (its `access`: `history:read`),
 where dependencies are reviewed. Without it, `ctx.history` raises `HistoryError` `E_HISTORY_UNDECLARED`; an ask it
 does not take, `E_HISTORY`.
 
+## Outcomes and grades
+
+When a run ends, rrotor keeps what it observed of it on the run (`outcome`, shown by `run_status` and in history's
+rows): `{seconds, status, code, inference_tokens, graph_reads, graph_writes, ada_asks, duck_queries, cli_calls,
+connections_called, rules_broken, output_valid}`, `output_valid` whether a done run's data held to its function's
+`outputs` (null when it did not end done). Each ended run is also one row of the DuckDB table `outcomes`
+(`/data/outcomes.duckdb`, `rrotord/outcomes.py`), which rrotor alone writes. A test of a version keeps no row.
+
+- **`ctx.history.outcomes(where=None, params=None, limit=100)`**: the rows, the newest ended first (1000 at most),
+  narrowed by `where`, a SQL condition on the table's columns with `?` for each of `params`
+  (`"program = ? and status = 'failed'"`). It is one `SELECT` of `outcomes`, run read-only, with no file, network
+  or setting reachable, and stopped after 10 seconds; anything else is `E_HISTORY` (or DuckDB's refusal). The
+  columns: `run_id, program, function, version, status, code, created_at, ended_at, seconds, initiator` (its kind
+  alone), `by_run`, the counts above, `rules_broken, output_valid, grades`.
+- **`ctx.grade(run_id, score, objective=None, note=None)`**: a score from 0 to 1 given to any run here, with the
+  objective it scores (100 characters) and a note (1000), kept on the run (`grades: [{score, objective, note, by,
+  at}]`) and in its row, and an audit event `run.graded`. It needs `"grades": true` in glyphh.json
+  (`E_GRADES_UNDECLARED`); a test of a version grades nothing and is never graded (`E_TRIAL`). A refusal raises
+  `GradeError` (`E_GRADE`, `E_RUN_MISSING`, ...).
+- **`run_grade`** (MCP; `POST /v1/runs/{run_id}/grade` `{score, objective?, note?}`): the same, by the run's owner
+  or the admin; `by` names who.
+
+What a program does with outcomes and grades (evaluate, tune, learn, perhaps with an Ada model) is the program's.
+
 How a program asks (`ctx.ask_approval`, `ctx.needs_input`, `ctx.checkpoint`) is in
 [the SDK reference](../reference/sdk.md); the routes and tools (`POST /v1/runs`, `program_continue`, `GET /v1/approvals`)
 are in [the REST API](../reference/rest-api.md) and [the MCP tools](../reference/mcp-tools.md).

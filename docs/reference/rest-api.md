@@ -127,6 +127,7 @@ The glyphh SDK sends a key with every write.
 | `GET /v1/loops/{id}`, `POST /v1/loops/{id}/cancel` | A declared loop, by its first run's id ([loops](../concepts/loops.md)): read; cancelled (its running iteration and every one after it). 404 `E_LOOP_MISSING` |
 | `GET /v1/runs/{id}` | Status, function, times, seconds, the last `Result` |
 | `GET /v1/runs/{id}/log` | The run's log lines |
+| `POST /v1/runs/{id}/grade` | `{score, objective?, note?}`: a grade from 0 to 1, by the run's owner or the admin, answered `{run_id, score, objective, note, by, at}`; 400 `E_GRADE` ([outcomes and grades](../concepts/runs.md#outcomes-and-grades)) |
 | `GET /v1/approvals` | Runs waiting for approval: run, program, step, prompt, when |
 | `GET /v1/parts`, `POST /v1/parts`, `DELETE /v1/parts/{name}` | The parts installed; install one (`{name, version, sha256, signature, archive \| url}`); remove one ([parts](../concepts/parts.md)); installing and removing are local only |
 | `GET /v1/audit` | `?since&until&kind&actor&program&run_id&limit&cursor`: the audit log, newest first, `{events, cursor}` (`limit` 100, at most 1000; `cursor` null at the end); in a cluster, the cluster's, which its head keeps (a follower asks it) ([logs, audit and drains](../operations/observability.md)) |

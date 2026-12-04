@@ -21,6 +21,7 @@ from rrotor.errors import (
     CliError,
     ComposeError,
     DatabaseUndeclared,
+    GradeError,
     LoopError,
     NotJson,
     ProposeError,
@@ -481,6 +482,19 @@ class Ctx:
         (E_CALL_DENIED, E_CONTRACT, E_PROGRAM_MISSING, E_FUNCTION_MISSING)."""
         said: dict[str, Any] = self._composed({"contract": {"from": str(first), "to": str(second)}}, "E_CONTRACT")
         return said
+
+    def grade(self, run_id: str, score: float, objective: str | None = None, note: str | None = None) -> dict[str, Any]:
+        """A score from 0 to 1 given to another run (docs/specs/chn-completion.md, 6), with the objective it scores
+        and a note: kept on that run and in the outcomes `ctx.history.outcomes` reads, and an audit event. Needs
+        `"grades": true` in glyphh.json. Answers `{run_id, score, objective, note, by, at}`; a refusal raises
+        `GradeError` (E_GRADES_UNDECLARED, E_RUN_MISSING, E_GRADE, E_TRIAL)."""
+        ask = {"run_id": str(run_id), "score": score, "objective": objective, "note": note}
+        answer = self._request({"grade": ask})
+        data = answer.get("data")
+        if answer.get("status") == "done" and isinstance(data, dict):
+            return dict(data)
+        failed: dict[str, Any] = data if isinstance(data, dict) else {}
+        raise GradeError(str(failed.get("reason") or "refused"), str(failed.get("code") or "E_GRADE"))
 
     def _composed(self, ask: dict[str, Any], code: str) -> Any:
         answer = self._request(ask)

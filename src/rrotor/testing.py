@@ -711,11 +711,17 @@ class FakeHistory:
     own: the newest first, narrowed by program and function, and counted by status with the calls between them. A
     Harness without one refuses E_HISTORY_UNDECLARED, as rrotor does a manifest without `"history": "read"`."""
 
-    def __init__(self, runs: Iterable[Mapping[str, Any]] = ()) -> None:
+    def __init__(self, runs: Iterable[Mapping[str, Any]] = (), outcomes: Iterable[Mapping[str, Any]] = ()) -> None:
         self.runs: list[dict[str, Any]] = [dict(r) for r in runs]
+        # ctx.history.outcomes: the rows, oldest first, answered the newest first; a test's `where` is not read here
+        self.outcomes: list[dict[str, Any]] = [dict(r) for r in outcomes]
 
     def ask(self, ask: dict[str, Any]) -> dict[str, Any]:
         """One read of history, answered as rrotor answers the worker."""
+        if ask["op"] == "outcomes":
+            rows = list(reversed(self.outcomes))
+            limit = int(ask.get("limit") or 100)
+            return {"status": "done", "data": {"rows": rows[:limit], "truncated": len(rows) > limit}}
         if ask["op"] == "runs":
             program, function = ask.get("program"), ask.get("function")
             rows = [r for r in self.runs if program in (None, r["program"]) and function in (None, r["function"])]
@@ -790,7 +796,12 @@ class Harness:
         initiator: Mapping[str, Any] | None = None,
         contracts: Mapping[tuple[str, str], Mapping[str, Any]] | None = None,
         found: Sequence[Mapping[str, Any]] = (),
+        grades: bool = False,
     ) -> None:
+        # ctx.grade: each grade given, kept in `graded` ({run_id, score, objective, note}); without `grades` refused
+        # E_GRADES_UNDECLARED, as a manifest without "grades": true is on rrotor
+        self.grades = grades
+        self.graded: list[dict[str, Any]] = []
         # ctx.find: the functions this run may call, as rrotor would list them ({program, function, contract, ...});
         # each filter keeps those whose contract says it (`feeds` is not read here: every one fits)
         self.found = [dict(f) for f in found]
@@ -904,6 +915,16 @@ class Harness:
             return {"status": "done", "data": {"kept": True}}
         return {"status": "done", "data": {"held": key in self.once, "value": self.once.get(key)}}
 
+    def _grade(self, ask: dict[str, Any]) -> dict[str, Any]:
+        if not self.grades:
+            reason = 'This test gives no grades (on rrotor: glyphh.json does not say "grades": true).'
+            return {"status": "failed", "data": {"code": "E_GRADES_UNDECLARED", "reason": reason}}
+        score = ask["score"]
+        if isinstance(score, bool) or not isinstance(score, int | float) or not 0 <= score <= 1:
+            return {"status": "failed", "data": {"code": "E_GRADE", "reason": "A grade's score is from 0 to 1."}}
+        self.graded.append(dict(ask))
+        return {"status": "done", "data": {**ask, "score": float(score), "by": "run:test", "at": "now"}}
+
     def _cli(self, ask: dict[str, Any]) -> dict[str, Any]:
         if "call" in ask:
             return self._call(ask["call"])
@@ -919,6 +940,8 @@ class Harness:
                 reason = f"This test says nothing of {pair[0]} → {pair[1]} (on rrotor: one it may not call)."
                 return {"status": "failed", "data": {"code": "E_CALL_DENIED", "reason": reason}}
             return {"status": "done", "data": {"from": pair[0], "to": pair[1], **self.contracts[pair]}}
+        if "grade" in ask:
+            return self._grade(ask["grade"])
         if "history" in ask:
             if self.history is None:
                 reason = 'This test has no history (on rrotor: glyphh.json does not say "history": "read").'

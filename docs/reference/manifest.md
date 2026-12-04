@@ -40,6 +40,7 @@
 | `folders` | `true`: a call of it may carry folders of the machine, mounted for the run and told as `ctx.folders` ([the machine's folders](../concepts/folders.md)). Unset, a call that carries any is refused (`E_FOLDERS_UNDECLARED`). Not for a CLI |
 | `propose` | `true`: its runs may propose a version of a program with `ctx.propose`, which waits for the admin always ([proposals by programs](../concepts/reviews.md#proposals-by-programs)). Unset, `ctx.propose` refuses (`E_PROPOSE_UNDECLARED`). It widens what a version may do: a deploy that adds it waits where dependencies are reviewed. Every proposal is settled on a cluster's head. Not for a CLI |
 | `history` | `read`: the runs of every program here as `ctx.history`, what ran and how it ended, never inputs, results or state ([history](../concepts/runs.md#history)). Unset, `ctx.history` refuses (`E_HISTORY_UNDECLARED`). It widens what a version reads. Not for a CLI |
+| `grades` | `true`: it may grade any run here with `ctx.grade` ([outcomes and grades](../concepts/runs.md#outcomes-and-grades)). Unset, `ctx.grade` refuses (`E_GRADES_UNDECLARED`). It widens what a version may do. Not for a CLI |
 | `connectors` | Accepted and kept; nothing uses them yet ([Not built yet](../not-built-yet.md)) |
 | `contract` | Optional: what the program is and what it reads and makes, for discovery ([below](#contract)). Not for a CLI |
 | `datasets` | Optional: its DuckDB tables, said ([below](#datasets)). Needs `"duck": "write"`. Not for a CLI |

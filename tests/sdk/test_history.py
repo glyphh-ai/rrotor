@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from rrotor import HistoryError, Result
+from rrotor import GradeError, HistoryError, Result
 from rrotor.testing import FakeHistory, Harness
 from tests.sdk.test_call import program
 
@@ -51,3 +51,25 @@ def test_history_reads_the_rows_a_test_gives(tmp_path):
 def test_a_harness_without_history_refuses(tmp_path):
     said = Harness(program(start=start), tmp_path).call("start").data
     assert said["refused"] == "E_HISTORY_UNDECLARED" and "history" in said["why"]
+
+
+def outcomes_and_grade(ctx, inputs):
+    try:
+        if "grade" in inputs:
+            return Result.done(ctx.grade(**inputs["grade"]))
+        return Result.done(ctx.history.outcomes(limit=inputs.get("limit", 100)))
+    except (GradeError, HistoryError) as err:
+        return Result.done({"refused": err.code})
+
+
+def test_outcomes_and_grades_in_the_harness(tmp_path):
+    rows = [{"run_id": "a", "status": "done"}, {"run_id": "b", "status": "failed"}]
+    h = Harness(program(start=outcomes_and_grade), tmp_path, history=FakeHistory(outcomes=rows), grades=True)
+    assert [r["run_id"] for r in h.call("start").data] == ["b", "a"]
+    assert [r["run_id"] for r in h.call("start", {"limit": 1}).data] == ["b"]
+    given = h.call("start", {"grade": {"run_id": "a", "score": 1, "objective": "fit"}}).data
+    assert (given["score"], given["objective"]) == (1.0, "fit") and h.graded[0]["run_id"] == "a"
+    assert h.call("start", {"grade": {"run_id": "a", "score": 3}}).data == {"refused": "E_GRADE"}
+    assert h.call("start", {"grade": {"run_id": "a", "score": False}}).data == {"refused": "E_GRADE"}
+    none = Harness(program(start=outcomes_and_grade), tmp_path)
+    assert none.call("start", {"grade": {"run_id": "a", "score": 1}}).data == {"refused": "E_GRADES_UNDECLARED"}
