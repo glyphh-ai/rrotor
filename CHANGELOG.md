@@ -8,6 +8,13 @@ version below is the commit where `pyproject.toml` first carried that number, wi
 has a git tag yet. Before 1.0 a minor version could change or remove behaviour; from 1.1.0 on, a breaking change
 is named under **Migration** in its version, and the [release notes](docs/releases/README.md) say what to do.
 
+## [1.1.1] - 2026-12-04
+
+### Fixed
+
+- Licence keys from api.glyphh.ai verify: its public key is now Glyphh's, beside the one 1.1.0 shipped with. Before,
+  each key it issued was refused, so a hosted rrotor named no sign-in server and could not be added as a connector.
+
 ## [1.1.0] - 2026-12-03
 
 Everything merged since 0.11.0, released as 1.1.0 for the server's hosted rrotors and the glyphh plugin's local

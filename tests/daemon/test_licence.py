@@ -42,7 +42,8 @@ def test_a_key_the_server_issues_is_read():
         "0b6f6c9e-0000-4000-8000-000000000001",
     )
     assert key.expires_at == dt.datetime(2027, 1, 1, tzinfo=dt.UTC) and key.raw.count(".") == 1
-    assert base64.b64encode(base64.urlsafe_b64decode(licences.GLYPHH + "=")).decode().rstrip("=") == licences.GLYPHH
+    served = "LBZCuL7YrfirHogb/N5Iai0lQDaig+3VP8watWltwf0="  # api.glyphh.ai's GET /v1/license/key
+    assert base64.urlsafe_b64decode(licences.GLYPHH + "=") == base64.b64decode(served)
 
 
 @pytest.mark.parametrize(

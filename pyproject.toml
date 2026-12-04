@@ -1,7 +1,7 @@
 [project]
 license = "Apache-2.0"
 name = "rrotor"
-version = "1.1.0"
+version = "1.1.1"
 description = "rrotor: Glyphh's per-person runtime. The daemon (rrotord: link client, local API, program runner, sandbox, egress proxy) and the SDK programs import (rrotor)"
 requires-python = ">=3.13"
 dependencies = [
