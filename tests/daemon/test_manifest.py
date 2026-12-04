@@ -249,12 +249,13 @@ def test_a_contract_says_what_a_program_is_and_what_it_reads_and_makes(tmp_path)
 
 
 def test_every_example_and_builtin_program_reads_unchanged():
-    """None says a contract: each reads as it did, with no contract, no datasets and no outputs."""
+    """Each reads as it did, with no datasets and no outputs; the built-ins alone say a contract (what they are)."""
     root = Path(__file__).resolve().parents[2]
     folders = sorted([*(root / "examples").iterdir(), *(root / "programs").iterdir()])
     found = [m.read(f) for f in folders if (f / "glyphh.json").is_file()]
     assert len(found) >= 7
-    assert all(x.contract is None and not x.datasets for x in found)
+    assert all((x.contract is not None) == (x.name in ("glyphh_swarm", "review_guard")) for x in found)
+    assert all(not x.datasets for x in found)
     assert all(f.outputs is None for x in found for f in x.functions.values())
 
 
