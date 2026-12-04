@@ -29,7 +29,8 @@ ctx.readonly                  # a cluster follower's run: its folders are read-o
 ctx.secrets["NAME"], ctx.secrets.get("NAME")   # a secret the manifest declares (secrets)
 ctx.cli(name, args, stdin=None) -> CliResult   # a command of a CLI the manifest names: exit_code, stdout, stderr
 ctx.agent(name, approve=False) -> Agent        # a session with a CLI that is an agent (ACP): .prompt(text), .end() (agents)
-ctx.call(program, function, inputs=None, *, key=None)   # another program's function, a child run: its data (calls)
+ctx.call(program, function, inputs=None, *, key=None, version=None)   # another program's function, a child run: its data (calls)
+ctx.find(classification=, consumes=, produces=, feeds=)   # the functions this run may call that match (calls)
 ctx.history                   # every program's runs, read ("history": "read"): runs(program=None, function=None, limit=50), counts(since=None) (history)
 ctx.propose(name, files, *, note=None)         # a version of a program proposed to the admin ("propose": true): {request, version, state, screening}
 ctx.recur(inputs)             # the next iteration of the loop this function declares ("recurs"): {loop, iteration} (loops)

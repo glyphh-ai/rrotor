@@ -82,10 +82,11 @@ def cli_step(name: str, args: list[str], stdin: str | None) -> str:
     return f"cli:{name}:{digest}"
 
 
-def call_step(program: str, function: str, inputs: Any, key: str | None) -> str:
+def call_step(program: str, function: str, inputs: Any, key: str | None, version: int | None = None) -> str:
     """The step (and the checkpoint) of one call of another program's function: the function, and a digest of its
-    inputs and the call's own key, so each call is made once per run."""
-    digest = hashlib.sha256(json.dumps([program, function, inputs, key], sort_keys=True).encode()).hexdigest()[:16]
+    inputs, the call's own key and the version it pins, so each call is made once per run."""
+    said = [program, function, inputs, key] + ([version] if version is not None else [])
+    digest = hashlib.sha256(json.dumps(said, sort_keys=True).encode()).hexdigest()[:16]
     return f"call:{program}.{function}:{digest}"
 
 
@@ -368,20 +369,30 @@ class Ctx:
         return Agent(name, approve, self._request, self.checkpoint)
 
     def call(
-        self, program: str, function: str, inputs: Mapping[str, Any] | None = None, *, key: str | None = None
+        self,
+        program: str,
+        function: str,
+        inputs: Mapping[str, Any] | None = None,
+        *,
+        key: str | None = None,
+        version: int | None = None,
     ) -> Any:
         """Another program's function, run by rrotor as a child run of this one (docs/concepts/runs.md, calls): its
         Result's data once it is done. It needs `<program>.<function>` in this function's `calls` in glyphh.json and
         a grant of `call` in the access plan; the child runs as its own program, with its own grants and no more
         clearance than this run. Once per run, like a checkpoint: the same call (its inputs and `key`) answers what
         it answered. A child that waits for a person puts this run in waiting with the child's step; the person's
-        answer to this run goes to the child. A child that fails, or a call refused, raises `CallError` with its
-        code (E_CALL_UNDECLARED, E_CALL_DENIED, E_CALL_DEPTH, E_CALL_CYCLE, E_BUDGET, or the child's own)."""
+        answer to this run goes to the child. `version`: that version of the callee, the active one or one before
+        it, not the active one. A child that fails, or a call refused, raises `CallError` with its code
+        (E_CALL_UNDECLARED, E_CALL_DENIED, E_CALL_DEPTH, E_CALL_CYCLE, E_BUDGET, E_VERSION_MISSING,
+        E_VERSION_UNAPPROVED, or the child's own). Its `calls` may name patterns (`<program>.*`, `*`, `@DECIDE`):
+        each callee still needs a grant."""
         given = _json_value(dict(inputs or {}), "A call's inputs")
-        step = call_step(program, function, given, key)
+        step = call_step(program, function, given, key, version)
         if step in self._state.checkpoints:
             return self._state.checkpoints[step]
-        answer = self._request({"call": {"program": program, "function": function, "inputs": given, "step": step}})
+        asked = {"program": program, "function": function, "inputs": given, "step": step}
+        answer = self._request({"call": asked | ({"version": version} if version is not None else {})})
         status, data = answer.get("status"), answer.get("data")
         if status == "done":
             return self.checkpoint(step, lambda: data)
@@ -445,6 +456,23 @@ class Ctx:
             said: dict[str, Any] = kept["data"] if isinstance(kept.get("data"), dict) else {}
             raise LoopError(str(said.get("reason") or "refused"), str(said.get("code") or "E_ONCE"))
         return value
+
+    def find(
+        self,
+        *,
+        classification: str | None = None,
+        consumes: str | None = None,
+        produces: str | None = None,
+        feeds: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """The functions of the programs here this run may call that match (docs/specs/chn-completion.md, 3): its
+        `calls` names them, by name or by a pattern, and the access plan grants it; one it may not call is never
+        listed. `classification`, `consumes`, `produces`: what the program's contract says; `feeds`: a
+        `<program>.<function>` whose inputs the function's outputs fit. Each `{program, function, version,
+        description, inputs, outputs, contract}`. A refusal raises `ComposeError` (E_FIND, E_CONTRACT, ...)."""
+        filters = {"classification": classification, "consumes": consumes, "produces": produces, "feeds": feeds}
+        said = self._composed({"find": {k: v for k, v in filters.items() if v is not None}}, "E_FIND")
+        return list(said["functions"])
 
     def contract_check(self, first: str, second: str) -> dict[str, Any]:
         """Whether what `first` answers is what `second` takes, each `<program>.<function>`: this run's own function

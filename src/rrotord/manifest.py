@@ -54,6 +54,9 @@ APPLETS = frozenset(
 )
 APPLET_REFUSED = "ui is a file inside src/: a page (.html, .jsx, .tsx), a .md document, a diagram or an image"
 CALLEE = r"^[a-z][a-z0-9_]{0,62}\.[a-z][a-z0-9_]{0,62}$"  # a function of a program: <program>.<function>
+# what a function's `calls` may name (docs/specs/chn-completion.md, 3): a function, every function of a program
+# (`<program>.*`), any function (`*`) or any function of a program of a classification (`@DECIDE`)
+CALLS = r"^(\*|[a-z][a-z0-9_]{0,62}\.(\*|[a-z][a-z0-9_]{0,62})|@[A-Z]{1,20})$"
 DURATION = re.compile(r"^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?$")
 SPANS = (365 * 86400, 30 * 86400, 7 * 86400, 86400, 0, 3600, 60, 1)  # each group of DURATION in seconds (0: the T)
 EVENTS = ("published", "completed", "graph", "hook")  # what a function's `on` names
@@ -176,7 +179,7 @@ class Function(BaseModel):
 
     # the functions of other programs it calls with ctx.call, `<program>.<function>` (docs/concepts/runs.md, calls):
     # a call needs one named here and a grant of `call` in the access plan
-    calls: list[Annotated[str, Field(pattern=CALLEE)]] = Field([], max_length=50)
+    calls: list[Annotated[str, Field(pattern=CALLS)]] = Field([], max_length=50)
     # the events it runs on (docs/concepts/runs.md, triggers): a dataset published, a function done, a graph type
     # written, a hook posted to it
     on: list[Trigger] = Field([], max_length=50)
@@ -190,7 +193,21 @@ class Function(BaseModel):
     @field_validator("calls")
     @classmethod
     def _calls(cls, value: list[str]) -> list[str]:
+        for named in value:
+            if named.startswith("@") and named[1:] not in CLASSIFICATIONS:
+                raise ValueError(f"{named} names no classification: one of {', '.join(CLASSIFICATIONS)}")
         return list(dict.fromkeys(value))
+
+
+def names_callee(calls: list[str], program: str, function: str, classifications: list[str]) -> bool:
+    """Whether a function's `calls` names `program.function`: by its name, `<program>.*`, `*`, or `@<C>` for a
+    program whose contract says the classification `C`. Naming it is not leave to call it: a grant is."""
+    for named in calls:
+        if named in (f"{program}.{function}", f"{program}.*", "*"):
+            return True
+        if named.startswith("@") and named[1:] in classifications:
+            return True
+    return False
 
 
 # A program's contract (docs/reference/manifest.md, contract; docs/specs/semantic-pipelines.md, D1): what it is,

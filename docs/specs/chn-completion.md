@@ -124,7 +124,7 @@ Nous's loop is one program declaring `recurs`.
 - Each child's version and commit are on its own Run.
 
 **Adds**
-- **`ctx.find(classification=, consumes=, produces=, function_outputs_for=)`.**
+- **`ctx.find(classification=, consumes=, produces=, feeds=)`.**
   - It returns the program functions that match *and that this run may call*. The match is the static `calls` or
     a dynamic grant; everything else is filtered out.
   - Discovery never implies authorization: an ungranted program is never listed.
