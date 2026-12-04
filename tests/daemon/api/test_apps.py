@@ -95,6 +95,8 @@ async def test_an_app_is_published_listed_and_served_on_a_local_rrotor(local: Ap
             "roles": [],
             "functions": [],
             "state": "unknown",
+            "public": False,
+            "default": False,
             "url": "http://127.0.0.1:7777/apps/board/",
         }
     ]

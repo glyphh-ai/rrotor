@@ -299,6 +299,10 @@ async def app_publish(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.app_publish(s, args)
 
 
+async def app_default(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.app_default(s, args)
+
+
 async def schedules_list(s: Services, _: dict[str, Any]) -> dict[str, Any]:
     return await ops.schedules(s)
 
@@ -906,10 +910,22 @@ TOOLS: tuple[Tool, ...] = (
                 "graph": {"type": "string", "enum": ["read", "write"]},
                 "ada": {"type": "string", "enum": ["read", "write"]},
                 "limits": {"type": "object"},
+                "requirements": {"type": "string"},
+                "public": {"type": "boolean"},
+                "public_functions": {"type": "array", "items": {"type": "string"}},
+                "streams": {"type": "array", "items": {"type": "string"}},
+                "libraries": {"type": "array", "items": {"type": "string"}},
             },
             ["name", "title", "files"],
         ),
         app_publish,
+    ),
+    Tool(
+        "app_default",
+        "Set the app this runtime serves at its root (its address alone, /), or none (name null): the admin's. The "
+        "page at the root calls its functions (call/<function>) and follows its stream (events) as at /apps/<name>/.",
+        _obj({"name": {"type": ["string", "null"]}}, ["name"]),
+        app_default,
     ),
     Tool(
         "programs_list",

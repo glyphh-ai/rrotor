@@ -383,6 +383,11 @@ class Ctx:
     def log(self, message: str, **detail: Any) -> None:
         self._sink("log", {"message": str(message), "detail": _json_value(detail, "A log line's detail")})
 
+    def emit(self, topic: str, **data: Any) -> None:
+        """An event for the pages following this program (an app's page, over server-sent events), now: a topic
+        and JSON data, 16 KiB at most. Only the last 100 are kept, in memory: what should last, write down."""
+        self._sink("emit", {"topic": str(topic), "data": _json_value(data, "An event's data")})
+
     def today(self) -> str:
         """Today's date (UTC), as YYYY-MM-DD."""
         return self._today().isoformat()

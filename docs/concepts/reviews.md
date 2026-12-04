@@ -14,13 +14,26 @@ own changes never wait.
 
 ## Changes that wait
 
-`RROTOR_REVIEW` is `off` (the default), `all`, or any of `create`, `update` and `remove`:
+`RROTOR_REVIEW` is `dependencies` (the default), `off`, `all`, or any of `create`, `update`, `remove` and
+`dependencies`:
 
 | Change | What waits | Until approved |
 |---|---|---|
 | `create` | a deploy (or an app published) of a program with no active version | the version is placed, not active: nothing of the program is called, listed as `state: pending` |
 | `update` | a deploy of a program with another version active | the active version keeps running |
 | `remove` | a removal of a program, or of one version | nothing is removed |
+| `dependencies` | a deploy (or an app published) that brings in something new from outside | as `create` or `update` |
+
+## Dependencies
+
+What a version brings in from outside: the packages its `requirements.lock` pins, the hosts its sandbox reaches
+(`hosts` and its connections'), the CLIs it runs (`clis`), a CLI's own `install`, and a page's `libraries`. Against
+the version active before it (none: all of it is new), a deploy that adds a package, changes one's version, adds a
+host, a CLI or a library, or changes a CLI's install, waits for the admin when `dependencies` is reviewed, which it
+is unless `RROTOR_REVIEW` says otherwise; its request carries `dependencies`, what comes in (`packages: {added,
+removed, changed}`, `hosts`, `clis`, `libraries`, `install`). What is only taken away brings nothing in and does not
+wait. The packages are installed when the version is placed (binary wheels with their hashes: nothing of theirs
+runs), and nothing of the version runs until it is approved.
 
 A waiting change is answered with `state: pending` and its `review` request (`{id, op, program, version, commit_sha,
 by, at, state}`); the same change asked again is the same request. A deploy of a **revoked** program always waits,

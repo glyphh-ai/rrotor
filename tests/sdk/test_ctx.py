@@ -116,6 +116,14 @@ def test_log_without_a_sink_goes_nowhere(tmp_path):
     make(tmp_path).log("hi")
 
 
+def test_emit_sends_a_topic_and_its_data(tmp_path):
+    seen = []
+    make(tmp_path, sink=lambda op, data: seen.append((op, data))).emit("mood", state="curious")
+    assert seen == [("emit", {"topic": "mood", "data": {"state": "curious"}})]
+    with pytest.raises(NotJson):
+        make(tmp_path).emit("mood", state=object())
+
+
 def test_today_and_yesterday_use_the_clock(tmp_path):
     ctx = make(tmp_path, today=lambda: dt.date(2026, 3, 1))
     assert (ctx.today(), ctx.yesterday()) == ("2026-03-01", "2026-02-28")

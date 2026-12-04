@@ -32,6 +32,9 @@ import binascii
 import html
 import json
 import re
+import time
+from collections import deque
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote
@@ -40,6 +43,7 @@ from rrotord import manifest as manifests
 from rrotord.catalogue import Catalogue
 from rrotord.errors import BadRequest, RrotorError
 from rrotord.programs import Programs, Version
+from rrotord.store import read_json, write_json
 
 FILES_MAX, BYTES_MAX = 64, 16 * 1024 * 1024
 ROLES_MAX = 50
@@ -268,6 +272,7 @@ def manifest_of(data: dict[str, Any], name: str, files: dict[str, bytes]) -> dic
     functions = data.get("functions") or {}
     if not isinstance(functions, dict) or not all(isinstance(v, dict) for v in functions.values()):
         raise BadRequest("functions is an object: each function's name to {description, inputs}.", code="E_INPUTS")
+    opened = {k: data[k] for k in ("public", "public_functions", "streams", "libraries") if k in data}
     entry = data.get("entry") or (next(iter(files)) if len(files) == 1 else "index.html")
     if not isinstance(entry, str) or manifests.entry_type(entry) is None:
         raise BadRequest(manifests.ENTRY_REFUSED, code="E_INPUTS")
@@ -284,6 +289,7 @@ def manifest_of(data: dict[str, Any], name: str, files: dict[str, bytes]) -> dic
             "title": title.strip(),
             "roles": roles,
             "functions": list(functions),
+            **opened,
         },
         "functions": functions,
     }
@@ -291,6 +297,50 @@ def manifest_of(data: dict[str, Any], name: str, files: dict[str, bytes]) -> dic
         if key in data:
             manifest[key] = data[key]
     return manifest
+
+
+def csp(app: manifests.App) -> str:
+    """The page's Content-Security-Policy: rrotor's, with the app's own libraries (approved with its version) added
+    where its scripts and styles may load from."""
+    if not app.libraries:
+        return CSP
+    more = " ".join(app.libraries)
+    return CSP.replace(f"{CDN};", f"{CDN} {more};").replace(f"{CDN} https://fonts", f"{CDN} {more} https://fonts")
+
+
+DEFAULT_FILE = "default_app.json"
+
+
+def default_app(data: Path) -> str | None:
+    """The app this rrotor serves at its root (`/`), set by its admin; None: none."""
+    found = read_json(data / DEFAULT_FILE)
+    name = found.get("name") if isinstance(found, dict) else None
+    return name if isinstance(name, str) else None
+
+
+def set_default_app(data: Path, name: str | None) -> None:
+    write_json(data / DEFAULT_FILE, {"name": name})
+
+
+class Limiter:
+    """What one address may ask of the public apps in a minute (RROTOR_PUBLIC_CALLS_PER_MINUTE): a sliding window,
+    the addresses seen in the last minute kept."""
+
+    def __init__(self, per_minute: int, clock: Callable[[], float] = time.monotonic) -> None:
+        self.per_minute, self.clock = per_minute, clock
+        self.seen: dict[str, deque[float]] = {}
+
+    def take(self, address: str) -> None:
+        """One ask by this address, or 429 E_RATE when it asked its minute's share already."""
+        at = self.clock()
+        for other in [a for a, q in self.seen.items() if q[-1] <= at - 60]:  # gone quiet: forgotten
+            del self.seen[other]
+        asked = self.seen.setdefault(address, deque())
+        while asked and asked[0] <= at - 60:
+            asked.popleft()
+        if len(asked) >= self.per_minute:
+            raise RrotorError("Too many requests from this address: try again in a minute.", code="E_RATE", status=429)
+        asked.append(at)
 
 
 def content_type(path: str) -> str:
@@ -373,8 +423,9 @@ class Apps:
     def state(self, name: str, version: int) -> str:
         return self.catalogue.state(name, version)
 
-    def listed(self) -> list[dict[str, Any]]:
-        """Every app here, by its active version: what the person sees of it, and the catalogue's word."""
+    def listed(self, default: str | None = None) -> list[dict[str, Any]]:
+        """Every app here, by its active version: what the person sees of it, the catalogue's word, whether it is
+        public and whether it is the one served at the root (`default`)."""
         out = []
         for name in self.programs.names():
             active = self.programs.active(name)
@@ -392,15 +443,26 @@ class Apps:
                     "roles": app.roles,
                     "functions": app.functions,
                     "state": self.state(name, active.version),
+                    "public": app.public,
+                    "default": name == default,
                     "url": self.url(name),
                 }
             )
         return out
 
-    def serving(self, name: str, roles: set[str] | None, asked: int | None = None) -> Version:
+    def serving(self, name: str, roles: set[str] | None, asked: int | None = None, public: bool = False) -> Version:
         """The version of the app a viewer with these roles may open (None: a local rrotor's own browser, which
-        may open anything): the active, approved one; or, for a reviewer, the draft version asked for."""
+        may open anything): the active, approved one; or, for a reviewer, the draft version asked for. `public`:
+        a visitor nobody signed in, who opens the active, approved version of a public app alone."""
         found = self._app(name)
+        if public:
+            app = found.manifest.app
+            assert app is not None  # noqa: S101  (checked by _app)
+            if not app.public or asked is not None:
+                raise AppError("Sign in to open this app.", code="E_APP_FORBIDDEN", status=403)
+            if not self.catalogue.approved(name, found.version):
+                raise AppError(f"{app.title} is awaiting review.", code="E_APP_UNREVIEWED", status=409)
+            return found
         if roles is None:
             return found if asked is None else self.programs.get(name, asked)
         app = found.manifest.app
@@ -445,11 +507,25 @@ class Apps:
         return data, content_type(relative)
 
     @staticmethod
-    def check_call(version: Version, function: str) -> None:
+    def check_call(version: Version, function: str, public: bool = False) -> None:
+        """A function the page may call: one of its `functions`; for a visitor nobody signed in, of its
+        `public_functions`."""
         app = version.manifest.app
         assert app is not None  # noqa: S101
-        if function not in app.functions:
+        if function not in (app.public_functions if public else app.functions):
             raise RrotorError(f"The page may not call {function}.", code="E_APP_FUNCTION", status=403)
+
+    @staticmethod
+    def followed(version: Version) -> list[str]:
+        """The programs whose events the page follows: its own, and those its `streams` names."""
+        app = version.manifest.app
+        assert app is not None  # noqa: S101
+        return [version.program, *(p for p in app.streams if p != version.program)]
+
+    def opens_publicly(self, name: str) -> bool:
+        """Whether this app's active version is public: what the gate lets a visitor nobody signed in reach."""
+        active = self.programs.active(name)
+        return active is not None and active.manifest.app is not None and active.manifest.app.public
 
     @staticmethod
     def inputs_of(raw: bytes) -> dict[str, Any]:

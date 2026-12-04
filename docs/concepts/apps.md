@@ -99,3 +99,40 @@ same deploy, versions, sandbox, vault, hosts, CLIs and audit; its page's calls r
   `needs_input` or `needs_approval` is answered with `POST /apps/{name}/runs/{run_id}/continue` `{answer}`. A
   function `app.functions` does not name is 403 `E_APP_FUNCTION`; a run of another program 404 `E_RUN_MISSING`.
   Every call is a run: `run_status`, `run_log` and the audit log's `run.call` as any.
+
+## The app at the root
+
+The admin may set one app this rrotor serves at its root, its address alone (`PUT /v1/apps/default` `{name}`, MCP
+`app_default`; `{name: null}` for none; kept on the node in `/data/default_app.json`): `spike.glyphh.app/` opens that
+app's page as `/apps/<name>/` would. Its calls are `POST /call/{function}` and `POST /runs/{run_id}/continue`, its
+stream `GET /events`, and its files are served at any path that is not one of rrotor's own (`/v1`, `/mcp`, `/auth`,
+`/apps`, `/cluster`, `/.well-known`, `/healthz`, `/readyz`), so a page that asks for `./call/…`, `./events` and
+`./app.js` works at either address. With none set, the root and those paths are as any path nothing is served at.
+`GET /v1/apps` says which app is the `default`.
+
+## Public apps
+
+An app whose manifest says `"public": true` opens to anyone, signed in or not: the gate lets a visitor with no
+session and no bearer in as `public`, on that app's paths alone, and only once the catalogue has approved its active
+version (a draft is never shown to a visitor). A visitor may call only the functions `app.public_functions` names
+(each one of `app.functions`; 403 `E_APP_FUNCTION` for any other), never answers a waiting run (403
+`E_APP_FORBIDDEN`), and each address may ask `RROTOR_PUBLIC_CALLS_PER_MINUTE` (30) things of the public apps a
+minute (429 `E_RATE` past it). A visitor's run has no subject: its functions run as the program, with nobody's CLIs,
+and are on record as any run. Signed-in viewers see a public app as before, by its roles.
+
+## Streams
+
+A run tells the pages following its program what is happening with `ctx.emit(topic, **data)` (16 KiB of JSON at
+most; secrets masked). A page follows `GET /apps/{name}/events` (`GET /events` at the root), server-sent events from
+its own program and the programs `app.streams` names: the last 100 each kept (after `Last-Event-ID`, when the page
+reconnects), then each new one as `id: <n>`, `event: <topic>`, `data: {id, at, program, run_id, topic, data}`; a
+comment every 15 seconds of quiet. In a page: `new EventSource("events")`. Events live in memory on the node that ran
+the run: what should last, a program writes to the graph or its database. A page that falls 500 events behind is
+dropped and reconnects.
+
+## Libraries and packages
+
+A page loads scripts and styles from rrotor's CDNs (above) and from the https origins `app.libraries` names, which
+are added to its Content-Security-Policy. An app's functions bring in packages with a `requirements.lock` (the
+`requirements` text when publishing). Both, like a program's hosts and CLIs, are the app's **dependencies**: a
+version that brings in anything new waits for the rrotor's admin ([reviews](reviews.md#dependencies)).

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -18,14 +19,14 @@ from typing import Any, Protocol
 
 from aiohttp import web
 
-from rrotord import VERSION, apps, jobs
+from rrotord import VERSION, apps, jobs, streams
 from rrotord import ada as adas
 from rrotord import drain as drains
 from rrotord.access import Access
 from rrotord.aggregate import ClusterAudit
 from rrotord.api import mcp, ops, work
 from rrotord.api.gate import METADATA, SCOPE, public_url, viewer_roles
-from rrotord.audit import Audit, current
+from rrotord.audit import Audit, client_of, current
 from rrotord.browser import Browser
 from rrotord.catalogue import Catalogue
 from rrotord.cluster.node import Cluster
@@ -50,6 +51,9 @@ ADA_HEADERS = {"Glyphh-Contract": str(adas.CONTRACT), "Glyphh-Ada": adas.VERSION
 DOWNLOADS = {"zip": "application/zip", "sqlite3": "application/vnd.sqlite3"}  # an export's file, by its ending
 EVENT_HEADER = "Rrotor-Event-Id"  # a hook's event id: the same id twice runs its function once
 SIGN_IN_FREE = "The local token and runtime keys need none."
+# A file of the app served at the root: any path that is not under one of rrotor's own (its API, MCP, the sign-in,
+# the apps by name, the resource metadata, health, the cluster's link), so that those answer as they always have
+ROOT_FILE = r"/{path:(?!(?:v1|mcp|auth|apps|cluster|\.well-known|healthz|readyz)(?:/|$))[^/].*}"
 
 
 Handler = Callable[[web.Request], Awaitable[web.Response]]
@@ -464,27 +468,49 @@ def setup(app: web.Application, s: Services) -> None:
     async def app_publish(request: web.Request) -> web.Response:
         return web.json_response(await ops.app_publish(s, await body(request)), status=201)
 
+    async def app_default(request: web.Request) -> web.Response:
+        return web.json_response(await ops.app_default(s, await body(request)))
+
     def served() -> apps.Apps:
         if s.catalogue is None:
             raise Unavailable("This rrotor keeps no apps.", code="E_APPS")
         return apps.Apps(s.programs, s.catalogue, s.config.address)
 
+    limiter = apps.Limiter(s.config.public_calls)
+
+    def visiting(request: web.Request) -> bool:
+        """Whether the caller is a visitor nobody signed in (a public app's), counted against their address."""
+        if current().actor.get("type") != "public":
+            return False
+        limiter.take(client_of(request) or "unknown")
+        return True
+
+    def app_of(request: web.Request) -> str:
+        """The app a request is for: the one in its path, or at the root the one the admin set there."""
+        name = request.match_info.get("name") or apps.default_app(s.config.data)
+        if name is None:  # no app at the root: as any path nothing is served at
+            raise NotFound(f"Nothing is served at {request.path}.", code="E_NOT_FOUND")
+        return name
+
     async def app_page(request: web.Request) -> web.Response:
         """The app's page or one of its files, to a browser the gate let in (docs/concepts/apps.md); a
         refusal is a page too, since a browser is reading."""
-        name, path = request.match_info["name"], request.match_info.get("path", "")
+        path = request.match_info.get("path", "")
         asked = request.query.get("version")
         roles = viewer_roles(current().actor)
         try:
+            public = visiting(request)
             if asked is not None and not asked.isdigit():
                 raise BadRequest("version is a number.", code="E_INPUTS")
-            version = served().serving(name, roles, int(asked) if asked else None)
+            version = served().serving(app_of(request), roles, int(asked) if asked else None, public)
             data, kind = apps.Apps.file(version, path)
         except apps.AppError as err:
-            page = apps.refused_page(err, signed_in=roles is not None)
+            page = apps.refused_page(err, signed_in=roles is not None and not public)
             return web.Response(text=page, status=err.status, content_type="text/html", headers={"X-Error": err.code})
+        app = version.manifest.app
+        assert app is not None  # noqa: S101  (served only an app)
         headers = {
-            "Content-Security-Policy": apps.CSP,
+            "Content-Security-Policy": apps.csp(app),
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
         }
@@ -494,16 +520,40 @@ def setup(app: web.Application, s: Services) -> None:
 
     async def app_call(request: web.Request) -> web.Response:
         """The page's call into one of the app's functions, as the viewer: the run's first Result."""
-        name, function = request.match_info["name"], request.match_info["function"]
-        version = served().serving(name, viewer_roles(current().actor))
-        apps.Apps.check_call(version, function)
+        name, function = app_of(request), request.match_info["function"]
+        public = visiting(request)
+        version = served().serving(name, viewer_roles(current().actor), public=public)
+        apps.Apps.check_call(version, function, public)
         inputs = apps.Apps.inputs_of(await request.read())
         data = {"program": name, "function": function, "inputs": inputs, "version": version.version}
         return web.json_response(await ops.call(s, data, caller="app", origin="app"))
 
+    async def app_events(request: web.Request) -> web.StreamResponse:
+        """What the app's program and the programs its `streams` names emit, as server-sent events: the last ones
+        kept (after `Last-Event-ID`, when the page reconnects), then each new one (rrotord/streams.py)."""
+        public = visiting(request)
+        version = served().serving(app_of(request), viewer_roles(current().actor), public=public)
+        last = request.headers.get("Last-Event-ID", "")
+        response = web.StreamResponse(
+            headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+        )
+        await response.prepare(request)
+        after = int(last) if last.isdigit() else 0
+        followed = s.runner.streams.follow(apps.Apps.followed(version), after, streams.PING)
+        async with contextlib.aclosing(followed) as events:  # a page gone: it follows no more
+            async for event in events:
+                if event is None:  # a comment, which finds a page gone
+                    await response.write(b": ping\n\n")
+                    continue
+                line = json.dumps(event, separators=(",", ":"), default=str)
+                await response.write(f"id: {event['id']}\nevent: {event['topic']}\ndata: {line}\n\n".encode())
+        return response
+
     async def app_continue(request: web.Request) -> web.Response:
-        """The page's answer to a run of the app waiting for input or an approval."""
-        name, run_id = request.match_info["name"], request.match_info["run_id"]
+        """The page's answer to a run of the app waiting for input or an approval; never a visitor's."""
+        name, run_id = app_of(request), request.match_info["run_id"]
+        if current().actor.get("type") == "public":
+            raise Forbidden("Sign in to answer a run.", code="E_APP_FORBIDDEN")
         served().serving(name, viewer_roles(current().actor))
         run = s.runner.get(run_id)
         if run.program != name:
@@ -615,10 +665,12 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_post("/v1/schedules/{program}/{name}/resume", pausing(False))
     app.router.add_get("/v1/apps", apps_list)
     app.router.add_post("/v1/apps", app_publish)
-    app.router.add_post("/apps/{name}/call/{function}", app_call)
-    app.router.add_post("/apps/{name}/runs/{run_id}/continue", app_continue)
-    app.router.add_get("/apps/{name}/", app_page)
-    app.router.add_get("/apps/{name}/{path:.+}", app_page)
+    app.router.add_put("/v1/apps/default", app_default)
+    app.router.add_post("/apps/{name}/call/{function}", app_call, name="app:call")
+    app.router.add_post("/apps/{name}/runs/{run_id}/continue", app_continue, name="app:answer")
+    app.router.add_get("/apps/{name}/events", app_events, name="app:events")
+    app.router.add_get("/apps/{name}/", app_page, name="app:page")
+    app.router.add_get("/apps/{name}/{path:.+}", app_page, name="app:file")
     if s.browser is not None:
         app.router.add_get("/auth/start", auth_start)
         app.router.add_get("/auth/callback", auth_callback)
@@ -643,6 +695,13 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_post("/mcp", mcp.route(s))
     work.setup(app, s)
     connections(app, s)
+    # The app the admin set at the root, last: its page at /, its calls and its stream beside it, and its files at
+    # any path no route of rrotor's own is under (ROOT_FILE)
+    app.router.add_get("/", app_page, name="app:root")
+    app.router.add_get("/events", app_events, name="app:root-events")
+    app.router.add_post("/call/{function}", app_call, name="app:root-call")
+    app.router.add_post("/runs/{run_id}/continue", app_continue, name="app:root-answer")
+    app.router.add_get(ROOT_FILE, app_page, name="app:root-file")
 
 
 def connections(app: web.Application, s: Services) -> None:

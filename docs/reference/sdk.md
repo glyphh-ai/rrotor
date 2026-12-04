@@ -38,6 +38,7 @@ ctx.connection(name) -> Connection             # a connection the manifest names
 ctx.folders                   # the machine's folders this run was given: ({"path", "access": "read" | "write"}, …) (folders)
 rrotor.files.Files(ctx.folders, before=None)   # their files, every path checked: list, read, search, write, move (folders)
 ctx.log(message, **detail)
+ctx.emit(topic, **data)       # an event for the pages following this program, now (apps, streams)
 ctx.today(), ctx.yesterday()  # UTC dates, YYYY-MM-DD
 ```
 

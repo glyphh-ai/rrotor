@@ -8,6 +8,28 @@ version below is the commit where `pyproject.toml` first carried that number, wi
 has a git tag yet. Before 1.0 a minor version could change or remove behaviour; from 1.1.0 on, a breaking change
 is named under **Migration** in its version, and the [release notes](docs/releases/README.md) say what to do.
 
+## [Unreleased]
+
+### Added
+
+- **The app at the root** ([apps](docs/concepts/apps.md#the-app-at-the-root)): the admin sets one app a rrotor serves
+  at its address alone (`PUT /v1/apps/default`, MCP `app_default`), with its calls, stream and files beside it.
+- **Public apps** ([apps](docs/concepts/apps.md#public-apps)): `app.public` opens an approved app to visitors nobody
+  signed in; they call only `app.public_functions`, never answer a run, and each address is held to
+  `RROTOR_PUBLIC_CALLS_PER_MINUTE` (30).
+- **Streams** ([apps](docs/concepts/apps.md#streams)): `ctx.emit(topic, **data)` in a run, followed by a page over
+  server-sent events at `GET /apps/{name}/events`, from its own program and those `app.streams` names.
+- **An app's libraries and packages**: `app.libraries` (https origins added to the page's CSP) and `requirements`
+  when publishing (its functions' `requirements.lock`).
+- **Dependencies wait for the admin** ([reviews](docs/concepts/reviews.md#dependencies)): a deploy that brings in a
+  new or changed package, host, CLI, CLI install or page library waits, its request naming what comes in.
+
+### Migration
+
+- `RROTOR_REVIEW` now defaults to `dependencies`, not `off`: on a rrotor shared with callers who are not its admin, a
+  deploy of theirs that brings in something new waits for the admin. The admin's own deploys never wait. Set
+  `RROTOR_REVIEW=off` for the old behaviour.
+
 ## [1.1.1] - 2026-12-04
 
 ### Fixed

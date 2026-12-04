@@ -96,15 +96,18 @@ def named(name: Any) -> str:
 def settle(s: Services, version: Version, activate: bool = True) -> dict[str, Any] | None:
     """A version a caller who is not the admin just deployed, placed but not active: the request it waits on, when
     this rrotor reviews the change (`create` for a program with no active version, `update` for one with another
-    active; any deploy of a revoked program); else None, and the version is made active now (unless `activate` is
+    active; any deploy of a revoked program; with `dependencies` reviewed, any that brings in something new from
+    outside, which its request names); else None, and the version is made active now (unless `activate` is
     False: an app whose approved version keeps serving)."""
     held, name, active = reviews(s), version.program, s.programs.active(version.program)
     if active is not None and active.commit_sha == version.commit_sha:
         return None  # the version already running: nothing changes
     op = "create" if active is None else "update"
-    if op in s.config.review or name in held.revoked:
+    brings = reviewing.dependencies(active, version) if "dependencies" in s.config.review else {}
+    if op in s.config.review or name in held.revoked or brings:
         by = reviewing.who(current().actor)
-        request = held.ask(op, name, by, version=version.version, commit_sha=version.commit_sha)
+        detail = {"version": version.version, "commit_sha": version.commit_sha}
+        request = held.ask(op, name, by, **detail, **({"dependencies": brings} if brings else {}))
         noted(s, "review.asked", program=name, version=version.version, op=op, request=request["id"])
         return request
     if activate:
@@ -557,6 +560,11 @@ async def app_publish(s: Services, data: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(program, str):
             raise BadRequest("program is the text of program.py.", code="E_INPUTS")
         files["program.py"] = program.encode()
+    requirements = data.get("requirements")  # its functions' packages: a change waits for the admin (settle)
+    if requirements is not None:
+        if not isinstance(requirements, str):
+            raise BadRequest("requirements is the text of requirements.lock: pinned, with hashes.", code="E_INPUTS")
+        files["requirements.lock"] = requirements.encode()
     if s.catalogue is None:
         raise Unavailable("This rrotor keeps no apps.", code="E_APPS")
     keep, mine = keeps_serving(s, name), admin(s)
@@ -597,7 +605,23 @@ async def apps_list(s: Services) -> dict[str, Any]:
     """The apps here: each one's title, type, version, roles, the catalogue's state and where a browser opens it."""
     if s.catalogue is None:
         raise Unavailable("This rrotor keeps no apps.", code="E_APPS")
-    return {"apps": apps.Apps(s.programs, s.catalogue, s.config.address).listed()}
+    served = apps.Apps(s.programs, s.catalogue, s.config.address)
+    return {"apps": served.listed(apps.default_app(s.config.data))}
+
+
+async def app_default(s: Services, data: dict[str, Any]) -> dict[str, Any]:
+    """The app served at this rrotor's root (`/`), set by its admin; `name` null: none. Kept on the node, as its
+    reviews are."""
+    admin_only(s, "Setting the app served at the root")
+    name = data.get("name")
+    if name is not None:
+        name = apps.check_name(name)
+        found = s.programs.active(name)
+        if found is None or found.manifest.app is None:
+            raise NotFound(f"This runtime has no active app {name}.", code="E_APP_MISSING")
+    apps.set_default_app(s.config.data, name)
+    noted(s, "app.default", program=name)
+    return {"default": name, "url": f"{s.config.address}/" if name is not None else None}
 
 
 async def call(s: Services, data: dict[str, Any], caller: str = "claude", origin: str = "local") -> dict[str, Any]:

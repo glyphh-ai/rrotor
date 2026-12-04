@@ -89,6 +89,7 @@ from rrotord.runner.record import WAITING, Records, Run, new_id, now
 from rrotord.runner.worker import Worker
 from rrotord.sandbox import bwrap
 from rrotord.sandbox.probe import Layers
+from rrotord.streams import Streams
 from rrotord.vault import Vault
 
 if TYPE_CHECKING:
@@ -201,6 +202,7 @@ class Runner:
         self.sdk, self.layers, self.wait_limit = sdk, layers, wait_limit
         self.parts, self.audit, self.telemetry = parts, audit, telemetry
         self.notify = notify
+        self.streams = Streams()  # what runs emit (ctx.emit), for the pages following them (rrotord/streams.py)
         self.workers: dict[str, Worker] = {}
         self.current: dict[str, Run] = {}  # each run with a worker, as the runner holds it now (a continue reloads it)
         self.stopping: dict[str, dict[str, Any]] = {}  # runs stopped from outside, with the Result they end with
@@ -1326,6 +1328,15 @@ class Runner:
             state.checkpoints[str(message.get("key"))] = message.get("value")
             run.state = state.to_json()
             self.records.save(run)
+        elif message.get("op") == "emit":  # for the pages following the program, its secrets masked (streams.py)
+            hidden = self.hidden.get(run.id)
+            data = masked(message.get("data"), hidden) if hidden else message.get("data")
+            try:
+                event = self.streams.emit(run.program, run.id, message.get("topic"), data)
+            except RrotorError as err:
+                self.records.log(run.id, {"message": f"An event was not emitted: {err.message}", "detail": {}})
+            else:
+                self.records.log(run.id, {"message": f"emitted {event['topic']}", "detail": {"event": event["id"]}})
         else:
             entry = (
                 {"message": message.get("message", ""), "detail": message.get("detail") or {}}

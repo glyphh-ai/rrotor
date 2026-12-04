@@ -46,6 +46,7 @@ async def test_initialize_discover_ping_and_the_tools_listed(api):
     assert [t["name"] for t in tools] == [
         "apps_list",
         "app_publish",
+        "app_default",
         "programs_list",
         "program_call",
         "program_continue",
@@ -119,7 +120,7 @@ async def test_initialize_discover_ping_and_the_tools_listed(api):
         "connection_test",
         "license_show",
     ]
-    assert tools[2]["annotations"]["readOnlyHint"] is True and tools[3]["inputSchema"]["required"] == ["program"]
+    assert tools[3]["annotations"]["readOnlyHint"] is True and tools[4]["inputSchema"]["required"] == ["program"]
     assert tools[1]["inputSchema"]["required"] == ["name", "title", "files"]
 
 

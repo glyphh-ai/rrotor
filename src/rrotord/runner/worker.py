@@ -114,7 +114,7 @@ class Worker:
                 if not isinstance(message, dict):
                     self.note({"worker": "unreadable message"})
                     continue
-                if message.get("op") in ("checkpoint", "log"):
+                if message.get("op") in ("checkpoint", "log", "emit"):
                     self.note(message)
                 elif message.get("op") in ERRORS:
                     self.tasks.append(asyncio.create_task(self._served(message)))

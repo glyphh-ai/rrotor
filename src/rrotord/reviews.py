@@ -7,6 +7,10 @@ The admin approves it (the version is made active, the removal done) or rejects 
 admin may also **revoke** a program at any time: it is left with no active version, so nothing of it is called, until
 the admin restores it or approves a later deploy; a deploy of a revoked program by anyone else always waits.
 
+A deploy that brings in something new from outside (`dependencies`: a package pinned in its requirements.lock added
+or changed, a host its sandbox reaches, a CLI it runs, a CLI's own install, a page's library) waits for the admin too
+when `dependencies` is reviewed, which it is by default; its request names what comes in.
+
 The admin is the local token (a local rrotor's owner), a sign-in whose role is `admin`, and a runtime key named in
 `RROTOR_ADMIN_KEYS_SHA256` (none named: every runtime key, as it was before reviews).
 
@@ -17,6 +21,7 @@ Node-local, as the vault is: a cluster keeps it on its head."""
 from __future__ import annotations
 
 import datetime as dt
+import re
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -24,10 +29,59 @@ from typing import Any
 
 from rrotord.config import REVIEWED, Config
 from rrotord.errors import Conflict, NotFound
+from rrotord.programs import Version
 from rrotord.store import read_json, write_json
 
 KEPT = 500  # decided requests kept, the newest
 ADMIN = "admin"
+LOCK = "requirements.lock"
+PINNED = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?\s*==\s*([^\s;\\]+)")
+
+
+def packages(src: Path) -> dict[str, str]:
+    """The packages a version's requirements.lock pins, each name (normalised, PEP 503) to its version."""
+    try:
+        text = (src / LOCK).read_text()
+    except OSError:
+        return {}
+    found = (PINNED.match(line.strip()) for line in text.splitlines())
+    return {re.sub(r"[-_.]+", "-", m.group(1)).lower(): m.group(3) for m in found if m is not None}
+
+
+def brought_in(version: Version) -> dict[str, Any]:
+    """What a version brings in from outside: its pinned packages, the hosts its sandbox reaches, the CLIs it runs,
+    a CLI's own install, and a page's libraries."""
+    m = version.manifest
+    return {
+        "packages": packages(version.src),
+        "hosts": sorted(m.egress()),
+        "clis": sorted(m.clis),
+        "install": m.cli.install.model_dump(mode="json") if m.cli is not None else None,
+        "libraries": sorted(m.app.libraries) if m.app is not None else [],
+    }
+
+
+def dependencies(before: Version | None, after: Version) -> dict[str, Any]:
+    """What a deploy changes of what the program brings in (`brought_in`), against the version active before it
+    (none: everything it brings is new): each list's `added` and `removed`, each package `added`, `removed` or
+    `changed` (from, to), a CLI's install `changed`. Empty: nothing new comes in, and nothing waits for it."""
+    old = brought_in(before) if before is not None else {"packages": {}, "hosts": [], "clis": [], "install": None}
+    new, out = brought_in(after), dict[str, Any]()
+    was, now = old["packages"], new["packages"]
+    pkgs = {
+        "added": {p: v for p, v in now.items() if p not in was},
+        "removed": sorted(p for p in was if p not in now),
+        "changed": {p: [was[p], v] for p, v in now.items() if p in was and was[p] != v},
+    }
+    if any(pkgs.values()):
+        out["packages"] = {k: v for k, v in pkgs.items() if v}
+    for key in ("hosts", "clis", "libraries"):
+        added = sorted(set(new[key]) - set(old.get(key, [])))
+        if added:  # what is only taken away brings nothing in
+            out[key] = added
+    if new["install"] is not None and new["install"] != old["install"]:
+        out["install"] = new["install"]
+    return out
 
 
 def is_admin(actor: dict[str, Any], config: Config) -> bool:

@@ -8,6 +8,7 @@ from __future__ import annotations
 from aiohttp import web
 from aiohttp.typedefs import Middleware
 
+from rrotord import apps
 from rrotord.access import Access
 from rrotord.api import forward
 from rrotord.api.cors import cors
@@ -77,6 +78,14 @@ def seqs(cluster: Cluster | None) -> Middleware:
     return middleware
 
 
+def opens_publicly(services: Services, request: web.Request) -> bool:
+    """Whether a request for an app is for a public one (its name in the path, else the one at the root)."""
+    name = request.match_info.get("name") or apps.default_app(services.config.data)
+    if services.catalogue is None or name is None:
+        return False
+    return apps.Apps(services.programs, services.catalogue, services.config.address).opens_publicly(name)
+
+
 def make(services: Services) -> web.Application:
     access = services.access or Access(services.config.data)
     telemetry = services.drain.telemetry if services.drain is not None else None
@@ -95,6 +104,8 @@ def make(services: Services) -> web.Application:
                 lambda: services.credentials.runtime_id or services.config.runtime_id,
                 lambda: licensed(services.licence),
                 services.router,
+                lambda request: opens_publicly(services, request),
+                lambda: apps.default_app(services.config.data) is not None,
             ),
             once(),
         ],

@@ -36,7 +36,9 @@ HEX64 = re.compile(r"^[0-9a-f]{64}$")
 NODE_ID = re.compile(r"^[a-z0-9-]{1,63}$")
 MODES = ("local", "hosted", "self", "doorman")
 SIGNALS = ("logs", "metrics", "traces", "audit")
-REVIEWED = ("create", "update", "remove")  # the changes to a program that may wait for the admin (RROTOR_REVIEW)
+# the changes to a program that may wait for the admin (RROTOR_REVIEW); `dependencies` is a create or an update that
+# adds or changes what the program brings in from outside (rrotord/reviews.py, dependencies)
+REVIEWED = ("create", "update", "remove", "dependencies")
 SAMPLERS = (
     "always_on",
     "always_off",
@@ -91,8 +93,11 @@ class Config:
     # a program does (ctx.agent): programs are what runs here
     agent_sessions: bool = False
     # RROTOR_REVIEW: which changes to its programs wait for this rrotor's admin (rrotord/reviews.py): create, update,
-    # remove, or all; none by default (a deploy is active at once, a removal done at once)
-    review: tuple[str, ...] = ()
+    # remove, dependencies, or all; by default dependencies alone (a deploy that adds or changes a program's
+    # third-party packages, hosts, CLIs or a page's libraries waits; any other is active at once); off: none
+    review: tuple[str, ...] = ("dependencies",)
+    # RROTOR_PUBLIC_CALLS_PER_MINUTE: what one address may ask of the public apps (pages, calls, streams) a minute
+    public_calls: int = 30
     # RROTOR_ADMIN_KEYS_SHA256: the runtime keys that are the admin's; none: every runtime key is (as before reviews)
     admin_keys_sha256: tuple[str, ...] = ()
     otel: tuple[tuple[str, str], ...] = ()  # the OTEL_* variables as set: the drain's endpoint, headers, sampler
@@ -250,16 +255,20 @@ def signals(env: Mapping[str, str]) -> tuple[str, ...]:
 
 
 def review(env: Mapping[str, str]) -> tuple[str, ...]:
-    """The changes to a program that wait for the admin: any of create, update and remove; `all` is the three."""
+    """The changes to a program that wait for the admin: any of create, update, remove and dependencies; `all` is
+    the four; not set, dependencies alone; `off`, none."""
     text = env.get("RROTOR_REVIEW", "").strip().lower()
-    if text in ("", "off"):
+    if not text:
+        return ("dependencies",)
+    if text == "off":
         return ()
     chosen = tuple(dict.fromkeys(c.strip() for c in text.split(",") if c.strip()))
     if chosen == ("all",):
         return REVIEWED
     if any(c not in REVIEWED for c in chosen):
         raise RrotorError(
-            "RROTOR_REVIEW is off, all, or a comma-separated list of create, update and remove.", code="E_CONFIG"
+            "RROTOR_REVIEW is off, all, or a comma-separated list of create, update, remove and dependencies.",
+            code="E_CONFIG",
         )
     return chosen
 
@@ -453,6 +462,7 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         review=review(env),
         admin_keys_sha256=digests(env, "RROTOR_ADMIN_KEYS_SHA256"),
         unattended_clearance=share(env, "RROTOR_UNATTENDED_CLEARANCE"),
+        public_calls=count(env, "RROTOR_PUBLIC_CALLS_PER_MINUTE", 30),
         call_depth=count(env, "RROTOR_CALL_DEPTH", 4),
         call_runs=count(env, "RROTOR_CALL_RUNS", 32),
         call_seconds=count(env, "RROTOR_CALL_SECONDS", 900),

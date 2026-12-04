@@ -44,7 +44,8 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 | `schedules_list`, `schedule_pause` `{program, name}`, `schedule_resume` `{program, name}` | `GET /v1/schedules`; pause and resume ([schedules](../concepts/schedules.md)) |
 | `runs_dead` `{program?}`, `run_replay` `{id}` | The triggers' dead letter: `GET /v1/dead` (events whose runs failed past their retries, or that their chain refused, newest first) and `POST /v1/dead/{id}/replay` (one run again as a fresh chain; the admin's alone, else 403 `E_ADMIN`) ([triggers](../concepts/runs.md#triggers)) |
 | `apps_list` | `GET /v1/apps` ([apps](../concepts/apps.md)) |
-| `app_publish` `{name, title, description?, type?, roles?, files, entry?, functions?, program?, …}` | `POST /v1/apps`: what Claude made (a page, a React page, a Markdown document, a diagram, a PDF, an image) published as an app for the org's people, awaiting the catalogue's review |
+| `app_publish` `{name, title, description?, type?, roles?, files, entry?, functions?, program?, …}` | `POST /v1/apps`: what Claude made (a page, a React page, a Markdown document, a diagram, a PDF, an image) published as an app for the org's people, awaiting the catalogue's review; `requirements`, `public`, `public_functions`, `streams` and `libraries` too |
+| `app_default` `{name}` | `PUT /v1/apps/default`: the app served at the runtime's root (`null`: none); the admin's |
 | `clis_list` | `GET /v1/clis` ([CLIs](../concepts/clis.md)) |
 | `cli_run` `{cli, args, stdin?, files?}` | `POST /v1/clis/{name}/run`; a command that needs approval is answered with `program_continue` like a program's run |
 | `cli_login` `{cli}` | `POST /v1/clis/{name}/login`; answered with `program_continue` (the code the page shows) |

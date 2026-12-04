@@ -171,9 +171,19 @@ def viewer_roles(actor: dict[str, Any]) -> set[str] | None:
     return {r.lower() for r in roles if r}
 
 
-def browsing(path: str) -> bool:
-    """A path a browser reaches with its session cookie: the apps, the sign-in, and the apps' own API."""
-    return path.startswith(("/apps/", "/auth/")) or path == "/v1/apps" or path.startswith("/v1/apps/")
+def paged(request: web.Request, rooted: Callable[[], bool]) -> bool:
+    """A request for an app (its page, files, calls or stream; routes named `app:`), by name, or at the root while
+    the admin has set an app there (`rooted`): with none, the root's paths are as any path nothing is served at."""
+    name = request.match_info.route.name
+    if name is None or not name.startswith("app:"):
+        return False
+    return not name.startswith("app:root") or rooted()
+
+
+def browsing(request: web.Request, rooted: Callable[[], bool]) -> bool:
+    """A request a browser makes with its session cookie: the apps, the sign-in, and the apps' own API."""
+    path = request.path
+    return paged(request, rooted) or path.startswith("/auth/") or path == "/v1/apps" or path.startswith("/v1/apps/")
 
 
 def gate(
@@ -184,6 +194,8 @@ def gate(
     runtime_id: Callable[[], str | None] = lambda: None,
     licensed: Callable[[], bool] = lambda: False,
     router: Router | None = None,
+    public: Callable[[web.Request], bool] = lambda _: False,
+    rooted: Callable[[], bool] = lambda: False,
 ) -> Middleware:
     """The local gate (the local token on loopback) or the hosted one (a runtime key, or a sign-in the Cloud vouches
     for, at this machine's address), which a self-hosted rrotor uses too. A sign-in through Glyphh, a browser's
@@ -191,7 +203,9 @@ def gate(
     rrotord/licence.py); without one a bearer that is no runtime key is refused E_LICENSE_REQUIRED, and the local
     token and runtime keys work as ever. A browser's session (rrotord/browser.py)
     is taken on the apps' paths only, its access token introspected like a bearer; a page asked for with no
-    session is sent to sign in (docs/concepts/apps.md). On the work routes, and only there, both gates also take
+    session is sent to sign in (docs/concepts/apps.md), unless the app is public (`public` says so of a request
+    for an app): then its visitor is let in as `public`, which opens that app alone, as its manifest allows. On the
+    work routes, and only there, both gates also take
     a work ticket signed for this runtime (`runtime_id` says which it is now; rrotord/ticket.py), and a page
     of the platform may be the one asking (rrotord/api/cors.py)."""
     hosts = {f"{name}:{port}" for name in ("127.0.0.1", "localhost") for port in (config.host_port, config.local_port)}
@@ -212,7 +226,7 @@ def gate(
         origin = request.headers.get("Origin")
         if origin is not None and origin not in origins and not reads(request, config.platform_origin):
             raise Forbidden("No web page may call this API.", code="E_ORIGIN")
-        if request.path.startswith("/apps/"):  # the person's own machine: its browser opens every app
+        if paged(request, rooted):  # the person's own machine: its browser opens every app
             admit(request, {"type": "local"})
             return await handler(request)
         if linked(request.path):
@@ -266,13 +280,17 @@ def gate(
             admit(request, {"type": "link"})
             return await handler(request)
         token = presented(request)
-        if not token and browsing(request.path):
+        if not token and browsing(request, rooted):
             own_origin(request)
             actor = await session_actor(request)
             if actor is not None:
                 admit(request, actor)
                 return await handler(request)
-            if request.method == "GET" and request.path.startswith("/apps/") and browser is not None:
+            app = paged(request, rooted)
+            if app and public(request):  # a public app's visitor, nobody signed in
+                admit(request, {"type": "public"})
+                return await handler(request)
+            if request.method == "GET" and app and browser is not None:
                 raise web.HTTPFound(f"/auth/start?{urlencode({'next': request.path_qs}, safe='/')}")
             raise challenge(request, False, config.public_host)
         if not token:

@@ -472,6 +472,7 @@ class Cli(BaseModel):
 
 ENTRY = HOME_FILE  # the same shape as a relative path in HOME: a file in src/, up to eight parts
 ROLE = r"^[A-Za-z0-9][A-Za-z0-9_.@:/ -]{0,119}$"
+LIBRARY = r"^https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"  # an https origin, no path, no port
 # What an app's entry may be, by its extension (lower-cased), and the type it is unless the manifest says one;
 # `dashboard` and `deck` are never inferred (docs/concepts/apps.md; the server's docs/specs/apps.md, 4.1).
 AppType = Literal["page", "dashboard", "doc", "diagram", "deck", "design"]
@@ -510,6 +511,15 @@ class App(BaseModel):
     title: Annotated[str, Field(min_length=1, max_length=120)]
     roles: list[Annotated[str, Field(pattern=ROLE)]] = Field([], max_length=50)
     functions: list[Annotated[str, Field(pattern=FUNCTION)]] = Field([], max_length=100)
+    # Open to anyone, signed in or not: the page, its files and its stream; and of its functions, the ones named
+    # here alone (each a subset of `functions`), rate-limited per address (docs/concepts/apps.md, public apps).
+    public: bool = False
+    public_functions: list[Annotated[str, Field(pattern=FUNCTION)]] = Field([], max_length=100)
+    # The programs whose events (ctx.emit) the page may follow besides its own, by name.
+    streams: list[Annotated[str, Field(pattern=NAME)]] = Field([], max_length=20)
+    # The page's own third-party libraries: https origins its scripts and styles may load from, besides rrotor's
+    # CDNs. A change to them is a change of dependencies, which waits for the admin (docs/concepts/reviews.md).
+    libraries: list[Annotated[str, Field(pattern=LIBRARY)]] = Field([], max_length=20)
 
     @field_validator("entry")
     @classmethod
@@ -524,6 +534,10 @@ class App(BaseModel):
     def _type(self) -> App:
         if self.type is None:
             self.type = entry_type(self.entry)  # never None: _entry checked the extension
+        if set(self.public_functions) - set(self.functions):
+            raise ValueError("app.public_functions are some of app.functions")
+        if self.public_functions and not self.public:
+            raise ValueError("app.public_functions are for a public app (app.public: true)")
         return self
 
     @field_validator("roles")
