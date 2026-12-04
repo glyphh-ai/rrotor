@@ -90,7 +90,7 @@ async def test_the_admin_sets_the_app_served_at_the_root(local: Api):
         assert (status, body["error"]["code"]) == (404, "E_APP_MISSING"), name
     status, body = await send(local, "PUT", "/v1/apps/default", json={"name": None})
     assert (status, body) == (200, {"default": None, "url": None})
-    assert "Connect Claude" in await (await local.client.get("/", headers=local.auth())).text()
+    assert "Connect to" in await (await local.client.get("/", headers=local.auth())).text()
     _, done = await rpc(local, "tools/call", {"name": "app_default", "arguments": {"name": "board"}})
     assert done["result"]["structuredContent"]["default"] == "board"
     assert apps.default_app(local.services.config.data) == "board"

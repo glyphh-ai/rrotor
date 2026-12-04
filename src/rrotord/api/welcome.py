@@ -1,6 +1,6 @@
 """The welcome page: what a browser is shown at a rrotor's root (`/`) while its admin has set no app there and
 `RROTOR_WELCOME` is on (the default). It names this rrotor's host and its MCP address (`<address>/mcp`), with a
-button that copies it and a line on adding it to Claude as a custom connector, and nothing else: no program, app,
+button that copies it and a line on adding it to any MCP client, and nothing else: no program, app,
 key or person, so nobody need sign in to see it (rrotord/api/gate.py, `welcoming`). The app the admin sets at the
 root (`app_default`) is served there instead; that is how an org makes the root its own (docs/concepts/apps.md).
 

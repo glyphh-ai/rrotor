@@ -128,7 +128,7 @@ stream `GET /events`, and its files are served at any path that is not one of rr
 
 With none set, a browser at the root is shown the **welcome page**: rrotor's logo, this rrotor's MCP address
 (`https://<host>/mcp`, the host `RROTOR_PUBLIC_HOST` names, else the one asked for; locally the loopback address)
-with a button that copies it, and how to add it to Claude as a custom connector. It answers `GET` and `HEAD /` alone,
+with a button that copies it, and how to add it to any MCP client. It answers `GET` and `HEAD /` alone,
 to anyone, with no sign-in, since it shows nothing but the host and that address; every other path is as before.
 The page is one file with everything inlined, under a policy that lets in nothing from anywhere else. Setting an app
 at the root is how an org puts its own page there instead; `RROTOR_WELCOME=off`
