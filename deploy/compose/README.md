@@ -14,7 +14,9 @@ One machine: rrotor, and Caddy in front of it for HTTPS. The full guide is `docs
 docker compose up -d
 ```
 
-The runtime's connector is then at `https://<public host>/mcp`. Linux hosts on Ubuntu 23.10 or later first need
+The runtime's connector is then at `https://<public host>/mcp`. To upgrade, `docker compose pull && docker compose up
+-d` in this folder (`latest` unless `RROTOR_VERSION` is set); to have it done by itself, that on a schedule (a crontab
+line: `docs/self-hosting/compose.md`, "Upgrade, back up, remove"). Linux hosts on Ubuntu 23.10 or later first need
 `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` (kept in `/etc/sysctl.d/`), or the sandbox cannot start.
 
 **Air-gapped:** rrotor itself needs nothing from outside (with no `RROTOR_SERVER` it calls nobody). Put your

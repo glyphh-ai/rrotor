@@ -139,7 +139,11 @@ rrotor-2` (or `exec rrotor-0` with the cluster file). Upgrade one node at a time
 
 ## Upgrade, back up, remove
 
-- **Upgrade:** set `RROTOR_VERSION` in `.env`, then `docker compose pull && docker compose up -d`.
+- **Upgrade:** in the folder, `docker compose pull && docker compose up -d`. With `RROTOR_VERSION` unset the file runs
+  `latest`, so that takes the newest release; with it set, set the new version in `.env` first. The volume is kept.
+- **Auto update:** leave `RROTOR_VERSION` unset and run the same on a schedule, for example a crontab line (daily at
+  04:00): `0 4 * * * cd /path/to/rrotor && docker compose pull -q && docker compose up -d`. Compose restarts rrotor only
+  when the pull brought a new image; runs in flight then stop, so pick a quiet hour.
 - **Back up:** [README, Backups](README.md#backups). The volume is `rrotor_rrotor-data`.
 - **Remove:** `docker compose down` keeps the volumes; `docker compose down -v` deletes `/data` and Caddy's
   certificates too.
