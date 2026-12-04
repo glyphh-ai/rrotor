@@ -360,6 +360,18 @@ async def test_keys_and_the_pause_reach_the_access_store(env, tmp_path):
     assert env.handler.access.paused is None
 
 
+async def test_who_may_sign_in_is_the_clouds_word_from_the_welcome_and_down_the_link(env, tmp_path):
+    await env.handler.on_welcome(p.Welcome(type="welcome", visibility="public"))  # no store: nothing
+    env.handler.access = Access(tmp_path / "access")
+    await env.handler.on_welcome(p.Welcome(type="welcome"))  # an older server, or a local runtime: as it was
+    assert env.handler.access.visibility == "private"
+    await env.handler.on_welcome(p.Welcome(type="welcome", visibility="public"))
+    assert env.handler.access.visibility == "public"
+    await env.handler.on_access(p.Visibility(type="visibility", visibility="public"))  # the same: nothing new
+    await env.handler.on_access(p.Visibility(type="visibility", visibility="private"))
+    assert env.handler.access.visibility == "private"
+
+
 async def test_what_the_cloud_asks_for_is_audited_as_the_servers(env, tmp_path):
     from rrotord.audit import Audit
 

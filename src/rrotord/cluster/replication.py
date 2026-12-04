@@ -163,7 +163,7 @@ class Replication:
 
     def keys_changed(self) -> None:
         if self.role() == "head":
-            self._append("keys", hashes=list(self.access.keys))
+            self._append("keys", hashes=list(self.access.keys), visibility=self.access.visibility)
 
     async def stop(self) -> None:
         tasks = list(self.shippers.values())
@@ -293,6 +293,7 @@ class Replication:
                     "members_at": list(self.raft.members_at),
                     "arch": self.arch,
                     "keys": list(self.access.keys),
+                    "visibility": self.access.visibility,
                     "programs": described,
                 }
                 meta = work / "snapshot.json"
@@ -373,8 +374,9 @@ class Replication:
                 self.programs.remove(found)
             if name in self.programs.names() and not self.programs.versions(name):
                 self.programs.drop(name)  # its last version: the head removed the program, and it is gone here too
-        elif kind == "keys":
+        elif kind == "keys":  # with who may sign in, since 1.3.0 (an earlier head's entry has none: kept as it is)
             self.access.set_keys(list(entry.get("hashes") or []))
+            self.access.set_visibility(str(entry.get("visibility")))
         elif kind == "member":
             self.member(entry)
         elif kind not in ("head", "rows", "licence"):  # a head's first entry in its term, an earlier release's: nothing
@@ -484,4 +486,5 @@ class Replication:
             if name not in programs:  # removed on the head since this node last heard: gone here too
                 self.programs.drop(name)
         self.access.set_keys(list(about.get("keys") or []))
+        self.access.set_visibility(str(about.get("visibility")))
         return about

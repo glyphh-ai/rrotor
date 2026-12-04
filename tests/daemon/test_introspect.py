@@ -50,6 +50,19 @@ async def test_an_answer_is_kept_a_minute_good_or_bad(tmp_path):
     assert i.answers == {}
 
 
+async def test_one_outside_the_org_has_no_role_and_no_groups_here(tmp_path):
+    said = {"active": True, "sub": "u1", "role": "admin", "groups": ["sre"]}
+    cloud = Cloud([(200, said | {"member": False}), (200, said | {"member": True}), (200, said | {"member": "no"})])
+    i = Introspector("https://c", credentials(tmp_path), cloud.post)
+    outsider = await i.who("a")
+    assert outsider.outsider and outsider.roles == set()
+    assert outsider.actor() == {"type": "sign-in", "sub": "u1", "member": False}  # never the admin
+    member = await i.who("b")
+    assert not member.outsider and member.roles == {"admin", "sre"}
+    assert member.actor() == {"type": "sign-in", "sub": "u1", "role": "admin", "groups": ["sre"]}
+    assert (await i.who("c")).member is None  # a Cloud that does not say: a member, as before
+
+
 async def test_no_runtime_token_the_cloud_down_or_an_odd_answer_is_a_no(tmp_path):
     cloud = Cloud([])
     assert await Introspector("https://c", credentials(tmp_path, None), cloud.post).active("t") is False

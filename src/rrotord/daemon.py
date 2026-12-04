@@ -259,9 +259,18 @@ class Daemon:
         """This node was the cluster's head and is no longer: its writing runs in flight fail."""
         await self.runner.stop_writing("E_HEAD_LOST", "This node stopped being the cluster's head during the run.")
 
+    async def _tell(self, message: dict[str, Any]) -> bool:
+        """A message up the link, kept until the Cloud acknowledges it; False, and nothing kept, while the link is not
+        online (the admin's `visibility` is refused then: it is kept in Glyphh)."""
+        if self.link.state != "online":
+            return False
+        await self.link.owe(lambda _: message, numbered=False, latest=True)
+        return True
+
     def _keys_changed(self, change: dict[str, Any]) -> None:
-        """The runtime keys' list changed: an audit event, and on a cluster's head a `keys` entry."""
-        self.audit.emit("keys.changed", who=SERVER, **change)
+        """The runtime keys' list, or who may sign in, changed: an audit event (`keys.changed`, or
+        `visibility.changed`), and on a cluster's head a `keys` entry, which carries both."""
+        self.audit.emit("visibility.changed" if "visibility" in change else "keys.changed", who=SERVER, **change)
         self.cluster.replication.keys_changed()
 
     def server_logs(self) -> None:
@@ -339,6 +348,7 @@ class Daemon:
             licence=self.licence,
             reviews=self.reviews,
             router=Router(self.config.server, self.link.credentials, self._post) if routes(self.config) else None,
+            tell=self._tell,
         )
 
     def install_builtin(self) -> list[str]:

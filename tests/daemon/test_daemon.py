@@ -412,8 +412,18 @@ async def test_a_node_keeps_its_audit_events_naming_who_did_each(tmp_path, short
     d = self_daemon(tmp_path, short_dir)
     assert d.services().audit is d.audit and d.runner.audit is d.audit and d.handler.audit is d.audit
     d.access.set_keys(["c" * 64])
+    d.access.set_visibility("public")
     kinds = [(e["kind"], e["actor"]["type"]) for e in d.audit.read(None, 100)[0]]
-    assert kinds == [("keys.changed", "server")]
+    assert sorted(kinds) == [("keys.changed", "server"), ("visibility.changed", "server")]
+
+
+async def test_the_admins_visibility_goes_up_the_link_only_while_it_is_online(tmp_path, short_dir):
+    d = hosted_daemon(tmp_path, short_dir)
+    said = {"type": "visibility", "id": "v1", "visibility": "public", "by": None}
+    assert d.services().tell == d._tell
+    assert await d._tell(said) is False and d.link.outbox.pending == []  # not online: nothing kept
+    d.link.state = "online"
+    assert await d._tell(said) is True and d.link.outbox.pending == [said]  # kept until the Cloud acks it
     assert d.drain is None and d.runner.telemetry is None and d.services().drain is None
 
 

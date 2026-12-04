@@ -66,6 +66,8 @@ class LinkHandler:
             self.licence.offer(message.license_key, "welcome")
         if message.keys is not None and self.access is not None:
             self.access.set_keys(message.keys)
+        if message.visibility is not None:
+            self._visible(message.visibility)
         if message.apps is not None and self.catalogue is not None:
             self.catalogue.set_all([a.model_dump() for a in message.apps], message.reviewers)
             for reviewed in message.apps:
@@ -73,11 +75,19 @@ class LinkHandler:
                     self._activate(reviewed.program, reviewed.version)
         await self.tell_programs()
 
-    async def on_access(self, message: p.Keys | p.Pause | p.Resume) -> None:
-        """The keys changed, or the plan's hours ran out (or came back)."""
+    def _visible(self, value: str) -> None:
+        """Who may sign in, as the Cloud holds it (docs/concepts/visibility.md): kept (a change is audited and, on a
+        cluster's head, replicated: the access's on_change)."""
+        if self.access is not None and self.access.set_visibility(value):
+            log.info("visibility %s", value, extra={"visibility": value})
+
+    async def on_access(self, message: p.Keys | p.Pause | p.Resume | p.Visibility) -> None:
+        """The keys changed, the plan's hours ran out (or came back), or who may sign in changed."""
         if self.access is None:
             return
-        if isinstance(message, p.Keys):
+        if isinstance(message, p.Visibility):
+            self._visible(message.visibility)
+        elif isinstance(message, p.Keys):
             self.access.set_keys(message.hashes)
         elif isinstance(message, p.Pause):
             self.access.pause(message.reason)

@@ -60,6 +60,7 @@ class Welcome(Message):
     apps: list[Reviewed] | None = Field(None, validation_alias=AliasChoices("apps", "artifacts"))
     reviewers: list[str] | None = None  # the groups that review the org's apps, beside its admin
     license_key: str | None = None  # the org's newest live licence key (rrotord/licence.py); None: none
+    visibility: Literal["private", "public"] | None = None  # who may sign in (None: a local runtime, an older server)
 
 
 class App(Reviewed, Message):
@@ -85,6 +86,14 @@ class Pause(Message):
 
 class Resume(Message):
     type: Literal["resume"]
+
+
+class Visibility(Message):
+    """Who may sign in through Glyphh changed (docs/concepts/visibility.md): `private`, the org's members; `public`,
+    anyone with a Glyphh account, never as the admin. Also the Cloud's answer to this rrotor's own `visibility`."""
+
+    type: Literal["visibility"]
+    visibility: Literal["private", "public"]
 
 
 class Call(Message):
@@ -134,7 +143,7 @@ class Ack(Message):
 
 
 Down = Annotated[
-    Welcome | Call | Continue | Cancel | Deploy | Keys | Pause | Resume | App | Ping | Pong | Ack,
+    Welcome | Call | Continue | Cancel | Deploy | Keys | Pause | Resume | Visibility | App | Ping | Pong | Ack,
     Field(discriminator="type"),
 ]
 DOWN: TypeAdapter[Down] = TypeAdapter(Down)
@@ -203,6 +212,12 @@ def programs(entries: list[dict[str, Any]]) -> dict[str, Any]:
     every welcome: what each is (its manifest's words, functions, contract and schedules) and its versions, never its
     code, secrets or data. The Cloud keeps it as the runtime's programs, in place of the last."""
     return {"type": "programs", "id": new_id(), "programs": entries}
+
+
+def visibility(value: str, by: str | None) -> dict[str, Any]:
+    """This rrotor's admin said who may sign in to it: the Cloud keeps it (the one place it is kept) and answers
+    `visibility` back down the link."""
+    return {"type": "visibility", "id": new_id(), "visibility": value, "by": by}
 
 
 def usage(seq: int, keys: list[dict[str, Any]]) -> dict[str, Any]:

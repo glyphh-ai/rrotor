@@ -109,7 +109,7 @@ class Handler:
     async def on_deploy(self, message: p.Deploy) -> None:
         self.calls.append(("deploy", message))
 
-    async def on_access(self, message: p.Keys | p.Pause | p.Resume) -> None:
+    async def on_access(self, message: p.Keys | p.Pause | p.Resume | p.Visibility) -> None:
         self.calls.append((message.type, message))
 
     async def on_app(self, message: p.App) -> None:

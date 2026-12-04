@@ -46,7 +46,7 @@ async def test_a_runtime_key_at_this_machines_address_lets_a_call_in(hosted):
     assert (await code_of(hosted, **hosted.auth()))[0] == 200
     assert (await code_of(hosted, **hosted.auth(Host=f"{MACHINE.upper()}.Glyphh.App:443")))[0] == 200
     res = await hosted.client.get("/v1/health", headers=hosted.auth())
-    assert (await res.json())["access"] == {"keys": 1, "paused": None}
+    assert (await res.json())["access"] == {"keys": 1, "paused": None, "visibility": "private"}
     assert (await code_of(hosted, **hosted.auth(Origin="https://claude.ai")))[
         0
     ] == 200  # no Origin rule: the key is the gate

@@ -10,6 +10,18 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+### Added
+
+- **Who may sign in** ([visibility](docs/concepts/visibility.md)): a hosted or self-hosted rrotor is `private`
+  (the org's people only) unless its admin makes it `public` (anyone with a Glyphh account, as a plain caller). The
+  server keeps the setting and sends it down the link (`welcome.visibility`, `visibility`); the admin reads and sets
+  it with `GET`/`PUT /v1/visibility` and the MCP's `visibility`.
+
+### Fixed
+
+- **A sign-in from outside the org is never the admin**: the introspection's `member: false` drops the caller's
+  role and groups, whatever their own org made them.
+
 ## [1.2.1] - 2026-12-04
 
 ### Added
