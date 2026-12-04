@@ -2,6 +2,12 @@
   "name": "review_guard",
   "description": "Screens every change a contributor proposes before the admin reads it: words that address a reviewer or a model, hidden characters, code that reaches for rrotor, unhashed packages, unpinned page scripts and what the change widens. Reads the proposal as data with patterns, never a model; reaches nothing.",
   "python": "3.13",
+  "contract": {
+    "classifications": ["VALIDATE"],
+    "purpose": "Screen a proposed version of a program before the admin reads it, and say what it finds.",
+    "side_effects": "none",
+    "idempotent": true
+  },
   "functions": {
     "screen": {
       "description": "The findings on one proposed version, for the admin to read beside its request",
