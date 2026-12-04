@@ -184,23 +184,63 @@ def wheel(folder: Path) -> tuple[Path, str]:
     return path, hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def wheels(folder: Path) -> tuple[str, ...]:
+    """Where a test's lock installs from: the folder its wheel is in, never an index."""
+    return ("--no-index", "--find-links", str(folder))
+
+
 async def test_requirements_lock_is_installed_into_the_venv(tmp_path, repo: GitRepo):
-    path, digest = wheel(tmp_path)
-    sha = repo.program(
-        manifest("sample"), **{"requirements.lock": f"tinypkg @ {path.as_uri()} --hash=sha256:{digest}\n"}
-    )
-    v = await deployer(tmp_path).from_bundle(repo.bundle(tmp_path / "b.bundle"), sha)
+    _, digest = wheel(tmp_path)
+    lock = f"# made by uv\ntinypkg==0.1 \\\n    --hash=sha256:{digest}  # its wheel\n"
+    sha = repo.program(manifest("sample"), **{"requirements.lock": lock})
+    v = await deployer(tmp_path, index=wheels(tmp_path)).from_bundle(repo.bundle(tmp_path / "b.bundle"), sha)
     assert list(v.venv.glob("lib/python*/site-packages/tinypkg/__init__.py"))
 
 
-async def test_a_lock_with_a_wrong_hash_is_e_deps(tmp_path, repo: GitRepo):
-    path, _ = wheel(tmp_path)
-    sha = repo.program(
-        manifest("sample"), **{"requirements.lock": f"tinypkg @ {path.as_uri()} --hash=sha256:{'0' * 64}\n"}
-    )
+async def test_a_lock_with_a_wrong_hash_is_e_deps_and_names_no_path_here(tmp_path, repo: GitRepo):
+    wheel(tmp_path)
+    sha = repo.program(manifest("sample"), **{"requirements.lock": f"tinypkg==0.1 --hash=sha256:{'0' * 64}\n"})
     with pytest.raises(DeployError) as caught:
-        await deployer(tmp_path).from_bundle(repo.bundle(tmp_path / "b.bundle"), sha)
-    assert caught.value.code == "E_DEPS"
+        await deployer(tmp_path, index=wheels(tmp_path)).from_bundle(repo.bundle(tmp_path / "b.bundle"), sha)
+    assert caught.value.code == "E_DEPS" and str(tmp_path) not in caught.value.message
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "--index-url https://evil.example.com/simple",
+        "--extra-index-url https://evil.example.com/simple",
+        "--find-links http://169.254.169.254/",
+        "-r /data/vault.json",
+        "-c other.txt",
+        "-e .",
+        f"tinypkg @ file:///etc/passwd --hash=sha256:{'0' * 64}",
+        f"tinypkg @ https://evil.example.com/t.whl --hash=sha256:{'0' * 64}",
+        "tinypkg==0.1",  # no hash
+        f"tinypkg>=0.1 --hash=sha256:{'0' * 64}",
+        f"./local --hash=sha256:{'0' * 64}",
+    ],
+)
+async def test_a_lock_that_is_more_than_pins_and_hashes_is_refused_before_uv_runs(tmp_path, repo: GitRepo, line):
+    sha = repo.program(manifest("sample"), **{"requirements.lock": f"{line}\n"})
+    with pytest.raises(DeployError) as caught:
+        await deployer(tmp_path, uv="false").from_bundle(repo.bundle(tmp_path / "b.bundle"), sha)
+    assert caught.value.code == "E_DEPS" and "line 1 is not a pinned requirement" in caught.value.message
+
+
+def test_a_pin_may_carry_extras_and_markers():
+    from rrotord import clis
+
+    digest = "0" * 64
+    for line in (
+        f'Pydantic_Core[extra]==2.33.2 ; python_version >= "3.12" --hash=sha256:{digest}',
+        f"rich==13.7.1 --hash=sha256:{digest} --hash=sha256:{'1' * 64}",
+    ):
+        assert clis.LOCK_PIN.match(clis.LOCK_HASH.sub(" ", line).strip()), line
+    assert clis.lock_failed(
+        "\n  error: /tmp/x/requirements.lock: bad at /usr/lib/y\n", Path("/tmp/x/requirements.lock")
+    ) == ("error: requirements.lock: bad at …")
+    assert clis.lock_failed("", Path("/l")) == "uv failed"
 
 
 async def test_held_activates_and_renumbers(tmp_path):
@@ -224,21 +264,21 @@ async def test_a_cli_deploys_with_its_install_and_no_program_py(tmp_path, repo: 
 
     archive = tarball({"bin/tool": ECHO})
     url = "https://example.com/tool.tar.gz"
-    d = deployer(tmp_path)
+    d = deployer(tmp_path, index=wheels(tmp_path))
     d.installer.fetch = FakeFetch({url: archive})
     block = {"install": {"url": url, "sha256": sha(archive)}}
     commit = repo.commit({"glyphh.json": json.dumps(cli_manifest(cli=block))})
     v = await d.from_bundle(repo.bundle(tmp_path / "b.bundle"), commit)
     assert v.manifest.kind == "cli" and (v.root / "cli" / "installed.json").is_file()
     assert (v.venv / "bin" / "python").exists() and not (v.src / "program.py").exists()
-    path, digest = wheel(tmp_path)  # a CLI's lock is its install's: never the venv's
+    _, digest = wheel(tmp_path)  # a CLI's lock is its install's: never the venv's
     wheel_bytes = console_wheel()
     pypi = {"install": {"pypi": "hello==1.0", "sha256": sha(wheel_bytes)}, "command": "hello"}
     whl = "https://files.pythonhosted.org/hello-1.0-py3-none-any.whl"
     listing = {"urls": [{"packagetype": "bdist_wheel", "digests": {"sha256": sha(wheel_bytes)}, "url": whl}]}
     answers = {"https://pypi.org/pypi/hello/1.0/json": json.dumps(listing).encode(), whl: wheel_bytes}
     d.installer.fetch = FakeFetch(answers)
-    lock = f"tinypkg @ {path.as_uri()} --hash=sha256:{digest}\n"
+    lock = f"tinypkg==0.1 --hash=sha256:{digest}\n"
     second = repo.commit({"glyphh.json": json.dumps(cli_manifest(cli=pypi)), "requirements.lock": lock})
     v2 = await d.from_bundle(repo.bundle(tmp_path / "c.bundle"), second)
     assert (v2.root / "cli" / "site" / "tinypkg").is_dir()
@@ -279,6 +319,52 @@ async def test_from_files_with_a_refused_manifest_leaves_nothing(tmp_path):
     with pytest.raises(DeployError) as caught:
         await d.from_files({"glyphh.json": b'{"name": "board", "kind": "app"}', "index.html": b"x"})
     assert caught.value.code == "E_MANIFEST" and d.programs.names() == []
+
+
+@pytest.mark.parametrize("name", ["../escape.txt", "/abs.txt", ".git/config", "a/../../b"])
+async def test_from_files_writes_nothing_outside_the_version(tmp_path, name):
+    with pytest.raises(DeployError) as caught:
+        await deployer(tmp_path).from_files({"glyphh.json": json.dumps(APP).encode(), name: b"x"})
+    assert caught.value.code == "E_DEPLOY" and not (tmp_path / "escape.txt").exists()
+
+
+async def test_a_commit_with_git_attributes_is_refused_before_its_manifest_is_read(tmp_path, repo: GitRepo):
+    sha = repo.program(manifest("sample"), **{".gitattributes": "*.py filter=evil\n"})
+    with pytest.raises(DeployError) as caught:
+        await deployer(tmp_path).from_bundle(repo.bundle(tmp_path / "b.bundle"), sha)
+    assert caught.value.code == "E_DEPLOY" and "no .gitattributes" in caught.value.message
+
+
+def test_a_versions_tree_holds_plain_files_and_folders_alone(tmp_path, monkeypatch):
+    from rrotord import deploy
+
+    tree = tmp_path / "src"
+    (tree / ".git").mkdir(parents=True)
+    (tree / ".git" / "HEAD").write_text("x")  # git's own folder: never looked in
+    (tree / "lib").mkdir()
+    (tree / "lib" / "a.py").write_text("A = 1\n")
+    deploy.check_tree(tree)
+    (tree / "lib" / "out").symlink_to("/etc/passwd")
+    with pytest.raises(DeployError, match="lib/out is a link"):
+        deploy.check_tree(tree)
+    (tree / "lib" / "out").unlink()
+    (tree / "lib" / ".gitmodules").write_text("[submodule]\n")
+    with pytest.raises(DeployError, match=r"no \.gitmodules"):
+        deploy.check_tree(tree)
+    (tree / "lib" / ".gitmodules").unlink()
+    (tree / "big.bin").write_bytes(deploy.LFS_POINTER + b"1\noid sha256:abc\n")
+    with pytest.raises(DeployError, match="Git LFS pointer"):
+        deploy.check_tree(tree)
+    (tree / "big.bin").unlink()
+    monkeypatch.setattr(deploy, "TREE_FILES", 0)
+    with pytest.raises(DeployError) as caught:
+        deploy.check_tree(tree)
+    assert caught.value.code == "E_DEPLOY_TOO_BIG"
+    monkeypatch.setattr(deploy, "TREE_FILES", 5000)
+    monkeypatch.setattr(deploy, "TREE_MAX", 3)
+    with pytest.raises(DeployError) as caught:
+        deploy.check_tree(tree)
+    assert caught.value.code == "E_DEPLOY_TOO_BIG"
 
 
 def test_git_env_carries_extra_config_and_the_token_in_the_environment(tmp_path):

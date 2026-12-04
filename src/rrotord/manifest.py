@@ -417,6 +417,22 @@ class Agent(BaseModel):
     seconds: int = Field(1800, ge=30, le=3600)  # its time working, over the session (not the time it waits)
 
 
+class Key(BaseModel):
+    """A vendor's API key a CLI is given without ever holding it (docs/concepts/clis.md, keys): its run's env has a
+    stand-in for the key (`env`) and the vendor's address as plain HTTP (`base_url`, with `base_path`); the egress
+    proxy forwards what the CLI sends there over HTTPS, setting the key's header (`prefix`, then the secret's value)
+    on the way out. The value stays in rrotord: nothing in the sandbox can print it."""
+
+    model_config = ConfigDict(extra="forbid")
+    secret: Annotated[str, Field(pattern=CAPS)]
+    host: Annotated[str, Field(pattern=r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")]  # exact: no *.
+    header: Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9-]{0,63}$")]
+    prefix: Annotated[str, Field(max_length=32, pattern=r"^[A-Za-z0-9 ._-]*$")] = ""  # e.g. "Bearer "
+    env: Annotated[str, Field(pattern=ENV_NAME)]  # the variable the CLI reads its key from: given a stand-in
+    base_url: Annotated[str, Field(pattern=ENV_NAME)]  # the variable the CLI reads the vendor's address from
+    base_path: Annotated[str, Field(max_length=64, pattern=r"^(/[A-Za-z0-9._-]+)*$")] = ""  # e.g. "/v1"
+
+
 class Cli(BaseModel):
     """A command-line tool rrotor runs in the sandbox (`"kind": "cli"`, docs/concepts/clis.md)."""
 
@@ -425,7 +441,9 @@ class Cli(BaseModel):
     command: str  # what runs: a path in the install (or a name found in it), npm's bin, PyPI's console script
     allow: list[Pattern] = []  # globs over the arguments, joined as a shell would quote them; none: any
     approvals: list[Pattern] = []  # the arguments that wait for the person's approval first
+    deny: list[Pattern] = []  # globs over each argument alone (and a --flag's name before =): one matching refuses
     env: Env = {}
+    keys: list[Key] = Field([], max_length=8)  # vendors' API keys the egress proxy sets, never in the sandbox
     home: bool = False  # a private HOME kept across calls
     interactive: bool = False
     login: Login | None = None  # how it signs in from afar (cli_login); needs its private HOME to keep the sign-in
@@ -457,6 +475,13 @@ class Cli(BaseModel):
             raise ValueError(f"command is the image binary's name, {image.rsplit('/', 1)[-1]}")
         if self.login is not None and not self.home:
             raise ValueError("login keeps its sign-in in the CLI's private HOME: set home to true")
+        for key in self.keys:
+            _check_env({key.env: "", key.base_url: ""})
+            taken = {key.env, key.base_url} & (set(self.env) | set(self.login.env if self.login else {}))
+            if taken:
+                raise ValueError(f"{', '.join(sorted(taken))}: set by keys, so not in env as well")
+        if len({key.host for key in self.keys}) < len(self.keys):
+            raise ValueError("keys: one key for each host")
         return self
 
     def secret_refs(self, login: bool = False) -> dict[str, str]:
@@ -465,13 +490,16 @@ class Cli(BaseModel):
         return {k: m["name"] for k, m in _refs(env).items()}
 
     def optional_secrets(self) -> set[str]:
-        """The secrets only ever taken as secret?:NAME: a run goes without them when they are not set."""
+        """The secrets only ever taken as secret?:NAME, and the keys' (a key not set: the CLI goes on its sign-in): a
+        run goes without them when they are not set."""
         refs = list(_refs(self.env).values()) + (list(_refs(self.login.env).values()) if self.login else [])
-        return {m["name"] for m in refs} - {m["name"] for m in refs if not m["optional"]}
+        keys = {key.secret for key in self.keys}
+        return ({m["name"] for m in refs} | keys) - {m["name"] for m in refs if not m["optional"]}
 
 
 ENTRY = HOME_FILE  # the same shape as a relative path in HOME: a file in src/, up to eight parts
 ROLE = r"^[A-Za-z0-9][A-Za-z0-9_.@:/ -]{0,119}$"
+LIBRARY = r"^https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"  # an https origin, no path, no port
 # What an app's entry may be, by its extension (lower-cased), and the type it is unless the manifest says one;
 # `dashboard` and `deck` are never inferred (docs/concepts/apps.md; the server's docs/specs/apps.md, 4.1).
 AppType = Literal["page", "dashboard", "doc", "diagram", "deck", "design"]
@@ -510,6 +538,15 @@ class App(BaseModel):
     title: Annotated[str, Field(min_length=1, max_length=120)]
     roles: list[Annotated[str, Field(pattern=ROLE)]] = Field([], max_length=50)
     functions: list[Annotated[str, Field(pattern=FUNCTION)]] = Field([], max_length=100)
+    # Open to anyone, signed in or not: the page, its files and its stream; and of its functions, the ones named
+    # here alone (each a subset of `functions`), rate-limited per address (docs/concepts/apps.md, public apps).
+    public: bool = False
+    public_functions: list[Annotated[str, Field(pattern=FUNCTION)]] = Field([], max_length=100)
+    # The programs whose events (ctx.emit) the page may follow besides its own, by name.
+    streams: list[Annotated[str, Field(pattern=NAME)]] = Field([], max_length=20)
+    # The page's own third-party libraries: https origins its scripts and styles may load from, besides rrotor's
+    # CDNs. A change to them is a change of dependencies, which waits for the admin (docs/concepts/reviews.md).
+    libraries: list[Annotated[str, Field(pattern=LIBRARY)]] = Field([], max_length=20)
 
     @field_validator("entry")
     @classmethod
@@ -524,6 +561,10 @@ class App(BaseModel):
     def _type(self) -> App:
         if self.type is None:
             self.type = entry_type(self.entry)  # never None: _entry checked the extension
+        if set(self.public_functions) - set(self.functions):
+            raise ValueError("app.public_functions are some of app.functions")
+        if self.public_functions and not self.public:
+            raise ValueError("app.public_functions are for a public app (app.public: true)")
         return self
 
     @field_validator("roles")
@@ -631,6 +672,10 @@ class Manifest(BaseModel):
     duck: Literal["read", "write"] | None = None
     # its calls may carry folders of this machine (rrotord/folders.py), mounted for the run and told as ctx.folders
     folders: bool = False
+    # it may propose a version of a program (ctx.propose): placed, screened, and waiting for the admin always
+    propose: bool = False
+    # the runs' history of every program here (ctx.history): what ran and how it ended, never inputs or results
+    history: Literal["read"] | None = None
     # what it is and what it reads and makes (docs/reference/manifest.md, contract): for discovery, never a grant
     contract: Contract | None = None
     # its DuckDB tables, said: key, columns, and what publication will check (docs/reference/manifest.md, datasets)
@@ -720,6 +765,8 @@ class Manifest(BaseModel):
                 ("ada", self.ada),
                 ("duck", self.duck),
                 ("folders", self.folders),
+                ("propose", self.propose),
+                ("history", self.history),
                 ("contract", self.contract),
                 ("datasets", self.datasets),
                 ("connections", self.connections),
@@ -731,6 +778,9 @@ class Manifest(BaseModel):
         unset = sorted(set(self.cli.secret_refs(login=True).values()) - set(self.secrets))
         if unset:
             raise ValueError(f"cli.env takes the secret {', '.join(unset)}, not in secrets: declare it there")
+        unset = sorted({key.secret for key in self.cli.keys} - set(self.secrets))
+        if unset:
+            raise ValueError(f"cli.keys take the secret {', '.join(unset)}, not in secrets: declare it there")
         return self
 
     @model_validator(mode="after")

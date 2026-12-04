@@ -294,6 +294,30 @@ def test_rrotors_own_types_and_relations_are_refused_to_any_other_writer(graph):
         assert bad.value.code == "E_GRAPH"
 
 
+def test_a_ruleset_the_admin_wrote_is_theirs_and_a_programs_own_is_not_among_them(graph):
+    """docs/concepts/rules.md: the rules runs and proposals are held to are rulesets the admin wrote (no source); a
+    program writes rulesets of its own for ctx.graph.reason, never over one of the admin's, and a caller with no
+    program who is not the admin writes none."""
+    admins = {"type": "ruleset", "key": "default", "props": {"vars": {}, "rules": []}}
+    graph.do("upsert", {"nodes": [admins]}, governs=True)
+    mine = {"type": "ruleset", "key": "customer_invoice", "props": REFUNDS}
+    graph.do("upsert", {"nodes": [mine]}, source="customer_validate")
+    graph.do("upsert", {"edges": [{"from": DEAL, "rel": "held_to", "to": {"type": "ruleset", "key": "deals"}}]}, "p")
+    assert graph.governing() == {"default": {"vars": {}, "rules": []}}
+    for asked, source in (
+        (("upsert", {"nodes": [{**admins, "props": {}}]}), "p"),
+        (("delete", {"nodes": [{"type": "ruleset", "key": "default"}]}), "p"),
+        (("upsert", {"edges": [{"from": DEAL, "rel": "x", "to": {"type": "ruleset", "key": "default"}}]}), "p"),
+        (("upsert", {"nodes": [{"type": "ruleset", "key": "new"}]}), ""),
+    ):
+        with pytest.raises(RrotorError) as refused:
+            graph.do(*asked, source=source)
+        assert (refused.value.status, refused.value.code) == (403, "E_GRAPH_RESERVED")
+    graph.do("delete", {"nodes": [{"type": "ruleset", "key": "customer_invoice"}]}, source="customer_validate")
+    graph.do("delete", {"nodes": [{"type": "ruleset", "key": "default"}]}, governs=True)
+    assert graph.governing() == {}
+
+
 def test_rewire_replaces_a_nodes_edges_by_relation_and_prune_drops_empty_ends(graph):
     """rrotor's own writes: a program's node with its edges `produces` and `consumes` replaced whole, in one
     transaction; an empty node left with no edge pruned, one with props or an edge kept."""

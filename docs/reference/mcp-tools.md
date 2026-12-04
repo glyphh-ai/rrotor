@@ -12,7 +12,9 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 | `program_deploy` `{repo, commit, token?}` | A commit of a GitHub repo as the program's next version |
 | `program_remove` `{name, version?, purge?}` | `DELETE /v1/programs/{name}` (the tool's call is the confirmation), with `version` `DELETE …/versions/{n}`: a program removed, and a CLI or an app the same way (there is no `cli_remove` or `app_remove`: each is a program); `purge` (the admin's) pulls what it wrote to the graph; where removals are reviewed, a non-admin's waits |
 | `reviews` `{state?}` | `GET /v1/reviews`: what waits for the admin ([reviews](../concepts/reviews.md)) |
-| `program_approve` `{request, note?, purge?}`, `program_reject` `{request, note?}` | `POST /v1/reviews/{id}/approve`, `/reject`: the admin decides a request |
+| `program_approve` `{request, note?, purge?}`, `program_reject` `{request, note?, block?}` | `POST /v1/reviews/{id}/approve`, `/reject`: the admin decides a request (`block`: and blocks whoever sent it) |
+| `contributor_block` `{contributor, blocked?, note?}` | `PUT`/`DELETE /v1/contributors/{who}/block`: the admin blocks a contributor, or lets them back |
+| `program_test` `{program, version, function?, inputs?}` | `POST /v1/programs/{name}/test`: a test of one version, a waiting one too, held tight ([testing a version](../concepts/reviews.md#testing-a-version)) |
 | `program_revoke` `{program, purge?, note?}`, `program_restore` `{program, version?}` | `POST /v1/programs/{name}/revoke`, `/restore`: the admin takes a program out of use and brings it back |
 | `program_data` `{program}`, `program_purge` `{program}` | `GET /v1/programs/{name}/data`, `POST …/purge`: what a program keeps here, and pulling what it wrote |
 | `<program>__<function>`, `<app>__open` | A program's or an app's page shown in the conversation ([applets](../concepts/applets.md)) |
@@ -26,6 +28,7 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 | `connections_list` `{program?}` | `GET /v1/connections`: each program's connections, never a secret ([connections](../concepts/connections.md)) |
 | `connection_test` `{program, connection}` | `POST /v1/programs/{name}/connections/{connection}/test`: one `tools/list`, each tool with `in_scope` |
 | `license_show` | `GET /v1/licence`: the licence's state, never the key ([the licence](../concepts/licence.md)) |
+| `inference_usage` | `GET /v1/inference`: the inference tokens metered at the proxy, by day, person and program, with the budgets; the admin's whole, anyone else's their own ([inference](../concepts/inference.md)) |
 | `secrets_list` `{program}`, `secret_set` `{program, name, value}`, `secret_delete` `{program, name}` | A program's secrets ([secrets](../concepts/secrets.md)): names only back, never a value |
 | `secrets_form` `{program}` | The secrets form ([secrets](../concepts/secrets.md)): `{program, secrets, unset, how}`, shown in the panel `ui://rrotor/secrets/1`, where the person types each value; never a value in the chat |
 | `graph_schema`, `graph_search` `{query, types?, limit?, expand?}`, `graph_node` `{type, key}`, `graph_nodes` `{type, where?, limit?, offset?}`, `graph_neighbours` `{type, key, rel?, direction?, depth?, limit?}` | The graph, read: `GET /v1/graph` and `POST /v1/graph/{op}` ([the graph](../concepts/graph.md)) |
@@ -44,7 +47,8 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 | `schedules_list`, `schedule_pause` `{program, name}`, `schedule_resume` `{program, name}` | `GET /v1/schedules`; pause and resume ([schedules](../concepts/schedules.md)) |
 | `runs_dead` `{program?}`, `run_replay` `{id}` | The triggers' dead letter: `GET /v1/dead` (events whose runs failed past their retries, or that their chain refused, newest first) and `POST /v1/dead/{id}/replay` (one run again as a fresh chain; the admin's alone, else 403 `E_ADMIN`) ([triggers](../concepts/runs.md#triggers)) |
 | `apps_list` | `GET /v1/apps` ([apps](../concepts/apps.md)) |
-| `app_publish` `{name, title, description?, type?, roles?, files, entry?, functions?, program?, …}` | `POST /v1/apps`: what Claude made (a page, a React page, a Markdown document, a diagram, a PDF, an image) published as an app for the org's people, awaiting the catalogue's review |
+| `app_publish` `{name, title, description?, type?, roles?, files, entry?, functions?, program?, …}` | `POST /v1/apps`: what Claude made (a page, a React page, a Markdown document, a diagram, a PDF, an image) published as an app for the org's people, awaiting the catalogue's review; `requirements`, `public`, `public_functions`, `streams` and `libraries` too |
+| `app_default` `{name}` | `PUT /v1/apps/default`: the app served at the runtime's root (`null`: none); the admin's |
 | `clis_list` | `GET /v1/clis` ([CLIs](../concepts/clis.md)) |
 | `cli_run` `{cli, args, stdin?, files?}` | `POST /v1/clis/{name}/run`; a command that needs approval is answered with `program_continue` like a program's run |
 | `cli_login` `{cli}` | `POST /v1/clis/{name}/login`; answered with `program_continue` (the code the page shows) |

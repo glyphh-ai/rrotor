@@ -17,13 +17,16 @@ from rrotor.errors import (
     DatabaseUndeclared,
     DuckError,
     GraphError,
+    HistoryError,
     PartMissing,
     ProgramError,
+    ProposeError,
     SecretMissing,
     SecretUndeclared,
     StepUndeclared,
 )
 from rrotor.graph import Graph
+from rrotor.history import History
 from rrotor.http import Http, Response
 from rrotor.result import STATUSES, Result
 
@@ -45,9 +48,12 @@ __all__ = [
     "DuckError",
     "Graph",
     "GraphError",
+    "History",
+    "HistoryError",
     "Http",
     "PartMissing",
     "ProgramError",
+    "ProposeError",
     "Response",
     "Result",
     "SecretMissing",

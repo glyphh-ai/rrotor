@@ -13,7 +13,7 @@ import pytest
 import rrotor
 from rrotord import reviews
 from rrotord.config import Config
-from rrotord.errors import Conflict, NotFound
+from rrotord.errors import Conflict, Forbidden, NotFound, RrotorError
 from rrotord.reviews import Reviews
 
 KEY, OTHER = "ab" * 32, "cd" * 32
@@ -122,3 +122,39 @@ def test_a_program_is_revoked_restored_and_forgotten(tmp_path):
     r.revoke("gone", "local", 1)
     r.forget("gone", "local")  # revoked, with nothing waiting: revoked no longer
     assert held(tmp_path).revoked == {}
+
+
+def test_a_programs_first_placer_owns_it_and_anyone_else_waits(tmp_path):
+    r = held(tmp_path)
+    assert r.claim("p", "u1", new=True) is False and held(tmp_path).owners == {"p": "u1"}
+    assert r.claim("p", "u1", new=False) is False  # theirs
+    assert r.claim("p", "u2", new=True) is True  # another's
+    assert r.claim("admins", "u1", new=False) is True and "admins" not in r.owners  # the admin's: nobody placed it
+
+
+def test_a_blocked_contributor_is_refused_and_their_waiting_changes_rejected(tmp_path):
+    r = held(tmp_path)
+    mine = r.ask("create", "p", "u1", version=1, commit_sha="a" * 40)
+    theirs = r.ask("create", "q", "u2", version=1, commit_sha="b" * 40)
+    assert r.block("u1", "local", "Spam.") == {"by": "local", "at": AT, "note": "Spam."}
+    assert (mine["state"], mine["note"], theirs["state"]) == ("rejected", "Its contributor is blocked.", "pending")
+    with pytest.raises(Forbidden) as refused:
+        r.ask("create", "p", "u1", version=2, commit_sha="c" * 40)
+    assert refused.value.code == "E_BLOCKED"
+    assert held(tmp_path).blocked["u1"]["note"] == "Spam."
+    assert (r.unblock("u1"), r.unblock("u1"), held(tmp_path).blocked) == (True, False, {})
+    r.admit("u1")
+
+
+def test_a_request_nobody_decided_expires_and_one_contributor_waits_on_at_most_ten(tmp_path):
+    now = [dt.datetime(2026, 12, 3, 9, tzinfo=dt.UTC)]
+    r = Reviews(tmp_path, now=lambda: now[0])
+    first = r.ask("create", "p0", "u1", version=1, commit_sha="0" * 40)
+    now[0] += reviews.EXPIRES + dt.timedelta(seconds=1)
+    for n in range(1, reviews.WAITING_MAX + 1):
+        r.ask("create", f"p{n}", "u1", version=1, commit_sha=f"{n:040d}")
+    assert (first["state"], first["decided_by"], first["note"]) == ("expired", "rrotor", "Nobody decided it.")
+    with pytest.raises(RrotorError) as full:
+        r.ask("create", "more", "u1", version=1, commit_sha="f" * 40)
+    assert (full.value.code, full.value.status) == ("E_REVIEW_QUEUE", 429)
+    r.ask("create", "more", "u2", version=1, commit_sha="f" * 40)  # another contributor's queue is their own

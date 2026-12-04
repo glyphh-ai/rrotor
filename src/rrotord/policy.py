@@ -106,7 +106,7 @@ def refused(message: str, code: str = "E_ACCESS") -> BadRequest:
 class Principal:
     """Who an access is for: set by rrotor from the run or the request, never by what was asked."""
 
-    kind: str  # program, agent, person, key, operator, rrotor
+    kind: str  # program, agent, person, key, operator, rrotor, public
     name: str = ""
     clearance: float = 1.0
     roles: frozenset[str] = frozenset()
@@ -130,6 +130,8 @@ def caller(actor: dict[str, Any]) -> Principal:
         return Principal("person", str(actor.get("sub") or ""), roles=roles)
     if kind == "key":
         return Principal("key", str(actor.get("key_sha256") or "")[:12])
+    if kind == "public":  # a visitor of a public app, nobody signed in: never the rrotor's own
+        return Principal("public")
     return Principal("operator" if kind == "local" else "rrotor")
 
 

@@ -11,32 +11,35 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
+from urllib.parse import urlencode
 
 from aiohttp import web
 
-from rrotord import VERSION, apps, jobs
+from rrotord import VERSION, apps, jobs, passes, streams
 from rrotord import ada as adas
 from rrotord import drain as drains
 from rrotord.access import Access
 from rrotord.aggregate import ClusterAudit
 from rrotord.api import mcp, ops, work
 from rrotord.api.gate import METADATA, SCOPE, public_url, viewer_roles
-from rrotord.audit import Audit, current
+from rrotord.audit import Audit, client_of, current
 from rrotord.browser import Browser
 from rrotord.catalogue import Catalogue
 from rrotord.cluster.node import Cluster
 from rrotord.config import Config
 from rrotord.deploy import Deployer
 from rrotord.drain import Drain
-from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, Unavailable
+from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, RrotorError, Unavailable
 from rrotord.introspect import Introspector
 from rrotord.licence import Licence, licensed, require, view_of
 from rrotord.link.credentials import Credentials
 from rrotord.parts import Parts
+from rrotord.passes import Passes
 from rrotord.programs import Programs, Version
 from rrotord.reviews import Reviews
 from rrotord.route import Router
@@ -50,6 +53,9 @@ ADA_HEADERS = {"Glyphh-Contract": str(adas.CONTRACT), "Glyphh-Ada": adas.VERSION
 DOWNLOADS = {"zip": "application/zip", "sqlite3": "application/vnd.sqlite3"}  # an export's file, by its ending
 EVENT_HEADER = "Rrotor-Event-Id"  # a hook's event id: the same id twice runs its function once
 SIGN_IN_FREE = "The local token and runtime keys need none."
+# A file of the app served at the root: any path that is not under one of rrotor's own (its API, MCP, the sign-in,
+# the apps by name, the resource metadata, health, the cluster's link), so that those answer as they always have
+ROOT_FILE = r"/{path:(?!(?:v1|mcp|auth|apps|cluster|\.well-known|healthz|readyz)(?:/|$))[^/].*}"
 
 
 Handler = Callable[[web.Request], Awaitable[web.Response]]
@@ -92,6 +98,7 @@ class Services:
     browser: Browser | None = None  # public, the link on: a browser's Glyphh sign-in, to open the apps
     reviews: Reviews | None = None  # the changes that wait for the admin (rrotord/reviews.py); opened when asked for
     licence: Licence | None = None  # the licence held (rrotord/licence.py); none: open-source mode
+    passes: Passes | None = None  # what lets an app's page, and it alone, reach its app (rrotord/passes.py)
     router: Router | None = None  # hosted by Glyphh on Fly: another rrotor's host replayed (rrotord/route.py)
 
 
@@ -205,9 +212,23 @@ def setup(app: web.Application, s: Services) -> None:
         async def handler(request: web.Request) -> web.Response:
             data = await body(request) if request.body_exists else {}
             asked, purge = request.match_info["request"], approve and data.get("purge") is True
-            return web.json_response(await ops.review_decide(s, asked, approve, data.get("note"), purge))
+            block = not approve and data.get("block") is True
+            return web.json_response(await ops.review_decide(s, asked, approve, data.get("note"), purge, block))
 
         return handler
+
+    def blocking(blocked: bool) -> Handler:
+        """A contributor blocked or unblocked by the admin: `{note?}`."""
+
+        async def handler(request: web.Request) -> web.Response:
+            data = await body(request) if request.body_exists else {}
+            who = request.match_info["contributor"]
+            return web.json_response(await ops.contributor_block(s, who, blocked, data.get("note")))
+
+        return handler
+
+    async def program_test(request: web.Request) -> web.Response:
+        return web.json_response(await ops.program_test(s, request.match_info["name"], await body(request)))
 
     async def program_revoke(request: web.Request) -> web.Response:
         data = await body(request) if request.body_exists else {}
@@ -464,47 +485,143 @@ def setup(app: web.Application, s: Services) -> None:
     async def app_publish(request: web.Request) -> web.Response:
         return web.json_response(await ops.app_publish(s, await body(request)), status=201)
 
+    async def app_default(request: web.Request) -> web.Response:
+        return web.json_response(await ops.app_default(s, await body(request)))
+
     def served() -> apps.Apps:
         if s.catalogue is None:
             raise Unavailable("This rrotor keeps no apps.", code="E_APPS")
         return apps.Apps(s.programs, s.catalogue, s.config.address)
 
-    async def app_page(request: web.Request) -> web.Response:
-        """The app's page or one of its files, to a browser the gate let in (docs/concepts/apps.md); a
-        refusal is a page too, since a browser is reading."""
-        name, path = request.match_info["name"], request.match_info.get("path", "")
-        asked = request.query.get("version")
-        roles = viewer_roles(current().actor)
+    limiter = apps.Limiter(s.config.public_calls)
+    following: dict[str, int] = {}  # the streams a visitor's address holds open
+
+    def visiting(request: web.Request) -> bool:
+        """Whether the caller is a visitor nobody signed in (a public app's), counted against their address."""
+        if current().actor.get("type") != "public":
+            return False
+        limiter.take(client_of(request) or "unknown")
+        return True
+
+    def app_of(request: web.Request) -> str:
+        """The app a request is for: the one in its path, or at the root the one the admin set there."""
+        name = request.match_info.get("name") or apps.default_app(s.config.data)
+        if name is None:  # no app at the root: as any path nothing is served at
+            raise NotFound(f"Nothing is served at {request.path}.", code="E_NOT_FOUND")
+        return name
+
+    def prefix(request: web.Request) -> str:
+        """Where the app a request is for is served: `/apps/<name>/`, or `/` for the app at the root."""
+        name = request.match_info.get("name")
+        return f"/apps/{name}/" if name else "/"
+
+    def refused(err: apps.AppError, roles: set[str] | None, public: bool) -> web.Response:
+        page = apps.refused_page(err, signed_in=roles is not None and not public)
+        return web.Response(text=page, status=err.status, content_type="text/html", headers={"X-Error": err.code})
+
+    async def app_door(request: web.Request) -> web.Response:
+        """An app's address without a pass, which a browser opens (rrotord/passes.py): the viewer the gate let in,
+        checked as the page would be, is sent to the same path under a pass for this app (and the version asked
+        for, a reviewer's draft); a refusal is a page, since a browser is reading."""
+        assert s.passes is not None  # noqa: S101  (set by app.make)
+        asked, roles = request.query.get("version"), viewer_roles(current().actor)
+        public = current().actor.get("type") == "public"
         try:
+            visiting(request)
             if asked is not None and not asked.isdigit():
                 raise BadRequest("version is a number.", code="E_INPUTS")
-            version = served().serving(name, roles, int(asked) if asked else None)
+            name = app_of(request)
+            version = served().serving(name, roles, int(asked) if asked else None, public)
+        except apps.AppError as err:
+            return refused(err, roles, public)
+        token = s.passes.mint(name, current().actor, version.version if asked else None)
+        rest = urlencode([(k, v) for k, v in request.query.items() if k != "version"])
+        where = f"{prefix(request)}@{token}/{request.match_info.get('path', '')}" + (f"?{rest}" if rest else "")
+        raise web.HTTPFound(where, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+    def passed(request: web.Request) -> int | None:
+        """The version the request's pass opened (a reviewer's draft), else None: the active one."""
+        version: int | None = request["pass"]["version"]
+        return version
+
+    async def app_page(request: web.Request) -> web.Response:
+        """The app's page or one of its files, under its pass (docs/concepts/apps.md): sandboxed, so its origin
+        is its own; a page has the script that keeps its absolute addresses under its pass. A refusal is a page
+        too, since a browser is reading."""
+        path = request.match_info.get("path", "")
+        roles, public = viewer_roles(current().actor), current().actor.get("type") == "public"
+        try:
+            visiting(request)
+            version = served().serving(app_of(request), roles, passed(request), public)
             data, kind = apps.Apps.file(version, path)
         except apps.AppError as err:
-            page = apps.refused_page(err, signed_in=roles is not None)
-            return web.Response(text=page, status=err.status, content_type="text/html", headers={"X-Error": err.code})
+            return refused(err, roles, public)
+        app = version.manifest.app
+        assert app is not None  # noqa: S101  (served only an app)
+        if kind == "text/html":
+            plain = prefix(request)
+            data = passes.marked(data, plain, f"{plain}@{request.match_info['token']}/")
         headers = {
-            "Content-Security-Policy": apps.CSP,
+            "Content-Security-Policy": f"{apps.csp(app)}; {passes.SANDBOX}",
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
+            "Cross-Origin-Opener-Policy": "same-origin",
         }
         if kind in apps.INLINE:  # a PDF or an SVG opened as it is: the browser's own viewer, never a download
             headers["Content-Disposition"] = "inline"
         return web.Response(body=data, content_type=kind, headers=headers)
 
+    async def app_preflight(request: web.Request) -> web.Response:
+        """The browser's ask before a page's cross-origin call or stream (its origin is opaque): what is allowed,
+        under the pass alone (rrotord/passes.py)."""
+        return web.Response(status=204)
+
     async def app_call(request: web.Request) -> web.Response:
         """The page's call into one of the app's functions, as the viewer: the run's first Result."""
-        name, function = request.match_info["name"], request.match_info["function"]
-        version = served().serving(name, viewer_roles(current().actor))
-        apps.Apps.check_call(version, function)
+        name, function = app_of(request), request.match_info["function"]
+        public = visiting(request)
+        version = served().serving(name, viewer_roles(current().actor), passed(request), public)
+        apps.Apps.check_call(version, function, public)
         inputs = apps.Apps.inputs_of(await request.read())
         data = {"program": name, "function": function, "inputs": inputs, "version": version.version}
         return web.json_response(await ops.call(s, data, caller="app", origin="app"))
 
+    async def app_events(request: web.Request) -> web.StreamResponse:
+        """What the app's program and the programs its `streams` names emit, as server-sent events: the last ones
+        kept (after `Last-Event-ID`, when the page reconnects), then each new one (rrotord/streams.py)."""
+        public = visiting(request)
+        version = served().serving(app_of(request), viewer_roles(current().actor), passed(request), public)
+        address = apps.Limiter.key(client_of(request) or "unknown")
+        if public and following.get(address, 0) >= streams.PER_ADDRESS:
+            raise RrotorError("Too many streams open from this address.", code="E_RATE", status=429)
+        last = request.headers.get("Last-Event-ID", "")
+        response = web.StreamResponse(
+            headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+        )
+        await response.prepare(request)
+        after = int(last) if last.isdigit() else 0
+        followed = s.runner.streams.follow(apps.Apps.followed(version), after, streams.PING)
+        following[address] = following.get(address, 0) + 1
+        try:
+            async with contextlib.aclosing(followed) as events:  # a page gone: it follows no more
+                async for event in events:
+                    if event is None:  # a comment, which finds a page gone
+                        await response.write(b": ping\n\n")
+                        continue
+                    line = json.dumps(event, separators=(",", ":"), default=str)
+                    await response.write(f"id: {event['id']}\nevent: {event['topic']}\ndata: {line}\n\n".encode())
+        finally:
+            following[address] -= 1
+            if not following[address]:
+                del following[address]
+        return response
+
     async def app_continue(request: web.Request) -> web.Response:
-        """The page's answer to a run of the app waiting for input or an approval."""
-        name, run_id = request.match_info["name"], request.match_info["run_id"]
-        served().serving(name, viewer_roles(current().actor))
+        """The page's answer to a run of the app waiting for input or an approval; never a visitor's."""
+        name, run_id = app_of(request), request.match_info["run_id"]
+        if current().actor.get("type") == "public":
+            raise Forbidden("Sign in to answer a run.", code="E_APP_FORBIDDEN")
+        served().serving(name, viewer_roles(current().actor), passed(request))
         run = s.runner.get(run_id)
         if run.program != name:
             raise NotFound(f"{name} has no run {run_id}.", code="E_RUN_MISSING")
@@ -550,12 +667,15 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_delete("/v1/programs/{name}", program_remove)
     app.router.add_delete("/v1/programs/{name}/versions/{version}", program_remove)
     app.router.add_post("/v1/programs/{name}/revoke", program_revoke)
+    app.router.add_post("/v1/programs/{name}/test", program_test)
     app.router.add_post("/v1/programs/{name}/restore", program_restore)
     app.router.add_get("/v1/programs/{name}/data", program_data)
     app.router.add_post("/v1/programs/{name}/purge", program_purge)
     app.router.add_get("/v1/reviews", reviews_list)
     app.router.add_post("/v1/reviews/{request}/approve", deciding(True))
     app.router.add_post("/v1/reviews/{request}/reject", deciding(False))
+    app.router.add_put("/v1/contributors/{contributor}/block", blocking(True))
+    app.router.add_delete("/v1/contributors/{contributor}/block", blocking(False))
     app.router.add_get("/v1/programs/{name}/secrets", secrets_list)
     app.router.add_put("/v1/programs/{name}/secrets/{secret}", secret_set)
     app.router.add_delete("/v1/programs/{name}/secrets/{secret}", secret_delete)
@@ -615,10 +735,17 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_post("/v1/schedules/{program}/{name}/resume", pausing(False))
     app.router.add_get("/v1/apps", apps_list)
     app.router.add_post("/v1/apps", app_publish)
-    app.router.add_post("/apps/{name}/call/{function}", app_call)
-    app.router.add_post("/apps/{name}/runs/{run_id}/continue", app_continue)
-    app.router.add_get("/apps/{name}/", app_page)
-    app.router.add_get("/apps/{name}/{path:.+}", app_page)
+    app.router.add_put("/v1/apps/default", app_default)
+    # an app: under its pass, its calls, answers, stream, page and files; without one, the door (rrotord/passes.py)
+    under = "/apps/{name}/@{token}"
+    app.router.add_post(under + "/call/{function}", app_call, name="app:call")
+    app.router.add_post(under + "/runs/{run_id}/continue", app_continue, name="app:answer")
+    app.router.add_get(under + "/events", app_events, name="app:events")
+    app.router.add_route("OPTIONS", under + "/{path:.*}", app_preflight, name="app:preflight")
+    app.router.add_get(under + "/", app_page, name="app:page")
+    app.router.add_get(under + "/{path:.+}", app_page, name="app:file")
+    app.router.add_get("/apps/{name}/", app_door, name="app:door")
+    app.router.add_get("/apps/{name}/{path:.+}", app_door, name="app:door-file")
     if s.browser is not None:
         app.router.add_get("/auth/start", auth_start)
         app.router.add_get("/auth/callback", auth_callback)
@@ -643,6 +770,16 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_post("/mcp", mcp.route(s))
     work.setup(app, s)
     connections(app, s)
+    # The app the admin set at the root, last: its page at /, its calls and its stream beside it, and its files at
+    # any path no route of rrotor's own is under (ROOT_FILE)
+    app.router.add_post("/@{token}/call/{function}", app_call, name="app:root-call")
+    app.router.add_post("/@{token}/runs/{run_id}/continue", app_continue, name="app:root-answer")
+    app.router.add_get("/@{token}/events", app_events, name="app:root-events")
+    app.router.add_route("OPTIONS", "/@{token}/{path:.*}", app_preflight, name="app:root-preflight")
+    app.router.add_get("/@{token}/", app_page, name="app:root-page")
+    app.router.add_get("/@{token}/{path:.+}", app_page, name="app:root-file")
+    app.router.add_get("/", app_door, name="app:root-door")
+    app.router.add_get(ROOT_FILE, app_door, name="app:root-door-file")
 
 
 def connections(app: web.Application, s: Services) -> None:
@@ -658,6 +795,10 @@ def connections(app: web.Application, s: Services) -> None:
     async def license_show(_: web.Request) -> web.Response:
         return web.json_response(await ops.license_show(s))
 
+    async def inference_usage(_: web.Request) -> web.Response:
+        return web.json_response(await ops.inference_usage(s))
+
     app.router.add_get("/v1/connections", connections_list)
     app.router.add_post("/v1/programs/{name}/connections/{connection}/test", connection_test)
     app.router.add_get("/v1/licence", license_show)
+    app.router.add_get("/v1/inference", inference_usage)

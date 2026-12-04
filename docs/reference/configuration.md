@@ -24,7 +24,8 @@ is required, or malformed, stops it at start with `E_CONFIG`, naming the variabl
 | Variable | Default | Meaning |
 |---|---|---|
 | `RROTOR_AGENT_SESSIONS` | `off` | `on`: a caller may open a session with an agent itself (`agent_start`, `POST /v1/clis/{name}/agent`). Off, only a program runs one ([agents](../concepts/acp-agents.md)) |
-| `RROTOR_REVIEW` | `off` | The changes to programs that wait for the admin: `all`, or any of `create`, `update`, `remove`, comma-separated ([reviews](../concepts/reviews.md)) |
+| `RROTOR_REVIEW` | `dependencies` | The changes to programs that wait for the admin: `off`, `all`, or any of `create`, `update`, `remove`, `dependencies`, comma-separated ([reviews](../concepts/reviews.md)) |
+| `RROTOR_PUBLIC_CALLS_PER_MINUTE` | `30` | What one address may ask of the public apps (pages, files, calls, streams) a minute ([apps](../concepts/apps.md#public-apps)) |
 | `RROTOR_ADMIN_KEYS_SHA256` | none | The runtime keys that are the admin's, by their SHA-256, comma-separated; none: every runtime key is |
 | `RROTOR_FOLDERS` | none | The folders of this machine a run may be given, absolute paths joined by `:` ([the machine's folders](../concepts/folders.md)) |
 | `RROTOR_PLATFORM_ORIGIN` | none | The one web origin whose pages may read this rrotor from a browser (`GET /v1/folders`, `/v1/work`) |
@@ -48,6 +49,7 @@ None is needed: everything that runs is free ([the licence](../concepts/licence.
 | `RROTOR_UNATTENDED_CLEARANCE` | `1` | The clearance, 0 to 1, a run nobody called reads with: a schedule's, a trigger's ([access control](../concepts/access-control.md#classification-and-clearance)). A triggered run never reads with more than the run that caused its event |
 | `RROTOR_CALL_DEPTH` | `4` | How deep a chain of calls and triggered runs goes (`E_CALL_DEPTH`) ([calls](../concepts/runs.md#calls)) |
 | `RROTOR_CALL_RUNS`, `RROTOR_CALL_SECONDS` | `32`, `900` | A chain's budget: the child runs it may open, and the seconds from its first run (`E_BUDGET`) |
+| `RROTOR_INFERENCE_DAILY_TOKENS`, `RROTOR_INFERENCE_PERSON_DAILY_TOKENS`, `RROTOR_INFERENCE_RUN_TOKENS` | unset | The inference tokens the keyed hosts may answer a day, one person's day and one run; once one is spent, the next request is refused 429 and the run fails `E_INFERENCE_BUDGET` ([inference](../concepts/inference.md)) |
 | `RROTOR_TRIGGER_CONCURRENCY` | `4` | Triggered runs at once; the others wait in the queue ([triggers](../concepts/runs.md#triggers)) |
 | `RROTOR_TRIGGER_QUEUE` | `10000` | The events waiting past which a hook is refused 503 `E_QUEUE_FULL` (rrotor's own events are always kept) |
 | `RROTOR_DUCK_MAX` | `10g` | The bytes a program's DuckDB database holds at most, a whole number and a unit (`k`, `m`, `g`): a write that would take it past, and grows it, is rolled back, 507 `E_DUCK_FULL` ([pipelines](../operations/pipelines.md#the-size-cap)) |

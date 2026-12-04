@@ -1,0 +1,36 @@
+{
+  "name": "review_guard",
+  "description": "Screens every change a contributor proposes before the admin reads it: words that address a reviewer or a model, hidden characters, code that reaches for rrotor, unhashed packages, unpinned page scripts and what the change widens. Reads the proposal as data with patterns, never a model; reaches nothing.",
+  "python": "3.13",
+  "functions": {
+    "screen": {
+      "description": "The findings on one proposed version, for the admin to read beside its request",
+      "inputs": {
+        "type": "object",
+        "required": ["program", "version", "manifest", "files"],
+        "properties": {
+          "program": { "type": "string" },
+          "version": { "type": "integer" },
+          "manifest": { "type": "object" },
+          "dependencies": { "type": "object" },
+          "files": {
+            "type": "array",
+            "maxItems": 5000,
+            "items": {
+              "type": "object",
+              "required": ["path"],
+              "properties": {
+                "path": { "type": "string" },
+                "text": { "type": ["string", "null"] },
+                "size": { "type": "integer" },
+                "binary": { "type": "boolean" },
+                "truncated": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "limits": { "seconds": 60, "memory_mb": 256 }
+}

@@ -40,6 +40,15 @@ class Limits:
     cpu_seconds: int
     open_files: int = 256
     file_mb: int = 1024
+    # processes and threads of rrotord's user a run may start while that user has more is refused a fork (no fork
+    # bomb takes the machine; rrotord itself is not held to it)
+    processes: int = 2048
+
+    @property
+    def tmp_mb(self) -> int:
+        """/tmp's size, a tmpfs whose pages are memory the data limit does not count: half the run's memory, 64 MB to
+        2 GB."""
+        return max(64, min(self.memory_mb // 2, 2048))
 
 
 def landlock_rules(mounts: Mounts) -> dict[str, object]:
@@ -71,6 +80,7 @@ def prlimit(limits: Limits) -> list[str]:
         f"--cpu={limits.cpu_seconds}",
         f"--nofile={limits.open_files}",
         f"--fsize={limits.file_mb * mb}",
+        f"--nproc={limits.processes}",
         "--core=0",
         "--",
     ]
@@ -96,6 +106,8 @@ def command(
         "/proc",
         "--dev",
         "/dev",
+        "--size",
+        str(limits.tmp_mb * 1024 * 1024),
         "--tmpfs",
         "/tmp",
         "--dir",

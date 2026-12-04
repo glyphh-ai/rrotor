@@ -3,7 +3,8 @@
 </p>
 
 <p align="center">
-  A runtime for programs that are versioned, sandboxed and held to rules, answering over REST and MCP.
+  <b>Recursive Reasoning on Top of Reasoning</b><br>
+  Intelligence that compounds.
 </p>
 
 <p align="center">
@@ -25,6 +26,70 @@
   <a href="docs/building/ada-sdk.md">The Ada SDK</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
+
+Rrotor is an open-source runtime for constructing, executing and evolving Computational Hopfield Networks (CHNs):
+persistent networks of semantically interconnected executable programs.
+
+Rather than relying exclusively on generative inference to repeatedly solve problems, rrotor enables reasoning to be
+expressed as executable computational capabilities that can be retained, discovered, composed and reused.
+
+Each new capability expands the computational foundation upon which subsequent reasoning can operate.
+
+Foundation models can construct these capabilities, but their subsequent execution does not inherently require a
+foundation model.
+
+Rrotor brings together deterministic computation, hyperdimensional computing, semantic graphs, retrieval, persistent
+data, mathematical verification and optional agentic reasoning within a unified execution architecture.
+
+The result is an extensible computational substrate upon which increasingly sophisticated systems of intelligence can
+be constructed.
+
+## Computational Hopfield Networks
+
+A Computational Hopfield Network is a recurrent, extensible network of semantically interconnected executable
+computational units whose activation transforms persistent state toward defined objectives.
+
+Unlike traditional neural networks, the fundamental computational unit is not a neuron with a predefined activation
+function. It is an executable program.
+
+Each program may:
+
+- perform deterministic computation;
+- read and publish persistent data;
+- traverse and contribute to semantic relationships;
+- invoke other programs;
+- execute mathematical classification and decision models;
+- retrieve relevant knowledge;
+- evaluate formal constraints;
+- activate subsequent computational processes;
+- invoke generative reasoning when necessary.
+
+Programs can participate in multiple computational pathways and contribute to multiple higher-order capabilities.
+The network can expand through the addition of new programs and relationships without requiring retraining of the
+underlying foundation models.
+
+CHNs are inspired by Hopfield networks but do not assume the mathematical convergence guarantees of classical
+Hopfield architectures. Convergence, computational efficiency, objective satisfaction and network coherence are
+explicit areas of research.
+
+| Primitive | Role in a CHN |
+|---|---|
+| Programs | units |
+| Catalog | discovery |
+| Semantic graph | connectivity |
+| DuckDB | state |
+| Ada | HDC associative decisions |
+| RAG | retrieval |
+| ACP | optional generative reasoning |
+| Program calls | composition |
+| Event triggers | activation |
+| Data publications | propagation |
+| Z3 | verification |
+| Versioning | evolution |
+| Applets | human interaction |
+| Governance | boundaries |
+
+**Reason when necessary. Compute whenever possible. Retain what works.**
 
 ## What it is
 
@@ -333,6 +398,28 @@ also fails ([rules](docs/concepts/rules.md)).
 ```sh
 curl -X PUT http://127.0.0.1:7777/v1/rules/default -H "Authorization: Bearer $TOKEN" -d '{"on_broken": "fail"}'
 ```
+
+## Governance
+
+A network that grows is a network people will try to get into. What a contributor can do is a proposal; only the
+admin turns one into something that runs ([reviews](docs/concepts/reviews.md)).
+
+- **Proposals, not power.** A contributor's deploy, publish or removal is placed, never active, until the admin
+  approves where the rrotor reviews it; a change to another's program, a program with keys, or anything that widens
+  what a program may reach (hosts, secrets, connections, calls, triggers, access, a public page, approvals removed,
+  limits raised) always waits. Making an earlier version active again is the admin's alone, and a version number is
+  never used twice.
+- **Screened before anyone reads it.** Every proposal is screened by `review_guard`, a built-in program that reads
+  it as data in the sandbox with patterns, never a model: words that address a reviewer, hidden characters, code that
+  reaches for rrotor, unhashed packages, unpinned scripts. A high finding holds the change for the admin.
+- **Rules over proposals.** The admin's Z3 rules (`PUT /v1/rules/_proposals`) refuse a proposal outright before it
+  reaches the queue: `hosts_added == 0`, `screen_high == 0`, `implies(foreign == 1, secrets_added == 0)`.
+- **Keys stay with rrotor.** Only the admin sets a secret; a CLI's vendor key is set by the egress proxy on the way
+  out and never enters a sandbox, an agent or a page.
+- **Pages ride nothing.** An app's page opens under a signed pass, sandboxed to an origin of its own: it never sends
+  the person's session, and the API refuses the session cookie.
+- **Contributors can be refused.** The admin rejects a request and blocks whoever sent it; what they had waiting is
+  rejected with it.
 
 ## Documentation
 

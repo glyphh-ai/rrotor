@@ -705,6 +705,58 @@ class FakeCatalog:
         return {"status": "done", "data": {"datasets": sorted(listed, key=lambda e: str(e["name"]))}}
 
 
+class FakeHistory:
+    """The runs' history as a program's ctx.history meets it in tests: `runs`, rows as rrotor shows them (`{id,
+    program, function, version, status, caller, created_at, seconds, by}`), oldest first. Read as rrotor reads its
+    own: the newest first, narrowed by program and function, and counted by status with the calls between them. A
+    Harness without one refuses E_HISTORY_UNDECLARED, as rrotor does a manifest without `"history": "read"`."""
+
+    def __init__(self, runs: Iterable[Mapping[str, Any]] = ()) -> None:
+        self.runs: list[dict[str, Any]] = [dict(r) for r in runs]
+
+    def ask(self, ask: dict[str, Any]) -> dict[str, Any]:
+        """One read of history, answered as rrotor answers the worker."""
+        if ask["op"] == "runs":
+            program, function = ask.get("program"), ask.get("function")
+            rows = [r for r in self.runs if program in (None, r["program"]) and function in (None, r["function"])]
+            return {"status": "done", "data": {"runs": list(reversed(rows[-int(ask.get("limit") or 50) :]))}}
+        since = ask.get("since")
+        named = {r["id"]: f"{r['program']}.{r['function']}" for r in self.runs}
+        programs: dict[str, dict[str, dict[str, int]]] = {}
+        edges: dict[tuple[str, str, str], int] = {}
+        for r in self.runs:
+            if since is not None and r["created_at"] < since:
+                continue
+            held = programs.setdefault(r["program"], {}).setdefault(r["function"], {})
+            held[r["status"]] = held.get(r["status"], 0) + 1
+            if r.get("by") in named:
+                edge = (named[r["by"]], f"{r['program']}.{r['function']}", str(r["caller"]))
+                edges[edge] = edges.get(edge, 0) + 1
+        calls = [{"from": a, "to": b, "via": via, "runs": n} for (a, b, via), n in sorted(edges.items())]
+        return {"status": "done", "data": {"programs": programs, "calls": calls}}
+
+
+class FakeProposals:
+    """The rrotor's admin as a program's ctx.propose meets it in tests: each proposal kept (`proposed`: the program,
+    its files, the note) and answered waiting, its version the next of that program's proposed here; with `refuse`
+    (a code: E_RULES_PROPOSAL, E_BLOCKED, ...), every one refused with it. A Harness without one refuses
+    E_PROPOSE_UNDECLARED, as rrotor does a manifest without `"propose": true`."""
+
+    def __init__(self, refuse: str | None = None) -> None:
+        self.refuse = refuse
+        self.proposed: list[tuple[str, dict[str, str], str | None]] = []
+
+    def ask(self, ask: dict[str, Any]) -> dict[str, Any]:
+        """One proposal, answered as rrotor answers the worker."""
+        if self.refuse is not None:
+            return {"status": "failed", "data": {"code": self.refuse, "reason": "This test refuses it."}}
+        self.proposed.append((str(ask["program"]), dict(ask["files"]), ask.get("note")))
+        version = sum(name == ask["program"] for name, _, _ in self.proposed)
+        screening = {"high": 0, "medium": 0, "low": 0}
+        said = {"request": f"request-{len(self.proposed)}", "version": version, "state": "pending"}
+        return {"status": "done", "data": {**said, "screening": screening}}
+
+
 class Harness:
     """One run of a program module: `call`, then `resume` with each answer, as rrotor would."""
 
@@ -731,7 +783,11 @@ class Harness:
         catalog: FakeCatalog | None = None,
         calls: Mapping[str, Any] | None = None,
         connections: Mapping[str, FakeConnection] | None = None,
+        proposals: FakeProposals | None = None,
+        history: FakeHistory | None = None,
     ) -> None:
+        self.proposals = proposals  # ctx.propose: none refuses, as a manifest without "propose": true does
+        self.history = history  # ctx.history: none refuses, as a manifest without "history": "read" does
         self.connections = dict(connections or {})  # ctx.connection: the connections the manifest names
         # ctx.call: what each `<program>.<function>` answers: a Result, its data (done), or a function of the inputs
         # answering either; one not named is refused E_CALL_UNDECLARED, as its absence from `calls` is on rrotor
@@ -811,6 +867,16 @@ class Harness:
     def _cli(self, ask: dict[str, Any]) -> dict[str, Any]:
         if "call" in ask:
             return self._call(ask["call"])
+        if "history" in ask:
+            if self.history is None:
+                reason = 'This test has no history (on rrotor: glyphh.json does not say "history": "read").'
+                return {"status": "failed", "data": {"code": "E_HISTORY_UNDECLARED", "reason": reason}}
+            return self.history.ask(ask["history"])
+        if "propose" in ask:
+            if self.proposals is None:
+                reason = 'This test has no proposals (on rrotor: glyphh.json does not say "propose": true).'
+                return {"status": "failed", "data": {"code": "E_PROPOSE_UNDECLARED", "reason": reason}}
+            return self.proposals.ask(ask["propose"])
         name = ask["cli"]
         fake = self.clis[name]
         assert fake is not None  # noqa: S101  (ctx.cli refuses a CLI that is not here first)

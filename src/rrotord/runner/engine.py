@@ -55,6 +55,7 @@ import asyncio
 import contextlib
 import dataclasses
 import datetime as dt
+import json
 import logging
 import shutil
 import time
@@ -69,6 +70,7 @@ from rrotor.ctx import RunState, cli_step
 from rrotord import ada as adas
 from rrotord import clis
 from rrotord import duck as ducks
+from rrotord import history as histories
 from rrotord import log as logs
 from rrotord.ada import Ada
 from rrotord.audit import Audit, current
@@ -77,6 +79,7 @@ from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, RrotorErro
 from rrotord.folders import Folders
 from rrotord.graph import WRITES, Graph
 from rrotord.guard import Guard
+from rrotord.inference import Inference, Meter
 from rrotord.manifest import OWN_ADDRESS, Manifest, check_inputs
 from rrotord.otel import Telemetry
 from rrotord.parts import KNOWN, Parts
@@ -85,10 +88,11 @@ from rrotord.programs import Programs, Version
 from rrotord.proxy import EgressProxy
 from rrotord.rules import Rules, observed
 from rrotord.runner.launch import Launcher, Spec
-from rrotord.runner.record import WAITING, Records, Run, new_id, now
+from rrotord.runner.record import WAITING, Records, Run, new_id, now, owner_of
 from rrotord.runner.worker import Worker
 from rrotord.sandbox import bwrap
 from rrotord.sandbox.probe import Layers
+from rrotord.streams import Streams
 from rrotord.vault import Vault
 
 if TYPE_CHECKING:
@@ -98,6 +102,11 @@ log = logging.getLogger("rrotor.runner")
 # a chain of calls (docs/concepts/runs.md, calls): how deep it goes, and the runs and seconds its children share
 CALL_DEPTH, CALL_RUNS, CALL_SECONDS = 4, 32, 900.0
 CALL = "call"  # a child run's origin, and the step a refused call fails at
+PROPOSE = "propose"  # the step a refused proposal (ctx.propose) fails at
+BUDGET = "E_INFERENCE_BUDGET"  # a run an inference budget refused (rrotord/inference.py)
+PROPOSAL_FILES, PROPOSAL_BYTES = 500, 4 * 1024 * 1024  # what one proposal's files may hold: files, and bytes
+# places and settles a program's proposal (rrotord/api/ops.py, propose): the run, the program, its files, a note
+Proposer = Callable[[Run, str, dict[str, str], str | None], Awaitable[dict[str, Any]]]
 GRACE = 15.0  # past a run's seconds before its worker is killed (the worker stops itself first)
 END_WAIT = 35.0
 WAIT_LIMIT = 15 * 60.0
@@ -109,6 +118,14 @@ LOG_READ = 100_000  # the lines of a run's log read for its facts when it ends
 CLI_PATH = "/usr/local/bin:/usr/bin:/bin"
 PROXY = "http://127.0.0.1:3128"
 LOOPBACK = "localhost,127.0.0.1,::1"  # never through the proxy: a CLI's own listener, for its sign-in
+STAND_IN = "rrotor-proxied-key"  # what a CLI's key variable holds: the proxy sets the real key (manifest Key)
+CONCURRENT = 64  # the runs whose workers go at once, on this node; one more is refused E_BUSY
+# what a run may send of each kind over its channel, and in all bytes; past it, what it sends is dropped, noted once
+NOTES_MAX = {"log": 2000, "emit": 1000, "checkpoint": 1000}
+NOTES_BYTES = 8 * 1024 * 1024
+# the tools a program's agent may be let use when the program says `approve` (ACP's tool kinds): reading and
+# searching what is in its sandbox; editing, running a command, fetching and the rest are declined
+SAFE_TOOLS = frozenset({"read", "search", "think"})
 
 Notify = Callable[[Run], Awaitable[None]]
 
@@ -128,6 +145,14 @@ def masked(value: Any, hidden: list[str]) -> Any:
     if isinstance(value, list):
         return [masked(v, hidden) for v in value]
     return value
+
+
+def safe_tool(run: Run) -> bool:
+    """Whether the tool an agent's session asks for (the last it named) is one a program may approve: SAFE_TOOLS."""
+    data = (run.result or {}).get("data")
+    tools = data.get("tools") if isinstance(data, dict) else None
+    last = tools[-1] if isinstance(tools, list) and tools and isinstance(tools[-1], dict) else {}
+    return last.get("kind") in SAFE_TOOLS
 
 
 def about(run: Run) -> dict[str, Any]:
@@ -179,10 +204,17 @@ class Runner:
         call_runs: int = CALL_RUNS,
         call_seconds: float = CALL_SECONDS,
         connections: Connections | None = None,
+        concurrent: int = CONCURRENT,
     ) -> None:
         self.call_depth, self.call_runs, self.call_seconds = call_depth, call_runs, call_seconds
+        self.concurrent = concurrent  # the workers that go at once; a run past it is refused, never queued
+        self.notes: dict[str, dict[str, int]] = {}  # each run's messages so far, by kind, and their bytes
         self.spent: dict[str, int] = {}  # each chain's children so far, by the chain's id (its budget of runs)
         self.triggers: Triggers | None = None  # the queue of events a run's end, a publication or a write adds to
+        self.proposer: Proposer | None = None  # a program's proposal placed and settled; none: none is taken
+        # the inference the keyed hosts answer, metered and held to budgets (rrotord/inference.py); none: not metered
+        self.inference: Inference | None = None
+        self.budget_spent: dict[str, str] = {}  # the runs a budget refused, and why: each ends E_INFERENCE_BUDGET
         # what calls the programs' connections (rrotord/connections.py); none given: MCP ones only, with no licence
         self.connections = connections or Connections(vault, None)
         self.connecting: dict[str, set[asyncio.Task[dict[str, Any]]]] = {}  # each run's connection calls in flight
@@ -201,6 +233,7 @@ class Runner:
         self.sdk, self.layers, self.wait_limit = sdk, layers, wait_limit
         self.parts, self.audit, self.telemetry = parts, audit, telemetry
         self.notify = notify
+        self.streams = Streams()  # what runs emit (ctx.emit), for the pages following them (rrotord/streams.py)
         self.workers: dict[str, Worker] = {}
         self.current: dict[str, Run] = {}  # each run with a worker, as the runner holds it now (a continue reloads it)
         self.stopping: dict[str, dict[str, Any]] = {}  # runs stopped from outside, with the Result they end with
@@ -242,22 +275,28 @@ class Runner:
         folders: Any = None,
         chain: dict[str, Any] | None = None,
         by: str | None = None,
+        trial: bool = False,
     ) -> Run:
         """A run opened and its first Result; the call is an audit event either way (`refused` with its code when it
         never became a run). `folders`: the machine's folders the run is given (rrotord/folders.py); the call is
         refused whole when the program's manifest takes none or the rrotor's owner does not offer one of them.
         `chain` and `by`: the chain a called or triggered run is part of, and the run that called it or caused its
-        event (docs/concepts/runs.md, calls), in its audit event too."""
+        event (docs/concepts/runs.md, calls), in its audit event too. `trial`: a test of a version, held tight
+        (`run.test`, not `run.call`): no secret, no network, no CLI, agent, call or connection, no folder, nothing
+        written, nothing emitted, no trigger fired."""
         linked = {"by": by, "depth": chain["depth"]} if chain is not None else {}
+        kind = "run.test" if trial else "run.call"
         try:
+            if trial and folders:
+                raise Forbidden("A test of a version is given no folders.", code="E_TRIAL")
             run = await self._call(
-                program, function, inputs, version, caller, origin, run_id, clearance, folders, chain, by
+                program, function, inputs, version, caller, origin, run_id, clearance, folders, chain, by, trial
             )
         except RrotorError as err:
             asked = {"program": program, "version": version, "function": function, "run_id": run_id}
-            self._audit("run.call", **asked, **linked, outcome={"status": "refused", "code": err.code})
+            self._audit(kind, **asked, **linked, outcome={"status": "refused", "code": err.code})
             raise
-        self._audit("run.call", **about(run), **linked, outcome=outcome(run), seconds=round(run.seconds, 3))
+        self._audit(kind, **about(run), **linked, outcome=outcome(run), seconds=round(run.seconds, 3))
         return run
 
     async def _call(
@@ -273,6 +312,7 @@ class Runner:
         folders: Any = None,
         chain: dict[str, Any] | None = None,
         by: str | None = None,
+        trial: bool = False,
     ) -> Run:
         if not self.layers.ready:
             raise Unavailable(
@@ -290,7 +330,8 @@ class Runner:
             run_id or new_id(self.node()), program, found.version, found.commit_sha, function, inputs, caller, origin
         )
         run.clearance, run.subject, run.folders = clearance, clis.subject_of(current().actor), given
-        run.chain, run.by = chain, by
+        run.owner = owner_of(current().actor)
+        run.chain, run.by, run.trial = chain, by, trial
         self.records.save(run)
         self.records.log(run.id, {"event": "called", "function": function, "caller": caller, "version": found.version})
         with logs.bind(**about(run)):
@@ -319,12 +360,8 @@ class Runner:
         try:
             found, args = self._cli_found(cli, args)
             line = masked(clis.command_line(args), self._hidden_now(found))
-            sign_in = found.manifest.cli.login if found.manifest.cli else None
-            subject = clis.subject_of(current().actor)
-            if sign_in is not None and args and args == sign_in.args[: len(args)]:  # its sign-in, by cli_run
-                run = await self._cli_call(found, sign_in.args, line, None, None, caller, origin, subject, login=True)
-            else:
-                run = await self._cli_call(found, args, line, stdin, files, caller, origin, subject)
+            subject = clis.subject_of(current().actor)  # a sign-in is cli_login's alone: never by these arguments
+            run = await self._cli_call(found, args, line, stdin, files, caller, origin, subject)
         except RrotorError as err:
             asked = {"program": cli, "version": None, "function": CLI, "run_id": None, "command": line}
             self._audit("run.call", **asked, outcome={"status": "refused", "code": err.code})
@@ -425,6 +462,12 @@ class Runner:
     ) -> Run:
         cli = found.manifest.cli
         assert cli is not None  # noqa: S101  (checked by _cli_found)
+        refused = clis.denied(cli.deny, args) if not login and agent is None else None
+        if refused is not None:
+            raise Forbidden(
+                f"{found.program} never runs with the argument {refused[:80]!r}: its deny patterns refuse it.",
+                code="E_CLI_DENIED",
+            )
         if not login and agent is None and not clis.allowed(cli.allow, args):
             raise Forbidden(
                 f"{found.program} does not allow `{line}`: its allow patterns are {', '.join(cli.allow)}.",
@@ -432,7 +475,7 @@ class Runner:
             )
         text, given = clis.check_stdin(stdin), clis.check_files(files)
         run = Run(new_id(self.node()), found.program, found.version, found.commit_sha, CLI, {}, caller, origin)
-        run.subject = subject
+        run.subject, run.owner = subject, owner_of(current().actor)
         work = self.records.folder(run.id) / WORK
         work.mkdir(parents=True)
         run.inputs = {"args": args, "stdin": text, "files": clis.write_files(work, given)}
@@ -489,11 +532,23 @@ class Runner:
             self.hidden[run.id] = hidden
         refs = cli.secret_refs(login=sign_in is not None)
         given = cli.env | (sign_in.env if sign_in is not None else {})
+        by_program = run.origin == "program"  # a program's ctx.cli or ctx.agent: no secret of the CLI's in its env
+        if by_program:
+            given, refs = {k: v for k, v in given.items() if k not in refs}, {}
+        keys = [k for k in cli.keys if values.get(k.secret)]  # set by the proxy, the CLI given stand-ins
+        keyed = {k.host: (k.header, k.prefix + values[k.secret]) for k in keys}
+        stand_ins = {k.env: STAND_IN for k in keys} | {k.base_url: f"http://{k.host}{k.base_path}" for k in keys}
         own = urlsplit(self.address) if OWN_ADDRESS in given.values() else None  # it asks this rrotor itself
         reached = {own.hostname} if own is not None and own.scheme == "https" and own.hostname else set()
         hosts = frozenset(manifest.hosts) | reached
-        socket = await self.proxy.open(run.id, hosts, lambda e: self.records.log(run.id, e)) if hosts else None
-        home = clis.home_path(self.programs.folder(run.program), run.subject) if cli.home else None
+        record = lambda e: self.records.log(run.id, e)  # noqa: E731
+        meter = self._meter(run) if keyed and self.inference is not None else None
+        socket = await self.proxy.open(run.id, hosts, record, keyed, meter) if hosts or keyed else None
+        folder = self.programs.folder(run.program)
+        if by_program:  # never a person's HOME (their sign-in) nor the CLI's own: one of the calling program's
+            home = clis.program_home(folder, run.caller.removeprefix("program:")) if cli.home else None
+        else:
+            home = clis.home_path(folder, run.subject) if cli.home else None
         if home is not None:
             home.mkdir(parents=True, exist_ok=True)
         mounts = dataclasses.replace(
@@ -517,7 +572,7 @@ class Runner:
             env |= {"NODE_USE_ENV_PROXY": "1", "NO_PROXY": LOOPBACK, "no_proxy": LOOPBACK}
         env |= {k: values.get(refs[k], "") if k in refs else v for k, v in given.items()}
         env = {k: v for k, v in env.items() if k not in refs or v}  # an optional secret not set: left out
-        env = {k: self.address if v == OWN_ADDRESS else v for k, v in env.items()}
+        env = {k: self.address if v == OWN_ADDRESS else v for k, v in env.items()} | stand_ins
         spec: dict[str, Any] = {
             "run": made.run,
             "path": made.where(str(paths.get("cli_root"))),
@@ -538,6 +593,23 @@ class Runner:
         if speaks is not None:
             spec["agent"] = {"prompt": run.inputs.get("prompt")}
         await self._start(run, found, mounts, cli=spec, function=CLI, hosts=sorted(hosts), **paths)
+
+    def _meter(self, run: Run) -> Meter:
+        """A CLI run's inference, as its proxy meets it: counted to the run, the program that ran the CLI (else the
+        CLI), its owner and the day; a budget spent is an audit event `inference.refused`, and the run ends
+        E_INFERENCE_BUDGET."""
+        assert self.inference is not None  # noqa: S101  (only metered where it is kept)
+        program = run.caller.removeprefix("program:") if run.caller.startswith("program:") else run.program
+        owner = run.owner or "unknown"
+
+        def refused(why: str) -> None:
+            if run.id not in self.budget_spent:
+                self._audit(
+                    "inference.refused", **about(run), owner=owner, outcome={"status": "refused", "code": BUDGET}
+                )
+            self.budget_spent[run.id] = why
+
+        return Meter(self.inference, run.id, program, owner, refused, lambda n: self._count(run, "inference_tokens", n))
 
     def _parts_refused(self, program: str, found: Version) -> dict[str, Any] | None:
         """Why the run cannot go: a part its manifest asks for is not installed."""
@@ -705,7 +777,7 @@ class Runner:
         except RrotorError as err:
             await self._finish(run, failed("folders", err.code, err.message))
             return
-        values, refused = self._secrets(run, found)
+        values, refused = ({}, None) if run.trial else self._secrets(run, found)
         if refused is not None:
             await self._finish(run, refused)
             return
@@ -714,10 +786,12 @@ class Runner:
             self.hidden[run.id] = hidden
         if self.guard is not None and "sqlite" in manifest.databases:  # its database, in the catalog as it is now
             self.guard.sqlite(run.program, self.programs.data(run.program) / "db.sqlite3")
-        hosts = manifest.egress()  # its hosts, and each MCP connection's
+        hosts = frozenset() if run.trial else manifest.egress()  # its hosts, and each MCP connection's
         socket = await self.proxy.open(run.id, hosts, lambda e: self.records.log(run.id, e)) if hosts else None
         given = tuple((g.path, g.write) for g in shared)
         mounts = dataclasses.replace(self._mounts(run.program, found, socket), folders=given)
+        if run.trial:  # its files and data read, never written; what else it asks is refused here (`_held`)
+            mounts = dataclasses.replace(mounts, readonly=True)
         await self._start(
             run,
             found,
@@ -731,7 +805,7 @@ class Runner:
             hosts=sorted(hosts),
             clearance=run.clearance,
             caller=run.caller,
-            secrets={"declared": manifest.secrets, "values": values},
+            secrets={"declared": [] if run.trial else manifest.secrets, "values": values},
             sqlite="sqlite" in manifest.databases,
             clis={name: self._cli_patterns(name) for name in manifest.clis},
             graph=manifest.graph,
@@ -751,6 +825,7 @@ class Runner:
         detail = {"connection": name, "tool": tool if isinstance(tool, str) else None}
         try:
             manifest = self.programs.get(run.program, run.version).manifest
+            self._held(run, "connection call")
             self._on_head(run, "A connection call")  # its credential is the head's vault's
             data = await self._connection_call(run, manifest, name, tool, ask.get("arguments"))
         except RrotorError as err:
@@ -795,10 +870,11 @@ class Runner:
 
     async def program_agent(self, run: Run, name: str, ask: dict[str, Any]) -> dict[str, Any]:
         """A program's ctx.agent: one call of a session with a CLI its manifest names, spoken to as an agent. The
-        first opens the session (a run of that CLI, by the program as its caller, in the HOME of the person this run
-        is for); the next ones send it a prompt or end it, and only a session this run opened. A tool the agent
-        asks permission for is answered as the program said (`approve`), never left waiting. Answers the session's
-        Result, with its run's id."""
+        first opens the session (a run of that CLI, by the program as its caller, in a HOME of the program's own,
+        never a person's); the next ones send it a prompt or end it, and only a session this run opened. A tool the
+        agent asks permission for is approved only when the program said so (`approve`) and it only reads or
+        searches (SAFE_TOOLS); anything else is declined, never left waiting. Answers the session's Result, with its
+        run's id."""
         self._count(run, "cli_calls")
         mine = self.sessions.setdefault(run.id, set())
         try:
@@ -817,7 +893,7 @@ class Runner:
             else:
                 done = await self.resume(str(session), {"end": True} if ask.get("end") is True else ask.get("prompt"))
             while done.status == "needs_approval":
-                done = await self.resume(done.id, {"approved": ask.get("approve") is True})
+                done = await self.resume(done.id, {"approved": ask.get("approve") is True and safe_tool(done)})
         except RrotorError as err:
             return failed(CLI, err.code, err.message)
         if done.final:
@@ -832,14 +908,22 @@ class Runner:
                 await self.resume(session, {"end": True})
 
     async def program_cli(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
-        """A program's ctx.cli: one command of a CLI its manifest names, run as that CLI's own run (its sandbox, the
-        HOME of the person this run is for, hosts, secrets, allow patterns, audit), by the program as its caller. A
+        """A program's ctx.cli: one command of a CLI its manifest names, run as that CLI's own run (its sandbox, a
+        HOME of the program's own, hosts, keys but no secret in its env, allow and deny patterns, audit), by the
+        program as its caller. A
         command its approval patterns name runs only when this run's own state holds the person's approval of that
         command's step (the worker asked for it), so a program cannot skip one. Answers the command's Result. With
         `agent` in what it asks, a call of a session with the CLI as an agent (`program_agent`)."""
         name, args, stdin = str(ask.get("cli") or ""), ask.get("args"), ask.get("stdin")
+        if isinstance(ask.get("history"), dict):  # ctx.history, a read: a test of a version reads it too
+            return await self.program_history(run, ask["history"])
+        if run.trial:
+            step = CALL if isinstance(ask.get("call"), dict) else PROPOSE if "propose" in ask else CLI
+            return failed(step, "E_TRIAL", "A test of a version runs no CLI, agent or other program, nor proposes.")
         if isinstance(ask.get("call"), dict):  # ctx.call rides the same request (rrotor/ctx.py)
             return await self.program_call(run, ask["call"])
+        if isinstance(ask.get("propose"), dict):  # and ctx.propose
+            return await self.program_propose(run, ask["propose"])
         if isinstance(ask.get("agent"), dict):
             return await self.program_agent(run, name, ask["agent"])
         self._count(run, "cli_calls")
@@ -879,6 +963,7 @@ class Runner:
             access = self.programs.get(run.program, run.version).manifest.graph
             if access is None:
                 raise Forbidden(f"{run.program} does not name the graph in its glyphh.json.", code="E_GRAPH_UNDECLARED")
+            self._held(run, "write of the graph", op in WRITES)
             if op in WRITES and access != "write":
                 raise Forbidden(
                     f'{run.program} reads the graph: writing needs "graph": "write".', code="E_GRAPH_READONLY"
@@ -913,6 +998,7 @@ class Runner:
             access = manifest.ada_access
             if access is None:
                 raise Forbidden(f"{run.program} does not name ada in its glyphh.json.", code="E_ADA_UNDECLARED")
+            self._held(run, "record to Ada", op in adas.WRITES)
             if op in adas.WRITES and access != "write":
                 raise Forbidden(f'{run.program} asks Ada: recording needs "ada": "write".', code="E_ADA_READONLY")
             if manifest.ada_learn == "approved" and graded(op, args):
@@ -1062,6 +1148,68 @@ class Runner:
             return Principal("agent", agent, run.clearance, via=run.program)
         return Principal("program", run.program, run.clearance)
 
+    @staticmethod
+    def _held(run: Run, what: str, op: bool = True) -> None:
+        """What a test of a version does not do (`op`: this ask is one), refused 403 `E_TRIAL`."""
+        if run.trial and op:
+            raise Forbidden(f"A test of a version makes no {what}.", code="E_TRIAL")
+
+    async def program_propose(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.propose: a version of a program, its files given as text, placed and settled as the
+        program's own proposal (`proposer`), never the admin's: screened, held to the rules over proposals, and
+        waiting for the admin. Its manifest must say `"propose": true` (E_PROPOSE_UNDECLARED); at most
+        PROPOSAL_FILES files and PROPOSAL_BYTES bytes. Answers `{request, version, state, screening}`. Each is an
+        audit event `program.proposed`, a refusal too."""
+        name, files, note = ask.get("program"), ask.get("files"), ask.get("note")
+        self._count(run, "proposals")
+        try:
+            if not self.programs.get(run.program, run.version).manifest.propose:
+                raise Forbidden(
+                    f'{run.program} does not say "propose": true in glyphh.json.', code="E_PROPOSE_UNDECLARED"
+                )
+            if self.proposer is None:
+                raise Forbidden("This rrotor takes no proposals from programs.", code="E_PROPOSE")
+            if (
+                not isinstance(name, str)
+                or not isinstance(files, dict)
+                or not all(isinstance(k, str) and isinstance(v, str) for k, v in files.items())
+                or not (note is None or isinstance(note, str))
+            ):
+                raise BadRequest("A proposal is {program, files: {path: text}, note?}.", code="E_PROPOSE")
+            if len(files) > PROPOSAL_FILES or sum(len(v.encode()) for v in files.values()) > PROPOSAL_BYTES:
+                raise BadRequest(
+                    f"A proposal holds at most {PROPOSAL_FILES} files and {PROPOSAL_BYTES >> 20} MB.", code="E_PROPOSE"
+                )
+            self._on_head(run, "A proposal")
+            said = await self.proposer(run, name, files, note)
+        except RrotorError as err:
+            self._audit("program.proposed", program=name, by=run.id, outcome={"status": "refused", "code": err.code})
+            return failed(PROPOSE, err.code, err.message)
+        self.records.log(run.id, {"event": "propose", "program": name, **said})
+        return {"status": "done", "data": said}
+
+    async def program_history(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.history (rrotord/history.py): the runs of every program here (`runs`), or their counts
+        and the calls between them (`counts`), never inputs, results or state. Its manifest must say `"history":
+        "read"` (E_HISTORY_UNDECLARED). Answers a Result: `done` with what history answered."""
+        self._count(run, "history_reads")
+        try:
+            if self.programs.get(run.program, run.version).manifest.history is None:
+                raise Forbidden(
+                    f'{run.program} does not say "history": "read" in glyphh.json.', code="E_HISTORY_UNDECLARED"
+                )
+            found = await asyncio.to_thread(self.records.all)
+            if ask.get("op") == "counts":
+                tokens = self.inference.tokens() if self.inference is not None else None
+                said = histories.counts(found, ask, tokens)
+            elif ask.get("op") == "runs":
+                said = histories.runs(found, ask)
+            else:
+                raise BadRequest("History answers runs or counts.", code="E_HISTORY")
+        except RrotorError as err:
+            return failed("history", err.code, err.message)
+        return {"status": "done", "data": said}
+
     def _on_head(self, run: Run, what: str) -> None:
         """What only the cluster's head does (a call, a write of DuckDB), refused on a follower: a run that went on
         here after its node was deposed (a waiting run continued) would act on what is no longer the head's."""
@@ -1095,6 +1243,7 @@ class Runner:
             manifest = self.programs.get(run.program, run.version).manifest
             if manifest.duck is None:
                 raise Forbidden(f"{run.program} does not name duck in its glyphh.json.", code="E_DUCK_UNDECLARED")
+            self._held(run, "write of DuckDB", write)
             if write and manifest.duck != "write":
                 raise Forbidden(f'{run.program} only reads: a write needs "duck": "write".', code="E_DUCK_READONLY")
             if self.guard is None:
@@ -1157,6 +1306,11 @@ class Runner:
         """The run's worker started in its sandbox and sent `start`, then its first Result awaited."""
         manifest = found.manifest
         limits = bwrap.Limits(manifest.limits.memory_mb, self._seconds(run, found) + 5)
+        if len(self.workers) >= self.concurrent:
+            await self.proxy.close(run.id)
+            busy = f"{self.concurrent} runs are going on this rrotor now, its most at once: call it again shortly."
+            await self._finish(run, failed("sandbox", "E_BUSY", busy))
+            return
         try:
             with self._span("rrotor.sandbox.start", run):
                 worker = await Worker.start(
@@ -1238,6 +1392,7 @@ class Runner:
         self.current.pop(run.id, None)
         self.cancelling.discard(run.id)
         hidden = self.hidden.pop(run.id, None)
+        self.notes.pop(run.id, None)
         await self.proxy.close(run.id)
         await self._close_sessions(run)
         await self._end_children(run)
@@ -1247,6 +1402,9 @@ class Runner:
         self.spent.pop(run.id, None)  # a chain that began here: its budget with it
         if (self.records.folder(run.id) / WORK).is_dir():  # a CLI's run: only it has a working folder
             result = self._cli_ended(run, result, hidden or [])
+        spent = self.budget_spent.pop(run.id, None)
+        if spent is not None:  # a budget refused it: whatever the CLI made of the refusal
+            result = failed(run.function, BUDGET, spent)
         result = await self._judged(run, result)
         run.status, run.result, run.pending, run.ended_at, run.waiting_since = (
             result["status"],
@@ -1261,7 +1419,7 @@ class Runner:
         self._audit("run.end", **about(run), outcome=outcome(run), seconds=round(run.seconds, 3), payload=payload)
         if self.telemetry is not None:
             self.telemetry.ended(run.program, run.function, run.status, run.seconds)
-        if self.triggers is not None:
+        if self.triggers is not None and not run.trial:
             self.triggers.ended(run)  # its event's end, and the events of those on its completion
         await self._tell(run)
 
@@ -1319,13 +1477,41 @@ class Runner:
         if self.notify is not None:
             await self.notify(run)
 
+    def _within(self, run: Run, message: dict[str, Any]) -> bool:
+        """Whether a run's message is kept: within NOTES_MAX of its kind and NOTES_BYTES in all; past either, it is
+        dropped, and the first dropped is said in the run's log."""
+        kind = str(message.get("op")) if message.get("op") in NOTES_MAX else "log"
+        counts = self.notes.setdefault(run.id, {})
+        counts[kind] = counts.get(kind, 0) + 1
+        counts["bytes"] = counts.get("bytes", 0) + len(json.dumps(message, default=str))
+        if counts[kind] <= NOTES_MAX[kind] and counts["bytes"] <= NOTES_BYTES:
+            return True
+        if not counts.get("dropped"):
+            counts["dropped"] = 1
+            most = f"{NOTES_MAX[kind]} of its kind or {NOTES_BYTES >> 20} MB in all"
+            self.records.log(run.id, {"message": f"The run sent more than {most}: the rest is dropped.", "detail": {}})
+        return False
+
     def _note(self, run: Run, message: dict[str, Any]) -> None:
+        if not self._within(run, message):
+            return
         if message.get("op") == "checkpoint":
             run = self.current.get(run.id, run)  # the run as a continue since the worker started holds it
             state = RunState.from_json(run.state)
             state.checkpoints[str(message.get("key"))] = message.get("value")
             run.state = state.to_json()
             self.records.save(run)
+        elif message.get("op") == "emit" and run.trial:
+            self.records.log(run.id, {"message": "A test of a version emits nothing.", "detail": {}})
+        elif message.get("op") == "emit":  # for the pages following the program, its secrets masked (streams.py)
+            hidden = self.hidden.get(run.id)
+            data = masked(message.get("data"), hidden) if hidden else message.get("data")
+            try:
+                event = self.streams.emit(run.program, run.id, message.get("topic"), data)
+            except RrotorError as err:
+                self.records.log(run.id, {"message": f"An event was not emitted: {err.message}", "detail": {}})
+            else:
+                self.records.log(run.id, {"message": f"emitted {event['topic']}", "detail": {"event": event["id"]}})
         else:
             entry = (
                 {"message": message.get("message", ""), "detail": message.get("detail") or {}}

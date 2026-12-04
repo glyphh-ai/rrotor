@@ -107,13 +107,18 @@ def refused(message: str) -> BadRequest:
     return BadRequest(message, code="E_GRAPH")
 
 
+def ends_of(a: dict[str, Any]) -> list[dict[str, Any]]:
+    """The nodes a write names: its nodes and its edges' ends."""
+    nodes = a["nodes"] if isinstance(a.get("nodes"), list) else []
+    edges = [e for e in a["edges"] if isinstance(e, dict)] if isinstance(a.get("edges"), list) else []
+    return [n for n in (*nodes, *(e.get(end) for e in edges for end in ("from", "to"))) if isinstance(n, dict)]
+
+
 def reserved(a: dict[str, Any]) -> None:
     """A write from a program or a caller that names one of rrotor's own types (program, dataset, publication) or
     relations (produces, consumes...): refused, 403 `E_GRAPH_RESERVED`. rrotor writes them itself, as `rrotor`."""
-    nodes = a["nodes"] if isinstance(a.get("nodes"), list) else []
     edges = [e for e in a["edges"] if isinstance(e, dict)] if isinstance(a.get("edges"), list) else []
-    ends = [*nodes, *(e.get(end) for e in edges for end in ("from", "to"))]
-    types = {n.get("type") for n in ends if isinstance(n, dict)} & RESERVED_TYPES
+    types = {n.get("type") for n in ends_of(a)} & RESERVED_TYPES
     rels = {e.get("rel") for e in edges} & RESERVED_RELS
     if types or rels:
         named = ", ".join(sorted(str(t) for t in types | rels))
@@ -586,12 +591,37 @@ class Graph:
         variables = {**reasons.named(held.get("vars"), "vars"), **reasons.named(vars, "vars")}
         return reasons.check(variables, reasons.listed(held.get("rules")) + reasons.listed(rules), facts, claim)
 
-    def do(self, op: str, a: dict[str, Any], source: str = "") -> dict[str, Any]:
+    def governed(self, a: dict[str, Any], source: str) -> None:
+        """A ruleset written or deleted by someone who is not the admin: a program's own (its `source` the program,
+        the rules its ctx.graph.reason reads), never one the admin wrote (no source: the rules runs and proposals are
+        held to, rrotord/rules.py). A caller with no program who is not the admin writes none: 403
+        `E_GRAPH_RESERVED`."""
+        keys = [n.get("key") for n in ends_of(a) if n.get("type") == RULESET]
+        if not keys:
+            return
+        if not source:
+            raise Forbidden("A ruleset is this rrotor's admin's to write.", code="E_GRAPH_RESERVED")
+        with self._read() as db:
+            for key in keys:
+                row = db.execute("select source from nodes where type = ? and key = ?", (RULESET, key)).fetchone()
+                if row is not None and row["source"] == "":
+                    raise Forbidden(f"The ruleset {key!r} is this rrotor's admin's.", code="E_GRAPH_RESERVED")
+
+    def governing(self) -> dict[str, dict[str, Any]]:
+        """The rulesets the admin wrote (no source), by key: their props. A program's own are not among them."""
+        with self._read() as db:
+            rows = db.execute("select key, props from nodes where type = ? and source = ''", (RULESET,)).fetchall()
+        return {row["key"]: json.loads(row["props"]) for row in rows}
+
+    def do(self, op: str, a: dict[str, Any], source: str = "", governs: bool = False) -> dict[str, Any]:
         """One operation by its name, its arguments as the API, an MCP tool or a program's ctx.graph sent them; a
         write is marked with `source`, the program that made it (none: Claude, or a caller of the API); one that names
-        rrotor's own types or relations is refused (`reserved`)."""
+        rrotor's own types or relations is refused (`reserved`), and so is a ruleset the admin's rules are kept in
+        (`governed`) unless the admin writes it (`governs`)."""
         if op in WRITES:
             reserved(a)
+            if not governs:
+                self.governed(a, source)
         match op:
             case "upsert":
                 return self.upsert(a.get("nodes"), a.get("edges"), source)
@@ -612,6 +642,6 @@ class Graph:
                 return self.reason(a.get("ruleset"), a.get("vars"), a.get("rules"), a.get("facts"), a.get("claim"))
         raise refused(f"There is no graph operation {op!r}: {', '.join(sorted(OPS))}.")
 
-    async def call(self, op: str, args: dict[str, Any], source: str = "") -> dict[str, Any]:
+    async def call(self, op: str, args: dict[str, Any], source: str = "", governs: bool = False) -> dict[str, Any]:
         """`do`, off the event loop: a large write does not hold the daemon up."""
-        return await asyncio.to_thread(self.do, op, args, source)
+        return await asyncio.to_thread(self.do, op, args, source, governs)

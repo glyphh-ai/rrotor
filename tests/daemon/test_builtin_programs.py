@@ -21,7 +21,7 @@ from tests.daemon.test_builtin_clis import builtin_folder, daemon, deployer
 from tests.fakes import install, manifest
 
 PROGRAMS = Path(__file__).resolve().parents[2] / "programs"
-NAMES = ["glyphh_swarm"]
+NAMES = ["glyphh_swarm", "review_guard"]
 
 
 def naming_a_cli(root: Path, name: str = "claude_user") -> Path:
@@ -48,6 +48,20 @@ def test_each_builtin_program_has_a_manifest_rrotor_takes_and_a_vendor(name):
     assert [rel for rel, _ in builtin_files(PROGRAMS / name)] == sorted(
         str(p.relative_to(PROGRAMS / name)) for p in (PROGRAMS / name).glob("*.py")
     )
+
+
+def test_review_guard_reaches_nothing():
+    guard = m.read(PROGRAMS / "review_guard")
+    assert list(guard.functions) == ["screen"] and not any(f.writes for f in guard.functions.values())
+    assert (guard.hosts, guard.secrets, guard.clis, guard.graph, guard.ada, guard.data) == (
+        [],
+        [],
+        [],
+        None,
+        None,
+        False,
+    )
+    assert guard.egress() == frozenset() and not guard.connections and not guard.schedules
 
 
 def test_glyphh_swarm_keeps_its_data_and_every_function_of_it_writes():
@@ -142,7 +156,8 @@ async def test_the_daemon_deploys_the_image_programs_at_boot_after_the_clis(tmp_
         await daemon(c).serve(stop)
     assert "built-in program deployed" in caplog.text
     assert await daemon(dataclasses.replace(c, builtin_programs=tmp_path / "none")).install_builtin_programs() == []
-    assert await daemon(dataclasses.replace(c, builtin_programs=PROGRAMS)).install_builtin_programs() == []  # the same
+    again = await daemon(dataclasses.replace(c, builtin_programs=PROGRAMS)).install_builtin_programs()
+    assert again == ["review_guard v1"]  # glyphh_swarm's the same: the guard alone is new
 
 
 async def test_a_builtin_the_image_no_longer_carries_is_retired_at_the_next_start(tmp_path, short_dir, caplog):

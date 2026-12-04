@@ -48,6 +48,9 @@ COPY --from=clis /clis/ /
 COPY programs/glyphh_swarm/glyphh.json programs/glyphh_swarm/vendor.json programs/glyphh_swarm/program.py \
      programs/glyphh_swarm/swarm_turns.py programs/glyphh_swarm/terminal.py \
      /usr/local/lib/rrotor-programs/glyphh_swarm/
+# review_guard screens every change a contributor proposes before the admin reads it (docs/concepts/reviews.md)
+COPY programs/review_guard/glyphh.json programs/review_guard/vendor.json programs/review_guard/program.py \
+     /usr/local/lib/rrotor-programs/review_guard/
 RUN useradd --uid 10001 --user-group --create-home --home-dir /home/rrotor --shell /usr/sbin/nologin rrotor \
  && mkdir -p /data && chown rrotor:rrotor /data
 ENV PATH=/opt/rrotord/bin:/usr/local/bin:/usr/bin:/bin \

@@ -21,12 +21,14 @@ from rrotor.errors import (
     CliError,
     DatabaseUndeclared,
     NotJson,
+    ProposeError,
     SecretMissing,
     SecretUndeclared,
     StepUndeclared,
     Wait,
 )
 from rrotor.graph import Graph
+from rrotor.history import History
 from rrotor.http import Http
 from rrotor.result import Result
 
@@ -258,6 +260,8 @@ class Ctx:
         self.graph: Graph = graph or Graph()
         self._clis = dict(clis or {})  # each CLI the manifest names: its allow and approval patterns (None: not here)
         self._request = request or _no_cli
+        # the runs of every program here (rrotor/history.py), read: a manifest without "history": "read" is refused
+        self.history: History = History(self._request)
         self._database = database  # the SQLite file, when the manifest asks for one
         self._db: sqlite3.Connection | None = None  # opened on first use
         self._secrets = secrets or Secrets()
@@ -380,8 +384,34 @@ class Ctx:
         why = failed.get("reason") or f"the run ended {status}"
         raise CallError(f"{program}.{function}: {why}", str(failed.get("code") or "E_CALL"))
 
+    def propose(self, name: str, files: Mapping[str, str], *, note: str | None = None) -> dict[str, Any]:
+        """A version of a program proposed to this rrotor's admin (docs/concepts/reviews.md, proposals by programs):
+        `files` (each path in the version, to its text; glyphh.json naming `name`) placed as its next version, never
+        made active by this: screened, held to the admin's rules over proposals, and waiting for the admin whatever
+        the rrotor reviews. Needs `"propose": true` in glyphh.json. Answers `{request, version, state, screening}`
+        (the screening's counts). Once per run, like a checkpoint: the same files and note answer what they did. A
+        refusal raises `ProposeError` with its code."""
+        given = {str(path): str(text) for path, text in files.items()}
+        digest = hashlib.sha256(json.dumps([name, given, note], sort_keys=True).encode()).hexdigest()[:16]
+        step = f"propose:{name}:{digest}"
+        if step in self._state.checkpoints:
+            return dict(self._state.checkpoints[step])
+        answer = self._request({"propose": {"program": name, "files": given, "note": note, "step": step}})
+        data = answer.get("data")
+        if answer.get("status") == "done" and isinstance(data, dict):
+            return dict(self.checkpoint(step, lambda: data))
+        failed: dict[str, Any] = data if isinstance(data, dict) else {}
+        raise ProposeError(
+            f"A proposal of {name}: {failed.get('reason') or 'refused'}", str(failed.get("code") or "E_PROPOSE")
+        )
+
     def log(self, message: str, **detail: Any) -> None:
         self._sink("log", {"message": str(message), "detail": _json_value(detail, "A log line's detail")})
+
+    def emit(self, topic: str, **data: Any) -> None:
+        """An event for the pages following this program (an app's page, over server-sent events), now: a topic
+        and JSON data, 16 KiB at most. Only the last 100 are kept, in memory: what should last, write down."""
+        self._sink("emit", {"topic": str(topic), "data": _json_value(data, "An event's data")})
 
     def today(self) -> str:
         """Today's date (UTC), as YYYY-MM-DD."""

@@ -22,16 +22,24 @@ def test_landlock_rules_with_proxy_and_data():
     assert rules["write"] == ["/files", "/tmp", "/dev", "/data"] and rules["tcp_ports"] == [3128]
 
 
-def test_prlimit_holds_memory_cpu_files_and_no_core():
+def test_prlimit_holds_memory_cpu_files_processes_and_no_core():
     assert bwrap.prlimit(Limits(512, 65)) == [
         "prlimit",
         f"--data={512 * 1024 * 1024}",
         "--cpu=65",
         "--nofile=256",
         f"--fsize={1024 * 1024 * 1024}",
+        "--nproc=2048",
         "--core=0",
         "--",
     ]
+
+
+def test_tmp_is_a_tmpfs_of_half_the_runs_memory_within_bounds():
+    assert [Limits(m, 1).tmp_mb for m in (64, 512, 8192)] == [64, 256, 2048]
+    argv = bwrap.command(MOUNTS, Limits(512, 10), 7, 9, exists=lambda p: False)
+    at = argv.index("--tmpfs")
+    assert argv[at - 2 : at + 2] == ["--size", str(256 * 1024 * 1024), "--tmpfs", "/tmp"]
 
 
 def test_command_without_proxy_binds_only_what_the_run_has():

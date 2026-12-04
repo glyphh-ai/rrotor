@@ -53,8 +53,10 @@ def test_a_runs_facts_are_what_rrotor_observed_of_it():
         "clis_declared": 1,
         "cli_calls": 1,
         "connections_called": 0,
+        "inference_tokens": 0,
     }
     assert observed("done", 1, 60, (None, None, None), 0, {"connections_called": 2}, [])["connections_called"] == 2
+    assert observed("done", 1, 60, (None, None, None), 0, {"inference_tokens": 9}, [])["inference_tokens"] == 9
     refused = [{"proxy": "refused", "host": "evil.example"}] * 2
     other = observed("needs_input", 1, 60, (None, None), 0, {"ada_writes": 4}, refused)
     assert (other["status"], other["graph_access"], other["hosts_refused"]) == ("failed", "none", 2)
@@ -105,6 +107,16 @@ def test_the_owners_default_replaces_the_built_in_and_a_programs_own_rules_are_a
     )
     assert rules.judge("sample", clean(seconds=0.5))["rules"] == ["graph_reads <= 2"]
     assert rules.judge("other", clean(seconds=0.5))["verdict"] == "consistent"
+
+
+def test_a_ruleset_a_program_wrote_holds_no_run(rules):
+    """A program keeps rulesets of its own for ctx.graph.reason (written with its source): one keyed like the
+    default, or like a program, is none of the rules runs are held to."""
+    planted = {"type": "ruleset", "key": "default", "props": {"vars": {}, "rules": [], "on_broken": "record"}}
+    rules.graph.upsert(nodes=[planted], source="sly")
+    rules.graph.upsert(nodes=[{**planted, "key": "sample", "props": {"rules": ["false"]}}], source="sly")
+    assert rules.held("default") is None and rules.held("sample") is None
+    assert rules.default() == BUILTIN and rules.judge("sample", clean())["verdict"] == "consistent"
 
 
 def test_what_becomes_of_a_run_that_breaks_a_rule_is_the_rrotors_setting_unless_the_program_has_its_own(rules):

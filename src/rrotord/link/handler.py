@@ -22,6 +22,7 @@ from rrotord.licence import Licence
 from rrotord.link import protocol as p
 from rrotord.link.client import LinkClient
 from rrotord.programs import Programs, Version
+from rrotord.reviews import Reviews
 from rrotord.runner.engine import Runner, failed
 from rrotord.runner.record import Run
 
@@ -37,10 +38,12 @@ class LinkHandler:
         access: Access | None = None,
         audit: Audit | None = None,
         catalogue: Catalogue | None = None,
+        reviews: Reviews | None = None,
     ) -> None:
         self.programs, self.runner, self.deployer, self.access = programs, runner, deployer, access
         self.audit = audit
         self.catalogue = catalogue
+        self.reviews = reviews  # what this rrotor's admin holds back: the catalogue's approval never overrides it
         self.link: LinkClient | None = None
         self.licence: Licence | None = None  # the licence the welcome's key is offered to (rrotord/licence.py)
 
@@ -88,10 +91,18 @@ class LinkHandler:
             self._activate(message.program, message.version)
 
     def _activate(self, program: str, version: int) -> None:
+        """The version the catalogue approved made active: only an app's, never one of a program this rrotor's admin
+        revoked, and never one still waiting for the admin here."""
         try:
             found = self.programs.get(program, version)
         except RrotorError:
             return  # not held here (yet): nothing to activate
+        held = self.reviews
+        waits = held is not None and (
+            program in held.revoked or any(r.get("commit_sha") == found.commit_sha for r in held.pending(program))
+        )
+        if found.manifest.kind != "app" or waits:
+            return
         active = self.programs.active(program)
         if active is not None and active.commit_sha == found.commit_sha:
             return

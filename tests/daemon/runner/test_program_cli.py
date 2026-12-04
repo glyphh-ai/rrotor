@@ -48,19 +48,21 @@ async def deploy(env: Env, cli: dict[str, Any] | None = None, **program: Any) ->
 
 
 async def test_a_program_runs_a_cli_as_the_clis_own_run(env):
-    await deploy(env, {"env": {"TOKEN": "secret:TOKEN"}, "allow": ["pr *"]})
+    await deploy(env, {"env": {"TOKEN": "secret:TOKEN"}, "allow": ["pr *"], "deny": ["--admin*"]})
     run = await env.runner.call(program="prog", function="start", inputs={"args": ["pr", "list"]})
     data = outcome(run)["data"]
     assert run.status == "done" and data["exit"] == 3, run.result
-    assert data["out"] == "args: pr list\ntoken: [secret]\nhome: " + str(env.programs.folder("tool") / "home") + "\n"
+    own = str(env.programs.folder("tool") / "program_homes" / "prog")  # the program's own HOME, no secret in env
+    assert data["out"] == f"args: pr list\ntoken: \nhome: {own}\n"
+    refused = await env.runner.call(program="prog", function="start", inputs={"args": ["pr", "--admin=1"]})
+    assert outcome(refused)["data"] == {"refused": "E_CLI_DENIED"}
     events = [e for e in env.runner.audit.read(None, 20)[0] if e["kind"] == "run.call"]
     by = next(e for e in events if e.get("by") == run.id)
     assert (by["program"], by["command"], by["outcome"]["status"]) == ("tool", "pr list", "done")
     assert any(line.get("event") == "cli" for line in env.records.lines(run.id))
-    with acting(Who({"type": "sign-in", "sub": "user_1"})):  # called by a signed-in person: the CLI runs as them
+    with acting(Who({"type": "sign-in", "sub": "user_1"})):  # a signed-in person's call: never their HOME either
         theirs = await env.runner.call(program="prog", function="start", inputs={"args": ["pr", "list"]})
-    home = str(env.programs.folder("tool") / "homes" / "user_1")
-    assert theirs.subject == "user_1" and outcome(theirs)["data"]["out"].endswith(f"home: {home}\n")
+    assert theirs.subject == "user_1" and outcome(theirs)["data"]["out"].endswith(f"home: {own}\n")
     step = cli_step("tool", ["pr", "list"], None)
     assert step in RunState.from_json(env.runner.get(run.id).state).checkpoints
 

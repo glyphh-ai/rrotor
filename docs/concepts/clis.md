@@ -60,20 +60,46 @@ agent CLIs come built in (below), each signed in from the person's phone with `c
   further flags. One that matches `approvals` makes the run wait, `needs_approval` at step `cli` with the command
   line in its prompt (listed in `GET /v1/approvals`, expiring after 15 minutes); `program_continue` with
   `{"approved": true}` runs it, `false` ends it `failed`, `E_CLI_DECLINED`.
+- **`deny`:** glob patterns matched against **each argument alone**, and against a `--flag=value`'s name before its
+  `=`; one matching refuses the call 403 `E_CLI_DENIED` before anything else is asked. A pattern over the whole line
+  cannot keep a flag out (`*` spans spaces, so `* -p *` takes `--settings <hooks> -p x`); `deny` can. The built-in
+  vendors' CLIs deny the flags that would hand the agent more than its sandbox: settings and hooks, permission modes
+  and allowed tools, MCP configs, added folders, system prompts, plugins, agents and debug output (Claude Code);
+  bypassing approvals, `-c`/`--config`, profiles and added folders (Codex); `--yolo`, approval modes, allowed tools and
+  MCP servers, included folders (Gemini). A prompt that merely mentions a flag (`-p "about --settings"`) is one
+  argument, and only an argument that *is* a denied flag is refused.
 - **`env`:** the process's environment beside rrotor's own (`PATH`, `HOME`, `TMPDIR`, `LANG`, the proxy's
   `HTTPS_PROXY`/`HTTP_PROXY` and `NODE_USE_ENV_PROXY`, which a manifest may not set, nor any `LD_*`). `secret:NAME`
   takes a secret the manifest declares from the vault ([secrets](secrets.md)), passed in the worker's start message
   only, never written to disk; its value is masked (`[secret]`) in the run's log, its Result, its record and the
   audit event's command line. `secret?:NAME` takes one only when it is set (an optional API key): a secret only ever
-  taken that way never stops a run (`E_SECRET_MISSING`), and its variable is left out while it is not set.
+  taken that way never stops a run (`E_SECRET_MISSING`), and its variable is left out while it is not set. A
+  program's run of the CLI (`ctx.cli`, `ctx.agent`) gets **no** secret in its env: only the keys below reach it, and
+  only through the proxy.
+- **`keys`:** a vendor's API key the CLI uses without ever holding it, `[{secret, host, header, prefix?, env,
+  base_url, base_path?}]`. When the secret is set, the CLI's env has a stand-in for the key in `env`
+  (`rrotor-proxied-key`) and the vendor's address as plain HTTP in `base_url` (`http://<host><base_path>`); the run's
+  egress proxy takes a plain-HTTP request for that exact host, drops every credential the client sent (`Authorization`,
+  `x-api-key`, `x-goog-api-key`, `api-key`, cookies, the key's own header) and the hop's headers, sets `header:
+  prefix + value`, and sends it on over HTTPS (port 443, a public address, the host's certificate checked), passing
+  the response back as the host sent it, one request per connection, 32 MB of body at most, no chunked upload (411).
+  The value never enters the sandbox, so neither a prompt-injected agent (`printenv`, a hook) nor a program reading
+  the CLI's output can print it; it stays masked in the run's log. A key not set: no stand-in, the CLI goes on its
+  sign-in. One key per host, an exact host (no `*.`), `env` and `base_url` not in `env` as well, and its secret
+  declared in `secrets`. The built-in Claude Code (`ANTHROPIC_API_KEY` for `api.anthropic.com`, `x-api-key`), Codex
+  (`CODEX_API_KEY` for `api.openai.com`, `Authorization: Bearer`, `OPENAI_BASE_URL` with `/v1`) and Gemini
+  (`GEMINI_API_KEY` for `generativelanguage.googleapis.com`, `x-goog-api-key`, `GOOGLE_GEMINI_BASE_URL`) take theirs
+  this way; Cursor, Grok, Copilot and glyphh still take theirs in env (`secret?:NAME`), so a program never gets those.
 - **`home`:** `true` gives the CLI a private `HOME`, mounted at `/home/cli` and kept across calls (its config, a
   login it keeps); otherwise `HOME` is the run's own `/tmp`. **Whose HOME is the caller's:** a Glyphh sign-in's
   subject (the `sub` the server's introspection names, [connecting an MCP client](../getting-started/connect-mcp.md#how-the-sign-in-works)) gets their own,
   `/data/programs/<name>/homes/<subject>` (a subject that is not a plain name, `[A-Za-z0-9][A-Za-z0-9_.@:-]*` up to
   128, is its SHA-256's first 32 hex), so each person on a rrotor signs the CLI in as themselves and runs it with their
   own account and connections, never another's; a runtime key, the local token, the link and a schedule share the
-  CLI's own, `/data/programs/<name>/home`. A program's `ctx.cli` runs the CLI in the HOME of the person the program's
-  run is for (the run's `subject`, set when it was called), so a program called by a signed-in person acts as them.
+  CLI's own, `/data/programs/<name>/home`. A program's `ctx.cli` and `ctx.agent` run the CLI in a HOME of **the
+  program's own**, `/data/programs/<name>/program_homes/<program>`, never a person's nor the CLI's: a program (a
+  contributor's, perhaps) never reaches anyone's sign-in, nor leaves a hook in their config for their next call. A
+  program's CLI is signed in by its key (`keys`), not by a person.
   `clis_list` says whether the CLI is signed in for the caller (`signed_in`: its `login.signed_in` file is in their
   HOME; `null` when it keeps no such file, or on a follower).
 - **`interactive`:** only `false`; `true` is refused, `E_MANIFEST` (interactive sessions are not built yet).
@@ -127,9 +153,9 @@ is this rrotor's own address from its configuration, and where that address is a
 one the CLI's run may reach. A local rrotor's loopback is no host a run reaches, so there the built-in `glyphh`
 answers `--version` and `--help` and cannot reach Ada: use the SDK or the `glyphh` command on the machine itself),
 and takes the vendor's API key as an optional secret
-(`ANTHROPIC_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY`, `CURSOR_API_KEY`, `XAI_API_KEY`, `COPILOT_GITHUB_TOKEN`):
-signing in is the way in (Claude's claude.ai sign-in brings the account's connectors; an API key set would take its
-place). Self-updates are off where the CLI has a switch; the image is read-only to it anyway. Codex and Copilot ship
+(`ANTHROPIC_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY` set by the proxy, `keys`; `CURSOR_API_KEY`, `XAI_API_KEY`,
+`COPILOT_GITHUB_TOKEN` in env): signing in is the way in (Claude's claude.ai sign-in brings the account's
+connectors; an API key set would take its place). Each denies the flags that would widen it (`deny`). Self-updates are off where the CLI has a switch; the image is read-only to it anyway. Codex and Copilot ship
 their own sandboxes, which cannot nest inside rrotor's: run them with theirs off (`--sandbox danger-full-access`,
 `--allow-all-tools`), rrotor's sandbox being theirs.
 
@@ -166,8 +192,8 @@ the wait (`rrotor/_worker/login.py`).
   the sandbox: Landlock does not hold its binds and connections to the proxy's port. The sandbox's network
   namespace has only its own loopback, so nothing outside reaches the listener and nothing is reached past the
   proxy. Without it, a bind is refused as for any command.
-- `cli_run` with the sign-in's arguments (or the first of them, `auth login`) runs the sign-in the same way, and the
-  allow patterns are not asked: the sign-in is the manifest's own command.
+- A sign-in is `cli_login`'s alone: `cli_run` with the sign-in's arguments is a command like any, held to `allow`
+  and `deny` (the built-ins allow none of them), so no caller of `cli_run` writes a sign-in into a HOME.
 - What it signs in to stays in the caller's private HOME (a signed-in person's own, `/data/programs/<name>/homes/<subject>`;
   else the CLI's, `/data/programs/<name>/home`), so that caller's later `cli_run` calls are signed in, and nobody
   else's are.

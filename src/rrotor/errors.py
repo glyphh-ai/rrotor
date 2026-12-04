@@ -159,6 +159,25 @@ class CallError(ProgramError):
         self.code = code
 
 
+class HistoryError(ProgramError):
+    """`ctx.history` refused: a manifest that does not say `"history": "read"` (E_HISTORY_UNDECLARED), or an ask
+    history does not take (E_HISTORY)."""
+
+    def __init__(self, message: str, code: str = "E_HISTORY") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class ProposeError(ProgramError):
+    """`ctx.propose` refused: a manifest that does not say `"propose": true` (E_PROPOSE_UNDECLARED), files that are
+    not a version of the program named (E_PROPOSE, E_DEPLOY), a contributor blocked (E_BLOCKED), the program a
+    built-in (E_OWNER), the rules over proposals broken (E_RULES_PROPOSAL), or a test of a version (E_TRIAL)."""
+
+    def __init__(self, message: str, code: str = "E_PROPOSE") -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class ConnectionsError(ProgramError):
     """`ctx.connection` refused or failed: a connection the manifest does not name (E_CONNECTION_UNDECLARED), a tool
     outside its scope (E_CONNECTION_TOOL), a Glyphh-managed one on a rrotor with no licence (E_LICENSE_REQUIRED), or

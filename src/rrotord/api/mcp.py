@@ -121,6 +121,10 @@ async def program_call(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.call(s, args)
 
 
+async def program_test(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.program_test(s, ops.text_of(args, "program"), args)
+
+
 async def program_continue(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.resume(s, ops.run_id_of(args), args.get("answer"))
 
@@ -158,7 +162,12 @@ async def program_approve(s: Services, args: dict[str, Any]) -> dict[str, Any]:
 
 
 async def program_reject(s: Services, args: dict[str, Any]) -> dict[str, Any]:
-    return await ops.review_decide(s, args.get("request"), False, args.get("note"))
+    return await ops.review_decide(s, args.get("request"), False, args.get("note"), block=args.get("block") is True)
+
+
+async def contributor_block(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    blocked = args.get("blocked") is not False
+    return await ops.contributor_block(s, args.get("contributor"), blocked, args.get("note"))
 
 
 async def program_revoke(s: Services, args: dict[str, Any]) -> dict[str, Any]:
@@ -297,6 +306,10 @@ async def apps_list(s: Services, _: dict[str, Any]) -> dict[str, Any]:
 
 async def app_publish(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.app_publish(s, args)
+
+
+async def app_default(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.app_default(s, args)
 
 
 async def schedules_list(s: Services, _: dict[str, Any]) -> dict[str, Any]:
@@ -836,6 +849,10 @@ async def license_show(s: Services, _: dict[str, Any]) -> dict[str, Any]:
     return await ops.license_show(s)
 
 
+async def inference_usage(s: Services, _: dict[str, Any]) -> dict[str, Any]:
+    return await ops.inference_usage(s)
+
+
 # Connections (rrotord/connections.py) and the licence (rrotord/licence.py)
 CONNECTION_TOOLS = (
     Tool(
@@ -862,6 +879,15 @@ CONNECTION_TOOLS = (
         "is free; a licence adds signing in through Glyphh, Glyphh-managed connections and the catalogue's review.",
         _obj({}),
         license_show,
+        True,
+    ),
+    Tool(
+        "inference_usage",
+        "The inference tokens the CLIs' vendor keys were answered with here, metered at the proxy, each day's (newest "
+        "first) by person and program, with the budgets (RROTOR_INFERENCE_*). The admin sees all of it; anyone else "
+        "their own.",
+        _obj({}),
+        inference_usage,
         True,
     ),
 )
@@ -906,10 +932,22 @@ TOOLS: tuple[Tool, ...] = (
                 "graph": {"type": "string", "enum": ["read", "write"]},
                 "ada": {"type": "string", "enum": ["read", "write"]},
                 "limits": {"type": "object"},
+                "requirements": {"type": "string"},
+                "public": {"type": "boolean"},
+                "public_functions": {"type": "array", "items": {"type": "string"}},
+                "streams": {"type": "array", "items": {"type": "string"}},
+                "libraries": {"type": "array", "items": {"type": "string"}},
             },
             ["name", "title", "files"],
         ),
         app_publish,
+    ),
+    Tool(
+        "app_default",
+        "Set the app this runtime serves at its root (its address alone, /), or none (name null): the admin's. The "
+        "page at the root calls its functions (call/<function>) and follows its stream (events) as at /apps/<name>/.",
+        _obj({"name": {"type": ["string", "null"]}}, ["name"]),
+        app_default,
     ),
     Tool(
         "programs_list",
@@ -944,6 +982,22 @@ TOOLS: tuple[Tool, ...] = (
             ["program"],
         ),
         program_call,
+    ),
+    Tool(
+        "program_test",
+        "Test one version of a program, a version waiting for review too: a run held tight, with no secret, no "
+        "network, no CLI, agent, call or connection, the graph, Ada and DuckDB read at most, nothing written, "
+        "nothing emitted. The admin's, the program's owner's, or the contributor's whose change waits.",
+        _obj(
+            {
+                "program": {"type": "string"},
+                "version": {"type": "integer", "minimum": 1},
+                "function": {"type": "string", "default": "start"},
+                "inputs": {"type": "object"},
+            },
+            ["program", "version"],
+        ),
+        program_test,
     ),
     Tool(
         "program_continue",
@@ -1008,9 +1062,21 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "program_reject",
         "The admin's alone (E_ADMIN): reject a review request by its id. A deploy's version is removed (the "
-        "program too, when it has no other version); a removal is not done. note says why.",
-        _obj({"request": {"type": "string"}, "note": {"type": "string"}}, ["request"]),
+        "program too, when it has no other version); a removal is not done. note says why. block true also "
+        "blocks the contributor who asked (contributor_block).",
+        _obj({"request": {"type": "string"}, "note": {"type": "string"}, "block": {"type": "boolean"}}, ["request"]),
         program_reject,
+    ),
+    Tool(
+        "contributor_block",
+        "The admin's alone (E_ADMIN): block a contributor, named as a review request names them (a sign-in's "
+        "subject, key:<hash>). Nothing of theirs is placed or asked for again (E_BLOCKED), and what they have "
+        "waiting is rejected. blocked false unblocks them. reviews lists who is blocked and who owns each program.",
+        _obj(
+            {"contributor": {"type": "string"}, "blocked": {"type": "boolean"}, "note": {"type": "string"}},
+            ["contributor"],
+        ),
+        contributor_block,
     ),
     Tool(
         "program_revoke",

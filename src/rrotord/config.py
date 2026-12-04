@@ -27,6 +27,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import overload
 
 from rrotord.errors import RrotorError
 from rrotord.folders import roots_of
@@ -36,7 +37,9 @@ HEX64 = re.compile(r"^[0-9a-f]{64}$")
 NODE_ID = re.compile(r"^[a-z0-9-]{1,63}$")
 MODES = ("local", "hosted", "self", "doorman")
 SIGNALS = ("logs", "metrics", "traces", "audit")
-REVIEWED = ("create", "update", "remove")  # the changes to a program that may wait for the admin (RROTOR_REVIEW)
+# the changes to a program that may wait for the admin (RROTOR_REVIEW); `dependencies` is a create or an update that
+# adds or changes what the program brings in from outside (rrotord/reviews.py, dependencies)
+REVIEWED = ("create", "update", "remove", "dependencies")
 SAMPLERS = (
     "always_on",
     "always_off",
@@ -91,8 +94,11 @@ class Config:
     # a program does (ctx.agent): programs are what runs here
     agent_sessions: bool = False
     # RROTOR_REVIEW: which changes to its programs wait for this rrotor's admin (rrotord/reviews.py): create, update,
-    # remove, or all; none by default (a deploy is active at once, a removal done at once)
-    review: tuple[str, ...] = ()
+    # remove, dependencies, or all; by default dependencies alone (a deploy that adds or changes a program's
+    # third-party packages, hosts, CLIs or a page's libraries waits; any other is active at once); off: none
+    review: tuple[str, ...] = ("dependencies",)
+    # RROTOR_PUBLIC_CALLS_PER_MINUTE: what one address may ask of the public apps (pages, calls, streams) a minute
+    public_calls: int = 30
     # RROTOR_ADMIN_KEYS_SHA256: the runtime keys that are the admin's; none: every runtime key is (as before reviews)
     admin_keys_sha256: tuple[str, ...] = ()
     otel: tuple[tuple[str, str], ...] = ()  # the OTEL_* variables as set: the drain's endpoint, headers, sampler
@@ -117,6 +123,11 @@ class Config:
     call_depth: int = 4
     call_runs: int = 32
     call_seconds: int = 900
+    # RROTOR_INFERENCE_DAILY_TOKENS, _PERSON_DAILY_TOKENS, _RUN_TOKENS: the inference tokens the keyed hosts may
+    # answer a day, a day for one person, and in one run (rrotord/inference.py); none: no budget
+    inference_daily: int | None = None
+    inference_person_daily: int | None = None
+    inference_run: int | None = None
     # RROTOR_TRIGGER_CONCURRENCY: triggered runs at once; RROTOR_TRIGGER_QUEUE: the events waiting past which a hook
     # is refused (rrotord/triggers.py)
     trigger_concurrency: int = 4
@@ -182,7 +193,11 @@ def on_off(env: Mapping[str, str], name: str, default: str = "off") -> bool:
     return value == "on"
 
 
-def count(env: Mapping[str, str], name: str, default: int) -> int:
+@overload
+def count(env: Mapping[str, str], name: str, default: int) -> int: ...
+@overload
+def count(env: Mapping[str, str], name: str, default: None) -> int | None: ...
+def count(env: Mapping[str, str], name: str, default: int | None) -> int | None:
     """A whole number of at least 1."""
     text = env.get(name, "").strip()
     if not text:
@@ -250,16 +265,20 @@ def signals(env: Mapping[str, str]) -> tuple[str, ...]:
 
 
 def review(env: Mapping[str, str]) -> tuple[str, ...]:
-    """The changes to a program that wait for the admin: any of create, update and remove; `all` is the three."""
+    """The changes to a program that wait for the admin: any of create, update, remove and dependencies; `all` is
+    the four; not set, dependencies alone; `off`, none."""
     text = env.get("RROTOR_REVIEW", "").strip().lower()
-    if text in ("", "off"):
+    if not text:
+        return ("dependencies",)
+    if text == "off":
         return ()
     chosen = tuple(dict.fromkeys(c.strip() for c in text.split(",") if c.strip()))
     if chosen == ("all",):
         return REVIEWED
     if any(c not in REVIEWED for c in chosen):
         raise RrotorError(
-            "RROTOR_REVIEW is off, all, or a comma-separated list of create, update and remove.", code="E_CONFIG"
+            "RROTOR_REVIEW is off, all, or a comma-separated list of create, update, remove and dependencies.",
+            code="E_CONFIG",
         )
     return chosen
 
@@ -453,9 +472,13 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         review=review(env),
         admin_keys_sha256=digests(env, "RROTOR_ADMIN_KEYS_SHA256"),
         unattended_clearance=share(env, "RROTOR_UNATTENDED_CLEARANCE"),
+        public_calls=count(env, "RROTOR_PUBLIC_CALLS_PER_MINUTE", 30),
         call_depth=count(env, "RROTOR_CALL_DEPTH", 4),
         call_runs=count(env, "RROTOR_CALL_RUNS", 32),
         call_seconds=count(env, "RROTOR_CALL_SECONDS", 900),
+        inference_daily=count(env, "RROTOR_INFERENCE_DAILY_TOKENS", None),
+        inference_person_daily=count(env, "RROTOR_INFERENCE_PERSON_DAILY_TOKENS", None),
+        inference_run=count(env, "RROTOR_INFERENCE_RUN_TOKENS", None),
         trigger_concurrency=count(env, "RROTOR_TRIGGER_CONCURRENCY", 4),
         trigger_queue=count(env, "RROTOR_TRIGGER_QUEUE", 10000),
         duck_max=int(amount(env, "RROTOR_DUCK_MAX", SIZES, 10 << 30, "10g or 512m")),

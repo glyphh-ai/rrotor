@@ -206,9 +206,10 @@ def test_an_agent_is_run_by_a_program_unless_the_owner_opens_sessions_to_callers
 
 
 def test_the_changes_that_wait_for_the_admin_and_the_admins_keys_are_read():
-    assert (config.load(SELF).review, config.load(SELF).admin_keys_sha256) == ((), ())
+    assert (config.load(SELF).review, config.load(SELF).admin_keys_sha256) == (("dependencies",), ())
     assert config.load(SELF | {"RROTOR_REVIEW": "off"}).review == ()
-    assert config.load(SELF | {"RROTOR_REVIEW": "ALL"}).review == ("create", "update", "remove")
+    assert config.load(SELF | {"RROTOR_REVIEW": "ALL"}).review == ("create", "update", "remove", "dependencies")
+    assert config.load(SELF | {"RROTOR_PUBLIC_CALLS_PER_MINUTE": "5"}).public_calls == 5
     assert config.load(SELF | {"RROTOR_REVIEW": "create, remove,create"}).review == ("create", "remove")
     keys = config.load(SELF | {"RROTOR_ADMIN_KEYS_SHA256": f"{'A' * 64}, {'b' * 64}"}).admin_keys_sha256
     assert keys == ("a" * 64, "b" * 64)
@@ -334,8 +335,12 @@ def test_calls_and_triggers_are_bounded_as_the_operator_says():
         "RROTOR_CALL_SECONDS": "60",
         "RROTOR_TRIGGER_CONCURRENCY": "1",
         "RROTOR_TRIGGER_QUEUE": "10",
+        "RROTOR_INFERENCE_DAILY_TOKENS": "1000000",
+        "RROTOR_INFERENCE_RUN_TOKENS": "50000",
     }
+    assert (c.inference_daily, c.inference_person_daily, c.inference_run) == (None, None, None)  # no budget
     c = config.load(SELF | given)
+    assert (c.inference_daily, c.inference_person_daily, c.inference_run) == (1000000, None, 50000)
     assert (c.unattended_clearance, c.call_depth, c.call_runs, c.call_seconds) == (0.4, 2, 5, 60)
     assert (c.trigger_concurrency, c.trigger_queue) == (1, 10)
     for bad in ("half", "1.5", "-0.1"):

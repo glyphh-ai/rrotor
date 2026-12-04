@@ -1,0 +1,37 @@
+"""ctx.history: the runs of every program on this rrotor, read (`"history": "read"`; docs/concepts/runs.md,
+history). What ran and how it ended, never what a run was given, answered or kept."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from rrotor.errors import HistoryError
+
+Ask = Callable[[dict[str, Any]], dict[str, Any]]
+
+
+class History:
+    def __init__(self, ask: Ask) -> None:
+        self._ask = ask
+
+    def _asked(self, op: str, **given: Any) -> dict[str, Any]:
+        answer = self._ask({"history": {"op": op, **given}})
+        data = answer.get("data")
+        if answer.get("status") == "done" and isinstance(data, dict):
+            return data
+        failed: dict[str, Any] = data if isinstance(data, dict) else {}
+        raise HistoryError(str(failed.get("reason") or "History refused."), str(failed.get("code") or "E_HISTORY"))
+
+    def runs(self, program: str | None = None, function: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        """The newest runs first, of every program (or the one named, and its function), `limit` at most (500):
+        each `{id, program, function, version, status, caller, created_at, seconds, by}`, `caller` its kind alone
+        (`claude`, `schedule`, `trigger`, `program`, ...), `by` the run that called or triggered it."""
+        rows: list[dict[str, Any]] = self._asked("runs", program=program, function=function, limit=limit)["runs"]
+        return rows
+
+    def counts(self, since: str | None = None) -> dict[str, Any]:
+        """Each program's functions' runs by status, started at `since` (an ISO time) or later, and the calls between
+        them: `{programs: {program: {function: {done, failed, ...}}}, calls: [{from, to, via, runs}]}`, `from` and
+        `to` each `<program>.<function>`, `via` the kind of the child's caller (`program`: a call; `trigger`)."""
+        return self._asked("counts", since=since)

@@ -102,6 +102,25 @@ its body.
 - **Seen:** audit events `trigger.hook` (a refused hook too, with its code), `trigger.retry`, `trigger.dead` and
   `trigger.replay`. A triggered run's `run.call` carries `by`, the run that caused it.
 
+## History
+
+A program whose manifest says `"history": "read"` reads the runs of every program on the rrotor
+(`rrotord/history.py`): what ran and how it ended, never what a run was given, answered or kept (its inputs, its
+Result, its state). A watchdog, a report, a program that tunes its own schedule.
+
+- **`ctx.history.runs(program=None, function=None, limit=50)`**: the newest runs first (500 at most), each `{id,
+  program, function, version, status, caller, created_at, seconds, by}`; `caller` is its kind alone (`claude`,
+  `schedule`, `trigger`, `program`, ...), never who, and `by` the run that called or triggered it.
+- **`ctx.history.counts(since=None)`**: each program's functions' runs by status, started at `since` (an ISO time)
+  or later, `{programs: {program: {function: {done, failed, ...}}}, calls: [{from, to, via, runs}]}`: the calls
+  between them counted from each run's `by`, `via` the kind of the child's caller (`program` for a call, `trigger`).
+  Where inference is metered ([inference](inference.md)), each function's `inference_tokens` too.
+
+A test of a version is never in it (and a test may read it). It reads this node's records, as the rest of the runs'
+routes do. `history` widens what a version reads (its `access`: `history:read`), so a deploy that adds it waits
+where dependencies are reviewed. Without it, `ctx.history` raises `HistoryError` `E_HISTORY_UNDECLARED`; an ask it
+does not take, `E_HISTORY`.
+
 How a program asks (`ctx.ask_approval`, `ctx.needs_input`, `ctx.checkpoint`) is in
 [the SDK reference](../reference/sdk.md); the routes and tools (`POST /v1/runs`, `program_continue`, `GET /v1/approvals`)
 are in [the REST API](../reference/rest-api.md) and [the MCP tools](../reference/mcp-tools.md).

@@ -190,14 +190,14 @@ async def test_each_request_is_a_span_under_the_callers_traceparent(api):
         parent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
         res = await client.get("/v1/runs/nope", headers={**api.auth(), "traceparent": parent})
         assert res.status == 404
-        await client.get("/no/such/route", headers=api.auth())
+        await client.get("/v1/no/such/route", headers=api.auth())
         body = await (await client.get("/v1/health", headers=api.auth())).json()
     finally:
         await client.close()
         await s.drain.stop()
     assert s.drain.collector is not None
     spans = list(s.drain.collector.buffers["traces"].items)
-    assert [x.name for x in spans] == ["GET /v1/runs/{run_id}", "GET /no/such/route", "GET /v1/health"]
+    assert [x.name for x in spans] == ["GET /v1/runs/{run_id}", "GET /v1/no/such/route", "GET /v1/health"]
     assert spans[0].context.trace_id == int("0af7651916cd43dd8448eb211c80319c", 16)
     assert spans[0].attributes["http.response.status_code"] == 404
     assert body["drains"]["traces"]["state"] in ("waiting", "failing") and body["drains"]["logs"] == {"state": "off"}

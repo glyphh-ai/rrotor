@@ -19,6 +19,7 @@ from rrotord.link import protocol as p
 from rrotord.link.handler import LinkHandler
 from rrotord.programs import Programs
 from rrotord.proxy import EgressProxy
+from rrotord.reviews import Reviews
 from rrotord.runner.engine import Runner
 from rrotord.runner.record import Records
 from rrotord.vault import Vault
@@ -298,6 +299,21 @@ async def test_the_catalogues_word_on_an_app_is_kept_and_an_approved_version_act
     env.handler.catalogue = None
     await env.handler.on_app(p.App(type="app", program="board", version=2, state="approved"))
     assert env.programs.active("board").version == 1  # no catalogue here: ignored
+
+
+async def test_the_catalogue_never_activates_a_program_a_revoked_app_or_a_version_waiting_here(env, tmp_path):
+    env.handler.catalogue, env.handler.reviews = Catalogue(tmp_path / "data"), Reviews(tmp_path / "data")
+    install(env.programs, manifest("plain"), "", sha="1" * 40, version=1)
+    install(env.programs, manifest("plain"), "", sha="2" * 40, version=2)
+    await env.handler.on_app(p.App(type="app", program="plain", version=1, state="approved"))
+    assert env.programs.active("plain").version == 2  # not an app: the catalogue has no say over it
+    app_versions(env, 2)
+    env.handler.reviews.ask("update", "board", "u1", version=1, commit_sha="1" * 40)
+    await env.handler.on_app(p.App(type="app", program="board", version=1, state="approved"))
+    assert env.programs.active("board").version == 2  # it waits for the admin here
+    env.handler.reviews.revoke("board", "local", None)
+    await env.handler.on_app(p.App(type="app", program="board", version=1, state="approved"))
+    assert env.programs.active("board").version == 2  # revoked here
 
 
 async def test_a_welcome_carries_the_catalogues_whole_word_and_the_reviewers(env, tmp_path):

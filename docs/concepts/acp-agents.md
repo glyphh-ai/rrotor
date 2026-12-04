@@ -68,11 +68,13 @@ agent is something its logic uses, as it uses a CLI's command.
   `agent.prompt(text, files=None)`: the first opens the session (with `files`, into its working folder) and each
   answers an `AgentTurn` (`reply`, `tools`, `stop_reason`); `agent.end()` closes it and answers the files the agent
   made or changed. rrotor closes one a program left open when its run ends. The session is a run of that CLI, by
-  the program as its caller (`program:<name>`, `by` the program's run in the audit log), in the HOME of the person
-  the program's run is for; a program prompts only a session its own run opened (`E_AGENT_SESSION`). Each turn runs
-  once per run: a resumed run reads what the agent answered (a checkpoint) and goes on with the same session.
-  A tool the agent asks permission for is answered by `approve` (declined unless the program said `True`), never
-  left waiting: a program that wants the person's word asks for it itself (`ctx.ask_approval`) first. A failed
+  the program as its caller (`program:<name>`, `by` the program's run in the audit log), in a HOME of the program's
+  own (never a person's: [CLIs](clis.md)), with no secret in its env but the CLI's `keys`, set by the proxy; a
+  program prompts only a session its own run opened (`E_AGENT_SESSION`). Each turn runs once per run: a resumed run
+  reads what the agent answered (a checkpoint) and goes on with the same session. A tool the agent asks permission
+  for is approved only when the program said `approve=True` **and** the tool only reads, searches or thinks (ACP's
+  tool kinds `read`, `search`, `think`); editing, running a command, fetching and anything else are declined, never
+  left waiting, so text the agent reads cannot turn into a command it runs. A failed
   turn raises `CliError` with its code. In a program's tests, `FakeCli(agent=…)` answers the prompts.
 - **A caller opens no session itself by default.** `RROTOR_AGENT_SESSIONS=on` lets one: `POST /v1/clis/{name}/agent`
   and MCP `agent_start`, `agent_prompt`, `agent_stop` (below); off, they answer 403 `E_AGENT_SESSIONS`.
