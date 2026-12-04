@@ -28,11 +28,14 @@ from pathlib import Path
 from typing import Any
 
 from rrotord.config import REVIEWED, Config
-from rrotord.errors import Conflict, NotFound
+from rrotord.errors import Conflict, Forbidden, NotFound, RrotorError
 from rrotord.programs import Version
+from rrotord.runner.record import owner_of
 from rrotord.store import read_json, write_json
 
 KEPT = 500  # decided requests kept, the newest
+WAITING_MAX = 10  # requests one contributor may have waiting at once
+EXPIRES = dt.timedelta(days=30)  # a request nobody decided in this long expires
 ADMIN = "admin"
 LOCK = "requirements.lock"
 PINNED = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?\s*==\s*([^\s;\\]+)")
@@ -49,23 +52,65 @@ def packages(src: Path) -> dict[str, str]:
 
 
 def brought_in(version: Version) -> dict[str, Any]:
-    """What a version brings in from outside: its pinned packages, the hosts its sandbox reaches, the CLIs it runs,
-    a CLI's own install, and a page's libraries."""
-    m = version.manifest
+    """What a version brings in from outside, and what it may reach and do: its pinned packages, the hosts its
+    sandbox reaches, the CLIs it runs, a CLI's own install, a page's libraries; the secrets it reads, its connections
+    and their tools, the other programs' functions it calls, what of the rrotor's own it reads and writes (graph, Ada,
+    DuckDB, its data, the machine's folders, databases, parts), its triggers (hooks too) and schedules, the steps that
+    wait for a person's approval, its limits, and a page's say over who opens it and which streams it follows."""
+    m, app = version.manifest, version.manifest.app
+    levels = {"read": ["read"], "write": ["read", "write"]}
+    ada = m.ada if isinstance(m.ada, str) or m.ada is None else m.ada.access
+    given = (("graph", m.graph), ("ada", ada), ("duck", m.duck))
+    reach = [f"{part}:{level}" for part, held in given if held is not None for level in levels[held]]
+    reach += [name for name, held in (("data", m.data), ("folders", m.folders)) if held]
+    reach += [f"database:{d}" for d in m.databases] + [f"part:{n}" for n in m.needs]
+    functions, links = m.functions.items(), m.connections.items()
     return {
         "packages": packages(version.src),
         "hosts": sorted(m.egress()),
         "clis": sorted(m.clis),
         "install": m.cli.install.model_dump(mode="json") if m.cli is not None else None,
-        "libraries": sorted(m.app.libraries) if m.app is not None else [],
+        "libraries": sorted(app.libraries) if app is not None else [],
+        "secrets": sorted(set(m.secrets) | set(m.connection_secrets())),
+        "connections": sorted(f"{n}:{c.mcp or c.app or c.kind}" for n, c in links),
+        "tools": sorted(f"{n}.{t}" for n, c in links for t in c.tools),
+        "calls": sorted({c for _, f in functions for c in f.calls}),
+        "access": sorted(reach),
+        "triggers": sorted(f"{n}:{t.model_dump_json(exclude_none=True)}" for n, f in functions for t in f.on),
+        "schedules": sorted(f"{s.function}@{s.cron} {s.tz}" for s in m.schedules),
+        "streams": sorted(app.streams) if app is not None else [],
+        "public": sorted(["page", *app.public_functions]) if app is not None and app.public else [],
+        "approvals": sorted(f"{n}.{a}" for n, f in functions for a in f.approvals),
+        "limits": m.limits.model_dump(mode="json"),
+        "roles": sorted(app.roles) if app is not None else None,
     }
 
 
+# what a version may reach and do, each a list: an entry it adds widens it
+WIDENS = (
+    "hosts",
+    "clis",
+    "libraries",
+    "secrets",
+    "connections",
+    "tools",
+    "calls",
+    "access",
+    "triggers",
+    "schedules",
+    "streams",
+    "public",
+)
+NOTHING: dict[str, Any] = {k: [] for k in WIDENS} | {"packages": {}, "install": None, "approvals": [], "limits": {}}
+
+
 def dependencies(before: Version | None, after: Version) -> dict[str, Any]:
-    """What a deploy changes of what the program brings in (`brought_in`), against the version active before it
-    (none: everything it brings is new): each list's `added` and `removed`, each package `added`, `removed` or
-    `changed` (from, to), a CLI's install `changed`. Empty: nothing new comes in, and nothing waits for it."""
-    old = brought_in(before) if before is not None else {"packages": {}, "hosts": [], "clis": [], "install": None}
+    """What a deploy widens of what the program brings in and may do (`brought_in`), against the version active
+    before it (none: everything is new): each list's entries `added`; each package `added`, `removed` or `changed`
+    (from, to); a CLI's install `changed`; the approvals it no longer waits for (`approvals_removed`); a limit raised
+    (`limits`, from, to); an app's `roles` changed (fewer may open it to more people). Empty: nothing widens, and
+    nothing waits for it: what is only taken away widens nothing."""
+    old = brought_in(before) if before is not None else NOTHING
     new, out = brought_in(after), dict[str, Any]()
     was, now = old["packages"], new["packages"]
     pkgs = {
@@ -75,12 +120,21 @@ def dependencies(before: Version | None, after: Version) -> dict[str, Any]:
     }
     if any(pkgs.values()):
         out["packages"] = {k: v for k, v in pkgs.items() if v}
-    for key in ("hosts", "clis", "libraries"):
-        added = sorted(set(new[key]) - set(old.get(key, [])))
-        if added:  # what is only taken away brings nothing in
+    for key in WIDENS:
+        added = sorted(set(new[key]) - set(old[key]))
+        if added:
             out[key] = added
     if new["install"] is not None and new["install"] != old["install"]:
         out["install"] = new["install"]
+    dropped = sorted(set(old["approvals"]) - set(new["approvals"]))
+    if dropped:
+        out["approvals_removed"] = dropped
+    limits = old["limits"]
+    raised = {k: [limits[k], v] for k, v in new["limits"].items() if k in limits and v > limits[k]}
+    if raised:
+        out["limits"] = raised
+    if before is not None and new["roles"] != old["roles"]:
+        out["roles"] = {"from": old["roles"], "to": new["roles"]}
     return out
 
 
@@ -97,9 +151,7 @@ def is_admin(actor: dict[str, Any], config: Config) -> bool:
 def who(actor: dict[str, Any]) -> str:
     """The caller as a request names them: a sign-in's subject, a runtime key by the start of its hash, else the
     actor's type (`local`, `rrotor`)."""
-    if actor.get("type") == "key":
-        return f"key:{str(actor.get('key_sha256') or '')[:12]}"
-    return str(actor.get("sub") or actor.get("type") or "unknown")
+    return owner_of(actor)
 
 
 class Reviews:
@@ -109,15 +161,65 @@ class Reviews:
         kept = read_json(self.path) or {}
         self.requests: dict[str, dict[str, Any]] = dict(kept.get("requests") or {})
         self.revoked: dict[str, dict[str, Any]] = dict(kept.get("revoked") or {})
+        # each program's owner: who first placed it, the only contributor who may change it (the admin may, always)
+        self.owners: dict[str, str] = dict(kept.get("owners") or {})
+        # the contributors the admin blocked: nothing of theirs is placed or asked for again
+        self.blocked: dict[str, dict[str, Any]] = dict(kept.get("blocked") or {})
 
     def _save(self) -> None:
         decided = [k for k, r in self.requests.items() if r["state"] != "pending"]
         for old in decided[:-KEPT]:
             del self.requests[old]
-        write_json(self.path, {"requests": self.requests, "revoked": self.revoked})
+        kept = {"requests": self.requests, "revoked": self.revoked, "owners": self.owners, "blocked": self.blocked}
+        write_json(self.path, kept)
 
     def _stamp(self) -> str:
         return self._now().isoformat(timespec="seconds")
+
+    def admit(self, by: str) -> None:
+        """A contributor who may propose a change now: never a blocked one (`E_BLOCKED`), nor one with WAITING_MAX
+        requests waiting already (`E_REVIEW_QUEUE`, 429). A request nobody decided in EXPIRES expires first."""
+        if by in self.blocked:
+            raise Forbidden("This rrotor's admin has blocked you from proposing changes.", code="E_BLOCKED")
+        stale = (self._now() - EXPIRES).isoformat(timespec="seconds")
+        old = [r for r in self.pending() if r["at"] < stale]
+        for held in old:
+            held.update(state="expired", decided_by="rrotor", decided_at=self._stamp(), note="Nobody decided it.")
+        if old:
+            self._save()
+        if sum(r["by"] == by for r in self.pending()) >= WAITING_MAX:
+            raise RrotorError(
+                f"You have {WAITING_MAX} changes waiting for the admin already: wait for a decision.",
+                code="E_REVIEW_QUEUE",
+                status=429,
+            )
+
+    def claim(self, program: str, by: str, new: bool) -> bool:
+        """A contributor's change to a program: theirs when the program is `new` (they own it from now) or already
+        theirs (False); else another's, the admin's or a contributor's (True): a change that always waits."""
+        owner = self.owners.get(program)
+        if owner is None and new:
+            self.owners[program] = by
+            self._save()
+            return False
+        return owner != by
+
+    def block(self, who_: str, by: str, note: str | None = None) -> dict[str, Any]:
+        """A contributor blocked by the admin: what they have waiting is rejected with it."""
+        for held in self.pending():
+            if held["by"] == who_:
+                held.update(
+                    state="rejected", decided_by=by, decided_at=self._stamp(), note="Its contributor is blocked."
+                )
+        self.blocked[who_] = {"by": by, "at": self._stamp(), "note": note}
+        self._save()
+        return self.blocked[who_]
+
+    def unblock(self, who_: str) -> bool:
+        was = self.blocked.pop(who_, None)
+        if was is not None:
+            self._save()
+        return was is not None
 
     def ask(self, op: str, program: str, by: str, **detail: Any) -> dict[str, Any]:
         """A change that waits for the admin: its request, pending. The same change asked again (the same commit
@@ -127,6 +229,7 @@ class Reviews:
         for held in self.pending(program):
             if {k: held.get(k) for k in asked} == asked:
                 return held
+        self.admit(by)
         made = {"id": uuid.uuid4().hex[:12], **asked, "by": by, "at": self._stamp(), "state": "pending"}
         self.requests[made["id"]] = made
         self._save()
@@ -180,7 +283,8 @@ class Reviews:
         for held in waiting:
             held.update(state="withdrawn", decided_by=by, decided_at=self._stamp(), note="The program was removed.")
         was = self.revoked.pop(program, None)
-        if waiting or was is not None:
+        owned = self.owners.pop(program, None)
+        if waiting or was is not None or owned is not None:
             self._save()
 
     def state(self, program: str, active: bool) -> str:

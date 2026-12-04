@@ -48,6 +48,8 @@ class Run:
     # the chain it is part of (docs/concepts/runs.md, calls): {id, depth, path, started}; None: it starts its own
     chain: dict[str, Any] | None = None
     by: str | None = None  # the run that called it (ctx.call) or whose event triggered it; None: a caller's
+    # who asked for it (owner_of): only they, or the admin, read it, answer it or cancel it
+    owner: str | None = None
 
     @property
     def final(self) -> bool:
@@ -69,6 +71,14 @@ class Run:
             "seconds": round(self.seconds, 3),
             "result": self.result,
         }
+
+
+def owner_of(actor: dict[str, Any]) -> str:
+    """Who a caller is, as a run's owner and a review request name them: a sign-in's subject, a runtime key by the
+    start of its hash, else the actor's type (`local`, `rrotor`, `public`)."""
+    if actor.get("type") == "key":
+        return f"key:{str(actor.get('key_sha256') or '')[:12]}"
+    return str(actor.get("sub") or actor.get("type") or "unknown")
 
 
 def new_id(node: str | None = None) -> str:

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import re
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
-from rrotord import apps
+from rrotord import apps, passes
 from rrotord.access import Access, digest
 from rrotord.api import forward, ops
 from rrotord.api.app import make
@@ -43,6 +44,24 @@ def ask(ctx, inputs):
 """
 SELF_HOST = "rrotor.acme.com"
 SERVER = "https://glyphh.example.com"
+
+
+SHIM = re.compile(r'<meta name="referrer" content="no-referrer"><script>\(\(\)=>\{const P=.*?</script>', re.S)
+
+
+def bare(text: str) -> str:
+    """A page as its app made it: without the script rrotor puts at its top (rrotord/passes.py)."""
+    return SHIM.sub("", text, count=1)
+
+
+async def text_of(res: Any) -> str:
+    return bare(await res.text())
+
+
+def under(res: Any) -> str:
+    """The path a page was answered at, under its pass: where its calls, answers and stream are."""
+    path = str(res.url.path)
+    return path if path.endswith("/") else path.rsplit("/", 1)[0] + "/"
 
 
 def publish_body(**over: Any) -> dict[str, Any]:
@@ -101,10 +120,15 @@ async def test_an_app_is_published_listed_and_served_on_a_local_rrotor(local: Ap
         }
     ]
     res = await local.client.get("/apps/board/")  # no token: the person's own machine's browser
-    assert res.status == 200 and res.content_type == "text/html" and await res.text() == PAGE
+    assert res.status == 200 and res.content_type == "text/html" and await text_of(res) == PAGE
     assert (
         res.headers["Cache-Control"] == "no-store" and "cdnjs.cloudflare.com" in res.headers["Content-Security-Policy"]
     )
+    # opened through its door, under a pass: sandboxed, its own origin, its answers readable by it alone
+    assert under(res).startswith("/apps/board/@") and res.history[0].status == 302
+    assert res.headers["Content-Security-Policy"].endswith(passes.SANDBOX)
+    assert (res.headers["Access-Control-Allow-Origin"], res.headers["Referrer-Policy"]) == ("null", "no-referrer")
+    assert (await res.text()).startswith('<meta name="referrer" content="no-referrer"><script>')
     res = await local.client.get("/apps/board/a/b.css")
     assert (res.status, res.content_type, await res.text()) == (200, "text/css", "p{}")
     for path in ("/apps/board/nope.css", "/apps/board/glyphh.json", "/apps/other/", "/apps/board/a/"):
@@ -292,11 +316,11 @@ async def test_a_new_version_of_an_approved_app_waits_for_its_review(local: Api)
     catalogue(local).set_one("board", 1, "approved", [])
     status, two = await send(local, "POST", "/v1/apps", json=publish_body(files={"index.html": "<p>two</p>"}))
     assert (status, two["version"], two["active"], two["state"]) == (201, 2, False, "draft")
-    assert await (await local.client.get("/apps/board/")).text() == PAGE  # the approved version keeps serving
+    assert await text_of(await local.client.get("/apps/board/")) == PAGE  # the approved version keeps serving
     status, listed = await send(local, "GET", "/v1/apps")
     assert (listed["apps"][0]["version"], listed["apps"][0]["state"]) == (1, "approved")
     assert (await local.client.get("/apps/board/?version=2")).status == 200  # the local browser may look at it
-    assert await (await local.client.get("/apps/board/?version=2")).text() == "<p>two</p>"
+    assert await text_of(await local.client.get("/apps/board/?version=2&x=1")) == "<p>two</p>"
     res = await local.client.get("/apps/board/?version=x")
     assert res.status == 400 and (await res.json())["error"]["code"] == "E_INPUTS"
 
@@ -357,26 +381,38 @@ async def test_the_pages_calls_run_the_apps_functions_as_the_viewer(local: Api):
     assert status == 201, made
     listed = (await send(local, "GET", "/v1/apps"))[1]["apps"][0]
     assert listed["functions"] == ["rows", "ask", "hidden"]
-    res = await local.client.post("/apps/board/call/rows", data=b'{"n": 2}')
+    res = await local.client.post("/apps/board/call/rows", data=b'{"n": 2}')  # no pass: no call
+    assert res.status in (401, 405)
+    at = under(await local.client.get("/apps/board/"))
+    res = await local.client.post(f"{at}call/rows", data=b'{"n": 2}', headers={"Origin": "null"})
     answer = await res.json()
     assert res.status == 200 and (answer["status"], answer["data"]) == ("done", {"rows": [3], "who": "app"}), answer
+    assert res.headers["Access-Control-Allow-Origin"] == "null"
     run = local.services.runner.get(answer["run_id"])
     assert (run.caller, run.origin, run.subject) == ("app", "app", None)
-    res = await local.client.post("/apps/board/call/rows")  # no body: no inputs
+    res = await local.client.options(f"{at}call/rows", headers={"Origin": "null"})  # the page's preflight
+    assert res.status == 204 and "Content-Type" in res.headers["Access-Control-Allow-Headers"]
+    res = await local.client.post(f"{at}call/rows")  # no body: no inputs
     assert (await res.json())["data"]["rows"] == [1]
-    res = await local.client.post("/apps/board/call/ask")
+    res = await local.client.post(f"{at}call/ask")
     waiting = await res.json()
     assert waiting["status"] == "needs_input"
-    res = await local.client.post(f"/apps/board/runs/{waiting['run_id']}/continue", json={"answer": "monday"})
+    res = await local.client.post(f"{at}runs/{waiting['run_id']}/continue", json={"answer": "monday"})
     assert (await res.json())["data"] == "monday"
-    res = await local.client.post("/apps/board/call/nope", data=b"{}")
+    res = await local.client.post(f"{at}call/nope", data=b"{}")
     assert res.status == 403 and (await res.json())["error"]["code"] == "E_APP_FUNCTION"
-    res = await local.client.post("/apps/board/call/rows", data=b"[1]")
+    res = await local.client.post(f"{at}call/rows", data=b"[1]")
     assert res.status == 400
     install(local.services.programs, manifest("plain"), "def start(ctx, inputs):\n    pass\n", sha="e" * 40)
     status, other = await send(local, "POST", "/v1/runs", json={"program": "plain"})
-    res = await local.client.post(f"/apps/board/runs/{other['run_id']}/continue", json={"answer": 1})
+    res = await local.client.post(f"{at}runs/{other['run_id']}/continue", json={"answer": 1})
     assert res.status == 404 and (await res.json())["error"]["code"] == "E_RUN_MISSING"
+    # a pass is good for its app alone, and not once it is forged or expired
+    for bad in (at.replace("/apps/board/", "/apps/plain/"), at[:-3] + "xx/"):
+        res = await local.client.post(f"{bad}call/rows", data=b"{}")
+        assert res.status == 401 and (await res.json())["error"]["code"] == "E_APP_PASS", bad
+    res = await local.client.get(at[:-3] + "xx/", allow_redirects=False)  # a page's GET goes back to the door
+    assert (res.status, res.headers["Location"]) == (302, "/apps/board/")
 
 
 async def test_apps_over_mcp(local: Api):
@@ -498,10 +534,13 @@ async def test_a_browser_signs_in_to_glyphh_and_opens_what_its_roles_and_the_rev
     assert res.status == 409 and res.headers["X-Error"] == "E_APP_UNREVIEWED" and "Sign out" in await res.text()
     catalogue(hosted.api).set_one("board", 1, "approved", [])
     res = await client.get("/apps/board/", headers=cookie)
-    assert res.status == 200 and await res.text() == PAGE
+    assert res.status == 200 and await text_of(res) == PAGE
     assert hosted.vouches.asked == [hosted.signed_in] * 2 or hosted.signed_in in hosted.vouches.asked
-    res = await client.get("/v1/apps", headers=cookie)  # the apps' own API takes the session too
-    assert res.status == 200 and (await res.json())["apps"][0]["state"] == "approved"
+    for method, path in (("GET", "/v1/apps"), ("POST", "/v1/apps"), ("PUT", "/v1/apps/default")):
+        res = await client.request(method, path, headers=cookie, json={})  # no page rides the session into the API
+        assert res.status == 401 and (await res.json())["error"]["code"] == "E_AUTH", path
+    res = await client.post(f"{under(await client.get('/apps/board/', headers=cookie))}call/rows", headers=cookie)
+    assert res.status == 403  # under its pass, a page's call is the viewer's: board names no functions
     res = await client.get("/apps/board/", headers={**cookie, "Origin": "https://evil.example.com"})
     assert res.status == 403 and (await res.json())["error"]["code"] == "E_ORIGIN"
     res = await client.get("/apps/board/", headers={**cookie, "Origin": f"https://{SELF_HOST}"})
@@ -534,7 +573,7 @@ async def test_roles_a_reviewer_and_a_draft(hosted: Hosted):
     assert (await client.get("/apps/board/?version=2", headers=cookie)).status == 403
     hosted.vouches.role, hosted.vouches.groups = "admin", ()
     res = await client.get("/apps/board/?version=2", headers=cookie)
-    assert res.status == 200 and await res.text() == "<p>two</p>"  # a reviewer looks at the draft
+    assert res.status == 200 and await text_of(res) == "<p>two</p>"  # a reviewer looks at the draft
     assert (await client.get("/apps/board/", headers=cookie)).status == 200  # and the approved one
     res = await client.get("/apps/board/?version=9", headers=cookie)
     assert res.status == 404
@@ -559,7 +598,8 @@ async def test_a_pages_call_runs_as_the_viewer(hosted: Hosted):
     await publish_as_person(hosted, functions={"rows": {}}, program=ROWS)
     s = hosted.api.services
     catalogue(hosted.api).set_one("board", 1, "approved", [])
-    res = await hosted.api.client.post("/apps/board/call/rows", headers=hosted.session(), data=b'{"n": 1}')
+    at = under(await hosted.api.client.get("/apps/board/", headers=hosted.session()))
+    res = await hosted.api.client.post(f"{at}call/rows", data=b'{"n": 1}', headers={"Origin": "null"})
     answer = await res.json()
     assert res.status == 200 and answer["data"]["rows"] == [2], answer
     run = s.runner.get(answer["run_id"])
@@ -574,7 +614,9 @@ async def test_with_the_link_off_a_deploy_is_the_approval_and_there_is_no_sign_i
         res = await h.api.client.get("/apps/board/", allow_redirects=False)
         assert res.status == 401  # no sign-in to send the browser to
         res = await h.api.client.get("/apps/board/", headers={"Authorization": f"Bearer {h.signed_in}"})
-        assert res.status == 200 and await res.text() == PAGE  # a bearer sign-in opens it: the manifest's roles decide
+        assert (
+            res.status == 200 and await text_of(res) == PAGE
+        )  # a bearer sign-in opens it: the manifest's roles decide
         h.vouches.groups = ()
         h.api.services.introspect = Vouches(h.signed_in, role="member")  # type: ignore[assignment]
         res = await h.api.client.get("/apps/board/", headers={"Authorization": f"Bearer {h.signed_in}"})

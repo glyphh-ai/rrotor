@@ -90,3 +90,16 @@ def test_what_a_public_app_says_is_checked(app, why):
 
 def test_a_visitor_is_never_the_rrotor_itself():
     assert policy.caller({"type": "public"}).id == "public"
+
+
+def test_what_an_update_drops_raises_or_reopens_is_named_too(tmp_path):
+    programs = Programs(tmp_path)
+    app = {"kind": "app", "app": {"title": "Nous", "roles": ["sales"]}}
+    old = placed(programs, {**manifest("p", functions={"start": {"approvals": ["send"]}}), **app}, "a" * 40)
+    raised = {"functions": {"start": {}}, "limits": {"seconds": 600, "memory_mb": 512}}
+    new = placed(programs, {**manifest("p", **raised), "kind": "app", "app": {"title": "Nous"}}, "b" * 40)
+    assert reviews.dependencies(old, new) == {
+        "approvals_removed": ["start.send"],
+        "limits": {"seconds": [300, 600]},
+        "roles": {"from": ["sales"], "to": []},
+    }

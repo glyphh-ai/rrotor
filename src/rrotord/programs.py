@@ -17,6 +17,7 @@ from rrotord.errors import NotFound
 from rrotord.store import read_json, write_json
 
 BUILTIN = "builtin.json"  # in a built-in CLI's src/: its vendor, title and version
+NUMBERS = "numbers.json"  # beside the programs: the highest version number each program's name has had
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +141,7 @@ class Programs:
             "manifest": manifest.model_dump(mode="json"),
         }
         write_json(root / "version.json", meta)
+        self._numbered(name, version)
         found = self._load(name, root)
         assert found is not None  # noqa: S101  (just written)
         return found
@@ -148,10 +150,19 @@ class Programs:
         meta = read_json(found.root / "version.json")
         meta["version"] = version
         write_json(found.root / "version.json", meta)
+        self._numbered(found.program, version)
         return self.by_sha(found.program, found.commit_sha) or found
 
     def next_number(self, name: str) -> int:
-        return max((v.version for v in self.versions(name)), default=0) + 1
+        """The number a new version of a program takes: above every one it ever had, so none is used twice (an
+        approval given to a number never reaches other code), even after its versions or the program were removed."""
+        last = int((read_json(self.root / NUMBERS) or {}).get(name) or 0)
+        return max(max((v.version for v in self.versions(name)), default=0), last) + 1
+
+    def _numbered(self, name: str, version: int) -> None:
+        numbers = read_json(self.root / NUMBERS) or {}
+        if version > int(numbers.get(name) or 0):
+            write_json(self.root / NUMBERS, {**numbers, name: version})
 
     def activate(self, found: Version) -> None:
         write_json(self.root / found.program / "active.json", {"commit_sha": found.commit_sha})

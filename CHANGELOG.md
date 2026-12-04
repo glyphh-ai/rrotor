@@ -24,8 +24,60 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 - **Dependencies wait for the admin** ([reviews](docs/concepts/reviews.md#dependencies)): a deploy that brings in a
   new or changed package, host, CLI, CLI install or page library waits, its request naming what comes in.
 
+### Security
+
+- **A CLI's vendor key never enters its sandbox** ([CLIs](docs/concepts/clis.md)): `cli.keys` has the egress proxy set
+  the key on plain-HTTP requests to that exact host, sent on over HTTPS, the client's own credentials dropped; the CLI
+  holds a stand-in. The built-in Claude Code, Codex and Gemini take `ANTHROPIC_API_KEY`, `CODEX_API_KEY` and
+  `GEMINI_API_KEY` this way, so no prompt, hook or `printenv` can print them.
+- **`cli.deny`**: patterns over each argument alone refuse a call (`E_CLI_DENIED`), so `* -p *` can no longer carry
+  `--settings`, `--dangerously-skip-permissions`, `--mcp-config` and the like; the built-in vendors' CLIs deny theirs.
+- **A program's CLI runs in a HOME of the program's own** (`program_homes/<program>`), never a person's nor the
+  CLI's shared one, with no secret of the CLI's in its env; a program's agent may approve only a tool that reads,
+  searches or thinks.
+- **A sign-in is `cli_login`'s alone**: `cli_run` with a sign-in's arguments is an ordinary command.
+- **Limits per run**: 2048 processes of rrotord's user (`--nproc`), `/tmp` sized to half the run's memory, 2000 log
+  lines, 1000 events, 1000 checkpoints and 8 MB sent at most; 64 workers on a node at once, one more `E_BUSY`.
+- **What a version holds is checked before it is read**: no link, `.gitmodules`, `.gitattributes`, `.lfsconfig` or
+  Git LFS pointer (`E_DEPLOY`); 5,000 files and 200 MB at most (`E_DEPLOY_TOO_BIG`); an app's file names stay
+  inside the version.
+- **`requirements.lock` is pins and hashes alone** (`E_DEPS` naming the line otherwise: no index, link, include, URL
+  or path), installed with `uv --no-config` from PyPI alone; a failure no longer echoes uv's output or this machine's
+  paths.
+- **Every proposal screened** ([reviews](docs/concepts/reviews.md#screening)): `review_guard`, a built-in program,
+  reads each contributor's change in the sandbox with patterns, never a model (injections addressed to a reviewer,
+  hidden characters, code that reaches for rrotor, unhashed or outside packages, unpinned scripts); a high finding
+  holds the change for the admin, and the request carries the findings.
+- **Rules over proposals** ([reviews](docs/concepts/reviews.md#rules-over-proposals)): the admin's Z3 ruleset
+  `_proposals` refuses a contributor's change before it reaches the queue (`E_RULES_PROPOSAL`), over what it widens,
+  whose program it is and its screening.
+- **Proposals, not power** ([reviews](docs/concepts/reviews.md#whose-a-program-is)): a program is its first
+  deployer's; another's change to it, an update of a program with secrets, or anything that widens what a program
+  may reach (secrets, connections, calls, triggers, access, a public page, approvals removed, limits raised) waits;
+  a built-in is refused (`E_OWNER`). Making an earlier version active again is the admin's (`E_ADMIN`), a version
+  number is never used twice, and a contributor calls only the active version (`E_VERSION_UNREVIEWED`).
+- **Contributors refused** ([reviews](docs/concepts/reviews.md#contributors-the-admin-refuses)): reject with
+  `block`, or `PUT /v1/contributors/{who}/block` (MCP `contributor_block`); a blocked contributor is refused
+  `E_BLOCKED`. At most 10 requests wait per contributor (`E_REVIEW_QUEUE`), and a request expires after 30 days.
+- **Secrets, rules and schedules are the admin's**: `secret_set`, `secret_delete`, `rules_set`, `rules_remove` and
+  `schedule_pause` answer `E_ADMIN` to anyone else; the rulesets the admin wrote are never a program's to write or
+  delete (`E_GRAPH_RESERVED`), while a program keeps rulesets of its own for `ctx.graph.reason`.
+- **A run is its caller's**: only who started a run, or the admin, reads it, answers it or cancels it
+  (`E_RUN_MISSING` to anyone else), and `approvals` lists a contributor's own.
+- **App pages ride no session** ([apps](docs/concepts/apps.md)): a page opens under a signed pass
+  (`/apps/<name>/@<pass>/`), served with CSP `sandbox` so it has an origin of its own; the API never takes the
+  session cookie. Public streams are held to 4 per address, and an IPv6 address is counted by its /64.
+- **The catalogue activates no pending or revoked version**, and only an app's.
+
 ### Migration
 
+- A lock with a requirement by URL or path (`name @ …`), or any pip option, is refused: pin from PyPI
+  (`name==version --hash=sha256:…`). A program that ran a CLI as its caller's sign-in (`ctx.cli`, `ctx.agent`) runs it
+  in its own HOME now: set the vendor's key on the CLI (`secret_set claude ANTHROPIC_API_KEY`) for programs to use it.
+  `ctx.agent(approve=True)` approves only reading tools. `cli_run` no longer starts a sign-in: use `cli_login`.
+- On a rrotor with callers who are not its admin: their secret, rules and schedule changes are refused; set them as the
+  admin. A page that kept `localStorage` or cookies has none under its pass (an origin of its own each time); keep
+  state in a program. A link to `/apps/<name>/` still works: it is the door to the page.
 - `RROTOR_REVIEW` now defaults to `dependencies`, not `off`: on a rrotor shared with callers who are not its admin, a
   deploy of theirs that brings in something new waits for the admin. The admin's own deploys never wait. Set
   `RROTOR_REVIEW=off` for the old behaviour.

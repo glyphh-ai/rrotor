@@ -13,6 +13,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -35,6 +36,7 @@ class Tools:
     python: str = "/usr/bin/python3.13"
     github: str = "https://github.com"
     git_env: Mapping[str, str] | None = None  # extra git config, for tests (file:// transport)
+    index: tuple[str, ...] = clis.INDEX  # where a requirements.lock installs from (tests: a folder of wheels)
 
 
 BUILTIN_SKIPPED = frozenset({"glyphh.json", "vendor.json", "tests", "__pycache__"})  # not a built-in program's code
@@ -55,6 +57,40 @@ def builtin_files(folder: Path) -> list[tuple[str, bytes]]:
     return out
 
 
+TREE_MAX, TREE_FILES = 200 * 1024 * 1024, 5000  # what a version's tree may hold: bytes and files
+# what git or a tool would act on, beyond plain files: another repo inside, filters and attributes, LFS's settings
+TREE_REFUSED = frozenset({".gitmodules", ".gitattributes", ".lfsconfig"})
+LFS_POINTER = b"version https://git-lfs.github.com/spec/"
+
+
+def check_tree(src: Path) -> None:
+    """A version's files, checked out or written, before anything reads them: plain files and folders alone (no
+    link, which could point outside the tree; no .gitmodules, .gitattributes or .lfsconfig; no Git LFS pointer,
+    whose content is elsewhere), refused E_DEPLOY; at most TREE_FILES files and TREE_MAX bytes, E_DEPLOY_TOO_BIG."""
+    size = count = 0
+    for root, folders, files in os.walk(src, followlinks=False):
+        here = Path(root)
+        if here == src and ".git" in folders:
+            folders.remove(".git")  # git's own, removed before the version is placed
+        for name in folders + files:
+            path = here / name
+            rel = path.relative_to(src).as_posix()
+            mode = path.lstat().st_mode
+            if stat.S_ISLNK(mode) or not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
+                raise DeployError(f"{rel} is a link or a special file: a version holds plain files.", code="E_DEPLOY")
+            if name in TREE_REFUSED:
+                raise DeployError(f"{rel}: a version holds no {name}.", code="E_DEPLOY")
+            if stat.S_ISREG(mode):
+                count, size = count + 1, size + path.lstat().st_size
+                with path.open("rb") as handle:
+                    if handle.read(len(LFS_POINTER)) == LFS_POINTER:
+                        raise DeployError(f"{rel} is a Git LFS pointer: commit the file itself.", code="E_DEPLOY")
+        if count > TREE_FILES or size > TREE_MAX:
+            raise DeployError(
+                f"A version holds at most {TREE_FILES} files and {TREE_MAX >> 20} MB.", code="E_DEPLOY_TOO_BIG"
+            )
+
+
 def check_sha(commit: str) -> str:
     if not SHA.match(commit):
         raise BadRequest("A commit is its full 40-character SHA.", code="E_COMMIT")
@@ -66,7 +102,7 @@ class Deployer:
         self, programs: Programs, scratch: Path, tools: Tools | None = None, fetch: clis.Fetch | None = None
     ) -> None:
         self.programs, self.scratch, self.tools = programs, scratch, tools or Tools()
-        self.installer = clis.Installer(fetch, uv=self.tools.uv, python=self.tools.python)
+        self.installer = clis.Installer(fetch, uv=self.tools.uv, python=self.tools.python, index=self.tools.index)
 
     def _git_env(self, home: Path, token: str | None = None) -> dict[str, str]:
         env = {
@@ -127,9 +163,13 @@ class Deployer:
             src = work / "src"
             src.mkdir()
             for name, data in files.items():
+                parts = Path(name).parts
+                if not parts or Path(name).is_absolute() or ".." in parts or ".git" in parts:
+                    raise DeployError(f"{name!r} is not a path inside the version.", code="E_DEPLOY")
                 target = src / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)
+            check_tree(src)
             await self._git(env, "init", "-q", str(src))
             await self._git(env, "add", "-A", cwd=src)
             await self._git(env, "commit", "-q", "-m", "published", cwd=src)
@@ -243,6 +283,7 @@ class Deployer:
         head = await self._git(env, "rev-parse", "HEAD", cwd=src)
         if head != commit:
             raise DeployError(f"The commit fetched is {head[:12]}, not {commit[:12]}.", code="E_SHA")
+        check_tree(src)
         found = manifests.read(src)
         existing = self.programs.by_sha(found.name, commit)
         if existing is not None:
@@ -285,10 +326,13 @@ class Deployer:
         locked = root / "src" / "requirements.lock"
         if not lock or not locked.is_file():
             return
+        clis.check_lock(locked)
         argv = [
             self.tools.uv,
             "pip",
             "install",
+            "--no-config",
+            *self.tools.index,
             "--python",
             str(venv / "bin" / "python"),
             "--require-hashes",
@@ -302,7 +346,8 @@ class Deployer:
             argv, env={"PATH": os.environ.get("PATH", ""), "HOME": str(root), "UV_NO_CACHE": "1"}, timeout=600
         )
         if done.code != 0:
-            raise DeployError(f"requirements.lock could not be installed: {done.why()}", code="E_DEPS")
+            why = clis.lock_failed(done.why(), locked)
+            raise DeployError(f"requirements.lock could not be installed: {why}", code="E_DEPS")
 
     def _seed(self, name: str, seed: Path) -> None:
         """A version's files/ seed its folder on the program's first deploy; never over what is there."""
@@ -310,6 +355,8 @@ class Deployer:
         if folder.exists():
             return
         if seed.is_dir():
-            shutil.copytree(seed, folder)
+            shutil.copytree(
+                seed, folder, symlinks=True
+            )  # a link copied as one, never followed (check_tree lets none in)
         else:
             folder.mkdir(parents=True)

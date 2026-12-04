@@ -277,3 +277,135 @@ async def test_a_client_that_never_says_hello_closes_the_upstream_too(short_dir,
     assert closed.is_set() and records == []
     writer.close()
     await egress.close("run1")
+
+
+class Vendor:
+    """A vendor's HTTPS host, as the proxy's `secure` connector reaches it: keeps the request it is sent whole, then
+    answers one response and closes."""
+
+    def __init__(self) -> None:
+        self.got = b""
+        self.asked: tuple[str, str] | None = None
+        self.server: asyncio.Server | None = None
+
+    async def start(self) -> Vendor:
+        self.server = await asyncio.start_server(self._serve, "127.0.0.1", 0)
+        return self
+
+    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        head = await reader.readuntil(b"\r\n\r\n")
+        sizes = [int(line.split(b":")[1]) for line in head.split(b"\r\n") if line.lower().startswith(b"content-length")]
+        self.got = head + await reader.readexactly(sizes[0])
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: hi\n\n")
+        await writer.drain()
+        writer.close()
+
+    async def secure(self, address: str, host: str) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        assert self.server is not None
+        self.asked = (address, host)
+        return await asyncio.open_connection("127.0.0.1", self.server.sockets[0].getsockname()[1])
+
+
+KEYED = {"api.vendor.com": ("x-api-key", "sk-real-key-123")}
+
+
+async def keyed_proxy(short_dir: Path, secure: Any, addresses: Any = ["93.184.216.34"], keyed: Any = KEYED):  # noqa: B006
+    records: list[dict[str, Any]] = []
+    egress = EgressProxy(short_dir / "proxy", resolver(addresses), secure=secure)
+    path = await egress.open("run1", frozenset(), records.append, keyed)
+    return egress, path, records
+
+
+async def exchange(path: Path, request: bytes) -> bytes:
+    reader, writer = await asyncio.open_unix_connection(str(path))
+    writer.write(request)
+    await writer.drain()
+    got = await reader.read()
+    writer.close()
+    return got
+
+
+@pytest.fixture
+async def vendor():
+    v = await Vendor().start()
+    yield v
+    assert v.server is not None
+    v.server.close()
+
+
+async def test_a_keyed_hosts_request_goes_on_over_https_with_the_key_and_no_credential_of_the_clients(
+    short_dir, vendor
+):
+    egress, path, records = await keyed_proxy(short_dir, vendor.secure)
+    body = b'{"model": "m"}'
+    request = (
+        b"POST http://api.vendor.com/v1/messages?beta=true HTTP/1.1\r\nHost: api.vendor.com\r\n"
+        b"x-api-key: rrotor-proxied-key\r\nAuthorization: Bearer stolen\r\nProxy-Connection: keep-alive\r\n"
+        b"Cookie: a=b\r\nConnection: keep-alive\r\nanthropic-version: 2023-06-01\r\n"
+        b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body
+    )
+    assert await exchange(path, request) == b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: hi\n\n"
+    assert vendor.asked == ("93.184.216.34", "api.vendor.com")
+    sent = vendor.got.decode()
+    assert sent.startswith("POST /v1/messages?beta=true HTTP/1.1\r\nHost: api.vendor.com\r\n")
+    assert "anthropic-version: 2023-06-01\r\n" in sent and "x-api-key: sk-real-key-123\r\n" in sent
+    assert "stolen" not in sent and "rrotor-proxied-key" not in sent and "Cookie" not in sent
+    assert "Proxy-Connection" not in sent and "Connection: close\r\n" in sent and sent.endswith(body.decode())
+    assert records == [{"proxy": "keyed", "host": "api.vendor.com", "method": "POST"}]
+    await egress.close("run1")
+
+
+@pytest.mark.parametrize(
+    ("request_", "status", "why"),
+    [
+        (b"GET http://other.com/ HTTP/1.1\r\n\r\n", b"403", "only HTTPS (CONNECT) leaves a run"),
+        (b"GET http://api.vendor.com:8080/ HTTP/1.1\r\n\r\n", b"403", "only HTTPS (CONNECT) leaves a run"),
+        (b"GET https://api.vendor.com/ HTTP/1.1\r\n\r\n", b"403", "only HTTPS (CONNECT) leaves a run"),
+        (b"POST http://api.vendor.com/ HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", b"411", "sends its length"),
+        (b"POST http://api.vendor.com/ HTTP/1.1\r\nContent-Length: 99999999999\r\n\r\n", b"413", "32 MB"),
+        (b"POST http://api.vendor.com/ HTTP/1.1\r\nContent-Length: x\r\n\r\n", b"413", "32 MB"),
+        (b"GET http://api.vendor.com/ HTTP/1.1\r\nno colon\r\n\r\n", b"400", "cannot pass on"),
+        (b"GET http://api.vendor.com/ HTTP/1.1\r\nA: b\nx-api-key: c\r\n\r\n", b"400", "cannot pass on"),
+    ],
+)
+async def test_what_the_proxy_never_sends_on(short_dir, vendor, request_, status, why):
+    egress, path, records = await keyed_proxy(short_dir, vendor.secure)
+    assert (await exchange(path, request_)).startswith(b"HTTP/1.1 " + status)
+    assert why in records[0]["why"] and vendor.got == b""
+    await egress.close("run1")
+
+
+async def test_a_keyed_host_that_does_not_resolve_publicly_or_answer_is_refused(short_dir, vendor):
+    request = b"GET http://api.vendor.com/ HTTP/1.1\r\n\r\n"
+    for addresses, status in ((OSError("nx"), b"502"), (["10.0.0.1"], b"403")):
+        egress, path, _ = await keyed_proxy(short_dir, vendor.secure, addresses)
+        assert (await exchange(path, request)).startswith(b"HTTP/1.1 " + status)
+        await egress.close("run1")
+
+    async def down(address: str, host: str):
+        raise ConnectionRefusedError
+
+    egress, path, records = await keyed_proxy(short_dir, down)
+    assert (await exchange(path, request)).startswith(b"HTTP/1.1 502") and records[0]["why"] == "could not connect"
+    await egress.close("run1")
+
+
+async def test_a_key_that_could_end_its_header_line_is_never_sent(short_dir, vendor):
+    bad = {"api.vendor.com": ("x-api-key", "sk\r\nx-evil: 1"), "b.vendor.com": ("x-api-key", " sk")}
+    egress, path, _ = await keyed_proxy(short_dir, vendor.secure, keyed=bad)
+    assert (await exchange(path, b"GET http://api.vendor.com/ HTTP/1.1\r\n\r\n")).startswith(b"HTTP/1.1 403")
+    assert vendor.got == b""
+    await egress.close("run1")
+
+
+async def test_the_default_secure_connector_checks_the_hosts_certificate(monkeypatch):
+    asked: dict[str, Any] = {}
+
+    async def opened(address: str, port: int, **kw: Any) -> Any:
+        asked.update(address=address, port=port, **kw)
+        return "r", "w"
+
+    monkeypatch.setattr(asyncio, "open_connection", opened)
+    assert list(await proxy.connect_tls("93.184.216.34", "api.vendor.com")) == ["r", "w"]
+    assert (asked["address"], asked["port"], asked["server_hostname"]) == ("93.184.216.34", 443, "api.vendor.com")
+    assert asked["ssl"].check_hostname is True

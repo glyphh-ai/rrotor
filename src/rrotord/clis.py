@@ -56,6 +56,7 @@ ARGS_MAX, ARG_MAX = 256, 8192
 STDIN_MAX = 1024 * 1024
 FILES_MAX, FILES_COUNT = 1024 * 1024, 64  # in and out, each way
 OUTPUT_MAX = 64 * 1024  # stdout and stderr, each, in the Result (the rest in the run's log)
+INDEX = ("--index-url", "https://pypi.org/simple")  # where a lock installs from: PyPI alone (tests give a folder)
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
 SCRIPT = """import importlib
 import os
@@ -94,6 +95,45 @@ def home_path(folder: Path, subject: str | None) -> Path:
         return folder / "home"
     safe = subject if SUBJECT_PLAIN.fullmatch(subject) else hashlib.sha256(subject.encode()).hexdigest()[:32]
     return folder / "homes" / safe
+
+
+def program_home(folder: Path, program: str) -> Path:
+    """The HOME a program's own run of a CLI gets (ctx.cli, ctx.agent): one of that program's, `program_homes/<name>`,
+    never a person's nor the CLI's own, so no program reaches anyone's sign-in or leaves a hook in their config."""
+    return folder / "program_homes" / program
+
+
+# requirements.lock (a program's, an app's, a PyPI CLI's): a pinned requirement on each line, `name==version` (with
+# extras and environment markers), and its `--hash=` lines; never an option of pip's (an index, a link, an
+# include of another file) nor a requirement from a URL or a path, which uv would fetch or read before any hash
+LOCK_HASH = re.compile(r"(?:^|\s)--hash=sha256:[0-9a-f]{64}(?=\s|$)")
+LOCK_PIN = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[A-Za-z0-9._, -]+\])?==[0-9][0-9A-Za-z.!+_-]*"
+    r"(?:\s*;\s*[A-Za-z0-9_.'\" <>=!~(),]+)?$"
+)
+
+
+def check_lock(lock: Path) -> None:
+    """A requirements.lock of pins and their hashes alone (LOCK_PIN), refused E_DEPS otherwise, naming the line."""
+    text = lock.read_text(errors="replace").replace("\\\r\n", " ").replace("\\\n", " ")
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.split(" #", 1)[0].strip() if not raw.lstrip().startswith("#") else ""
+        if not line:
+            continue
+        pin = LOCK_HASH.sub(" ", line).strip()
+        if not LOCK_PIN.match(pin) or not LOCK_HASH.search(line):
+            shown = line[:120]
+            raise refused(
+                f"requirements.lock line {number} is not a pinned requirement with its hashes "
+                f"(name==version, --hash=sha256:…; no options, URLs or paths): {shown}",
+                "E_DEPS",
+            )
+
+
+def lock_failed(why: str, lock: Path) -> str:
+    """What uv said when a lock did not install, short: its first line, with no path of this machine in it."""
+    first = next((line.strip() for line in why.splitlines() if line.strip()), "uv failed")
+    return re.sub(r"(/[^\s:'\"]+)+", "…", first.replace(str(lock), "requirements.lock"))[:300]
 
 
 # Fetching
@@ -290,9 +330,10 @@ class Installer:
         uv: str = "uv",
         python: str = "/usr/bin/python3.13",
         which: Callable[..., str | None] = shutil.which,
+        index: tuple[str, ...] = INDEX,
     ) -> None:
         self.fetch: Fetch = fetch or HttpsFetch()
-        self.uv, self.python, self.which = uv, python, which
+        self.uv, self.python, self.which, self.index = uv, python, which, index
 
     async def install(self, manifest: Manifest, target: Path, src: Path) -> Installed:
         """The CLI `manifest` names, into `target` (made here), its installed.json written last."""
@@ -394,12 +435,13 @@ class Installer:
 
     async def _dependencies(self, lock: Path, site: Path, home: Path) -> None:
         """The commit's requirements.lock into site/: hashed, binary wheels only, no dependency of its own."""
-        argv = [self.uv, "pip", "install", "--target", str(site), "--python", self.python]
-        argv += ["--require-hashes", "--only-binary", ":all:", "--no-deps", "-r", str(lock)]
+        check_lock(lock)
+        argv = [self.uv, "pip", "install", "--no-config", *self.index, "--target", str(site)]
+        argv += ["--python", self.python, "--require-hashes", "--only-binary", ":all:", "--no-deps", "-r", str(lock)]
         env = {"PATH": os.environ.get("PATH", ""), "HOME": str(home), "UV_NO_CACHE": "1"}
         done = await run(argv, env=env, timeout=600)
         if done.code != 0:
-            raise refused(f"requirements.lock could not be installed: {done.why()}", "E_DEPS")
+            raise refused(f"requirements.lock could not be installed: {lock_failed(done.why(), lock)}", "E_DEPS")
 
     def _image(self, image: str, sha256: str | None) -> Installed:
         path = image if image.startswith("/") else self.which(image, path=IMAGE_PATH)
@@ -428,6 +470,16 @@ def matching(patterns: list[str], args: list[str]) -> str | None:
 
 def allowed(patterns: list[str], args: list[str]) -> bool:
     return not patterns or matching(patterns, args) is not None
+
+
+def denied(patterns: list[str], args: list[str]) -> str | None:
+    """The first argument a `deny` pattern matches, alone or as a --flag's name before its `=` (a glob over the
+    whole line cannot keep a flag out: `*` spans spaces), if any."""
+    for arg in args:
+        forms = {arg, arg.partition("=")[0]}
+        if any(fnmatch.fnmatchcase(form, p) for form in forms for p in patterns):
+            return arg
+    return None
 
 
 def check_args(args: Any) -> list[str]:

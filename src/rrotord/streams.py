@@ -27,6 +27,7 @@ QUEUE = 500  # events a follower may fall behind before it is dropped
 EVENT_MAX = 16 * 1024  # one event's JSON, at most
 TOPIC_MAX = 64
 PING = 15.0  # seconds of quiet before a page's stream is written a comment
+PER_ADDRESS = 4  # the streams a public app's visitor may hold open from one address
 
 
 def check(topic: Any, data: Any) -> tuple[str, Any]:

@@ -30,6 +30,7 @@ from __future__ import annotations
 import base64
 import binascii
 import html
+import ipaddress
 import json
 import re
 import time
@@ -330,8 +331,22 @@ class Limiter:
         self.per_minute, self.clock = per_minute, clock
         self.seen: dict[str, deque[float]] = {}
 
+    @staticmethod
+    def key(address: str) -> str:
+        """What an address is counted as: itself, or an IPv6 address's /64 (one visitor rotates within it)."""
+        try:
+            found = ipaddress.ip_address(address)
+        except ValueError:
+            return address
+        if isinstance(found, ipaddress.IPv6Address):
+            if found.ipv4_mapped is not None:
+                return str(found.ipv4_mapped)
+            return str(ipaddress.ip_network(f"{found}/64", strict=False))
+        return str(found)
+
     def take(self, address: str) -> None:
-        """One ask by this address, or 429 E_RATE when it asked its minute's share already."""
+        """One ask by this address (`key`), or 429 E_RATE when it asked its minute's share already."""
+        address = self.key(address)
         at = self.clock()
         for other in [a for a, q in self.seen.items() if q[-1] <= at - 60]:  # gone quiet: forgotten
             del self.seen[other]

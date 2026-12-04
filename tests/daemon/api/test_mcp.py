@@ -59,6 +59,7 @@ async def test_initialize_discover_ping_and_the_tools_listed(api):
         "reviews",
         "program_approve",
         "program_reject",
+        "contributor_block",
         "program_revoke",
         "program_restore",
         "program_data",

@@ -22,7 +22,7 @@ from rrotor import CliError, Result
 def start(ctx, inputs):
     agent = ctx.agent("tool", approve=inputs.get("approve", False))
     first = agent.prompt("hello", files={"notes.txt": "given"})
-    wrote = agent.prompt("write made.txt")
+    wrote = agent.prompt(inputs.get("ask", "write made.txt"))
     return Result.done({"first": first.reply, "wrote": wrote.reply, "tools": wrote.tools, "files": agent.end(),
                         "stop": wrote.stop_reason, "again": agent.end()})
 
@@ -75,12 +75,12 @@ def sessions(env: Env) -> list[Any]:
 
 async def test_a_program_runs_an_agent_turn_after_turn_and_ends_it(env):
     await deploy(env)
-    run = await env.runner.call(program="prog", function="start", inputs={"approve": True})
+    run = await env.runner.call(program="prog", function="start", inputs={"approve": True, "ask": "peek made.txt"})
     data = outcome(run)["data"]
     assert run.status == "done", run.result
     assert (data["first"], data["stop"]) == ("You said: hello", "end_turn")
-    assert data["wrote"] == "You said: write made.txt [selected:yes]"  # the program said: approve
-    assert data["tools"] == [{"title": "Write made.txt", "kind": "edit", "status": "completed"}]
+    assert data["wrote"] == "You said: peek made.txt [selected:yes]"  # the program said: approve, and it reads
+    assert data["tools"] == [{"title": "Write made.txt", "kind": "read", "status": "completed"}]
     assert (data["files"]["made.txt"], data["again"]) == ("made\n", {}) and "notes.txt" not in data["files"]
     [session] = sessions(env)
     assert (session.status, session.caller, session.origin) == ("done", "program:prog", "program")
@@ -97,6 +97,9 @@ async def test_a_tool_the_agent_asks_about_is_declined_unless_the_program_says_o
     data = outcome(run)["data"]
     assert data["wrote"].endswith("[selected:no]") and data["tools"][0]["status"] == "failed"
     assert "made.txt" not in data["files"]
+    run = await env.runner.call(program="prog", function="start", inputs={"approve": True})  # it edits: declined
+    data = outcome(run)["data"]
+    assert data["wrote"].endswith("[selected:no]") and "made.txt" not in data["files"]
 
 
 async def test_a_session_a_program_left_open_ends_with_its_run(env):

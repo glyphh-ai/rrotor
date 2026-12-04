@@ -27,12 +27,13 @@ def manifest(cli: dict[str, Any] | None = None, **extra: Any) -> Manifest:
     return Manifest.model_validate(cli_manifest(cli=cli, **extra))
 
 
-async def install(tmp_path: Path, found: Manifest, fetch: FakeFetch, src: Path | None = None) -> clis.Installed:
+async def install(
+    tmp_path: Path, found: Manifest, fetch: FakeFetch, src: Path | None = None, index: tuple[str, ...] = clis.INDEX
+) -> clis.Installed:
     source = src or tmp_path / "src"
     source.mkdir(exist_ok=True)
-    return await clis.Installer(fetch, python=sys.executable, uv=shutil.which("uv") or "uv").install(
-        found, tmp_path / "cli", source
-    )
+    installer = clis.Installer(fetch, python=sys.executable, uv=shutil.which("uv") or "uv", index=index)
+    return await installer.install(found, tmp_path / "cli", source)
 
 
 def failure(caught: pytest.ExceptionInfo[DeployError]) -> tuple[str, str]:
@@ -195,20 +196,26 @@ async def test_a_pypi_wheel_is_found_by_its_checksum_unpacked_and_its_script_wri
 async def test_a_pypi_cli_installs_its_lock_into_its_site(tmp_path):
     from tests.daemon.test_deploy import wheel as tiny
 
-    path, digest = tiny(tmp_path)
+    _, digest = tiny(tmp_path)
     src = tmp_path / "src"
     src.mkdir()
-    (src / "requirements.lock").write_text(f"tinypkg @ {path.as_uri()} --hash=sha256:{digest}\n")
+    (src / "requirements.lock").write_text(f"tinypkg==0.1 --hash=sha256:{digest}\n")
     wheel = console_wheel()
     found = manifest({"install": {"pypi": "hello==1.0", "sha256": sha(wheel)}, "command": "hello"})
     fetch = FakeFetch({LISTING: listing(wheel), "https://files.pythonhosted.org/hello-1.0-py3-none-any.whl": wheel})
-    await install(tmp_path, found, fetch, src)
+    local = ("--no-index", "--find-links", str(tmp_path))
+    await install(tmp_path, found, fetch, src, local)
     assert (tmp_path / "cli" / "site" / "tinypkg" / "__init__.py").is_file()
-    (src / "requirements.lock").write_text(f"tinypkg @ {path.as_uri()} --hash=sha256:{'0' * 64}\n")
+    (src / "requirements.lock").write_text(f"tinypkg==0.1 --hash=sha256:{'0' * 64}\n")
     shutil.rmtree(tmp_path / "cli")
     with pytest.raises(DeployError) as caught:
-        await install(tmp_path, found, fetch, src)
+        await install(tmp_path, found, fetch, src, local)
     assert caught.value.code == "E_DEPS"
+    (src / "requirements.lock").write_text("--extra-index-url https://evil.example.com/simple\n")
+    shutil.rmtree(tmp_path / "cli")
+    with pytest.raises(DeployError) as caught:
+        await install(tmp_path, found, fetch, src, local)
+    assert caught.value.code == "E_DEPS" and "not a pinned requirement" in caught.value.message
 
 
 @pytest.mark.parametrize(

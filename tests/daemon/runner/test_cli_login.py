@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from rrotord.audit import Audit
-from rrotord.errors import BadRequest
+from rrotord.errors import BadRequest, Forbidden
 from rrotord.vault import Vault
 from tests.daemon.runner.test_engine import Env
 from tests.fakes import FakeFetch, cli_manifest, install_cli, outcome, sha, tarball
@@ -128,12 +128,11 @@ async def test_a_cli_that_stays_up_once_signed_in_is_stopped(env):
     assert (home(env) / ".g" / "creds").read_text() == "4/0AbCdEf\n"
 
 
-async def test_cli_run_of_its_sign_in_command_is_its_sign_in(env):
+async def test_cli_run_of_its_sign_in_command_is_no_sign_in(env):
     await deploy(env, PASTE, {"args": ["auth", "login", "--claudeai"]}, cli={"allow": ["-p *"]})
-    run = await env.runner.cli_run(cli="tool", args=["auth", "login"])
-    assert (run.status, run.inputs["login"]) == ("needs_input", True)
-    assert run.inputs["args"] == ["auth", "login", "--claudeai"]
-    await env.runner.cancel(run.id)
+    with pytest.raises(Forbidden) as caught:  # a sign-in is cli_login's alone: these are arguments as any
+        await env.runner.cli_run(cli="tool", args=["auth", "login"])
+    assert caught.value.code == "E_CLI_DENIED"
 
 
 async def test_a_cancelled_sign_in_stops_its_command(env):

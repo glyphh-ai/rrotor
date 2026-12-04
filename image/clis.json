@@ -23,7 +23,9 @@
         "cli": {
           "allow": ["-p *", "--print *", "* -p *", "* --print *", "auth status*", "auth logout", "mcp list", "mcp get *", "--version", "--help"],
           "approvals": ["auth logout"],
-          "env": { "DISABLE_AUTOUPDATER": "1", "ANTHROPIC_API_KEY": "secret?:ANTHROPIC_API_KEY" },
+          "deny": ["--settings*", "--setting-sources*", "--dangerously-skip-permissions*", "--allow-dangerously-skip-permissions*", "--permission-mode*", "--permission-prompt-tool*", "--allowedTools*", "--allowed-tools*", "--disallowedTools*", "--disallowed-tools*", "--mcp-config*", "--strict-mcp-config", "--add-dir*", "--append-system-prompt*", "--system-prompt*", "--plugin-dir*", "--agents*", "--debug*", "-d", "--ide"],
+          "env": { "DISABLE_AUTOUPDATER": "1" },
+          "keys": [{ "secret": "ANTHROPIC_API_KEY", "host": "api.anthropic.com", "header": "x-api-key", "env": "ANTHROPIC_API_KEY", "base_url": "ANTHROPIC_BASE_URL" }],
           "home": true,
           "login": { "args": ["auth", "login", "--claudeai"], "listen": true, "signed_in": ".claude/.credentials.json" }
         },
@@ -54,7 +56,8 @@
         "cli": {
           "allow": ["exec *", "e *", "login status", "logout", "mcp list*", "--version", "--help"],
           "approvals": ["logout"],
-          "env": { "CODEX_API_KEY": "secret?:CODEX_API_KEY" },
+          "deny": ["--dangerously-bypass-approvals-and-sandbox*", "-c", "--config*", "--profile*", "--add-dir*"],
+          "keys": [{ "secret": "CODEX_API_KEY", "host": "api.openai.com", "header": "Authorization", "prefix": "Bearer ", "env": "CODEX_API_KEY", "base_url": "OPENAI_BASE_URL", "base_path": "/v1" }],
           "home": true,
           "login": { "args": ["login", "--device-auth"], "paste": false, "signed_in": ".codex/auth.json" }
         },
@@ -84,7 +87,9 @@
         "description": "Google's Gemini CLI. Sign in once with cli_login (a Google account), then run `-p <prompt>`.",
         "cli": {
           "allow": ["-p *", "--prompt *", "* -p *", "* --prompt *", "mcp list", "--list-sessions", "--version", "--help"],
-          "env": { "NO_BROWSER": "true", "NODE_NO_WARNINGS": "1", "GEMINI_API_KEY": "secret?:GEMINI_API_KEY" },
+          "deny": ["--yolo", "-y", "--approval-mode*", "--allowed-tools*", "--allowed-mcp-server-names*", "--include-directories*"],
+          "env": { "NO_BROWSER": "true", "NODE_NO_WARNINGS": "1" },
+          "keys": [{ "secret": "GEMINI_API_KEY", "host": "generativelanguage.googleapis.com", "header": "x-goog-api-key", "env": "GEMINI_API_KEY", "base_url": "GOOGLE_GEMINI_BASE_URL" }],
           "home": true,
           "agent": { "args": ["--acp"] },
           "login": {

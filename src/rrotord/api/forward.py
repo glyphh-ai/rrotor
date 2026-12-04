@@ -159,6 +159,8 @@ async def _serve(s: Services, op: Any, args: dict[str, Any]) -> dict[str, Any]:
             return await ops.schedules(s)
         case "graph":
             return await ops.graph(s, str(args.get("graph") or ""), dict(args.get("data") or {}))
+        case "rulesets":
+            return {"rulesets": await ops.governing(s)}
         case "ada":
             return await ops.ada(s, str(args.get("ada") or ""), dict(args.get("data") or {}))
         case "duck":

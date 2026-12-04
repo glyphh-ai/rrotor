@@ -93,6 +93,80 @@ BUILTIN: dict[str, Any] = {
 }
 ON_BROKEN = ("record", "fail")  # what becomes of a run that breaks a rule: its Result stands, or it ends failed
 
+# The rules every proposed change is held to before the admin sees it (docs/concepts/reviews.md, rules): the node
+# `ruleset` / PROPOSALS (no program's name can be it), over what rrotor observes of the version proposed. Until the
+# admin writes one there are none: every proposal goes on to wait for the admin.
+PROPOSALS = "_proposals"
+PROPOSAL_FACTS: dict[str, str] = {
+    "op": "create (a program that is new) or update",
+    "foreign": "1 when the program is another's (the admin's, or another contributor's), else 0",
+    "hosts_added": "the hosts its sandbox may reach that the active version may not",
+    "wildcard_hosts_added": "of those, the ones that are a wildcard (*.example.com)",
+    "secrets_added": "the secrets it reads that the active version does not",
+    "packages_added": "the packages its requirements.lock adds or changes",
+    "clis_added": "the CLIs it runs that the active version does not",
+    "connections_added": "its connections, and their tools, the active version does not have",
+    "calls_added": "the other programs' functions it calls that the active version does not",
+    "triggers_added": "its triggers and schedules the active version does not have",
+    "hooks_added": "of its triggers, the hooks (an address the world may post to)",
+    "access_added": "what of the rrotor's own (graph, Ada, DuckDB, data, folders) it reads or writes newly",
+    "public_added": "what of an app it opens to anyone nobody signed in that was not open before",
+    "libraries_added": "the libraries an app's page loads that it did not",
+    "streams_added": "the programs' streams an app's page follows that it did not",
+    "approvals_removed": "the approval steps it no longer waits for",
+    "limits_raised": "its limits (seconds, memory) raised",
+    "limit_seconds": "the seconds its manifest allows a run",
+    "limit_memory_mb": "the memory its manifest allows a run, in MB",
+    "graph_write": "1 when it writes the graph, else 0",
+    "ada_write": "1 when it writes Ada's models, else 0",
+    "screened": "1 when review_guard screened it (rrotord/screening.py), else 0 (no guard here, or it did not finish)",
+    "screen_high": "the screening's high findings: words addressing a reviewer, hidden characters, rrotor reached for",
+    "screen_medium": "the screening's medium findings: code it builds and runs, unhashed packages, unpinned scripts",
+}
+PROPOSAL_VARS: dict[str, Any] = {name: "int" for name in PROPOSAL_FACTS} | {"op": ["create", "update"]}
+
+
+def proposed(
+    op: str, foreign: bool, version: Any, widened: dict[str, Any], screening: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """The facts of a proposed version (PROPOSAL_FACTS), from its manifest, what it widens (reviews.dependencies)
+    and its screening (rrotord/screening.py)."""
+    screening = screening or {}
+    counts = screening.get("counts") or {}
+    m = version.manifest
+
+    def count(key: str) -> int:
+        return len(widened.get(key) or [])
+
+    packages = widened.get("packages") or {}
+    ada = m.ada if isinstance(m.ada, str) or m.ada is None else m.ada.access
+    return {
+        "op": op,
+        "foreign": int(foreign),
+        "hosts_added": count("hosts"),
+        "wildcard_hosts_added": sum(str(h).startswith("*.") for h in widened.get("hosts") or []),
+        "secrets_added": count("secrets"),
+        "packages_added": len(packages.get("added") or {}) + len(packages.get("changed") or {}),
+        "clis_added": count("clis") + int("install" in widened),
+        "connections_added": count("connections") + count("tools"),
+        "calls_added": count("calls"),
+        "triggers_added": count("triggers") + count("schedules"),
+        "hooks_added": sum('"hook":true' in str(t) for t in widened.get("triggers") or []),
+        "access_added": count("access"),
+        "public_added": count("public"),
+        "libraries_added": count("libraries"),
+        "streams_added": count("streams"),
+        "approvals_removed": count("approvals_removed"),
+        "limits_raised": len(widened.get("limits") or {}),
+        "limit_seconds": m.limits.seconds,
+        "limit_memory_mb": m.limits.memory_mb,
+        "graph_write": int(m.graph == "write"),
+        "ada_write": int(ada == "write"),
+        "screened": int(bool(screening.get("screened"))),
+        "screen_high": int(counts.get("high") or 0),
+        "screen_medium": int(counts.get("medium") or 0),
+    }
+
 
 def shaped(props: dict[str, Any]) -> dict[str, Any]:
     """A ruleset from its node's props: `{vars, rules}`, and `on_broken` when it says one."""
@@ -146,11 +220,13 @@ class Rules:
         self.graph = graph
 
     def held(self, name: str) -> dict[str, Any] | None:
-        """A ruleset as the graph holds it (`shaped`); None when there is no such node."""
+        """A ruleset the admin wrote, as the graph holds it (`shaped`); None when there is none (a program's own
+        ruleset of that key, written with its source, holds no run)."""
         try:
-            return shaped(self.graph.node(RULESET, name)["props"])
+            node = self.graph.node(RULESET, name)
         except NotFound:
             return None
+        return shaped(node["props"]) if node["source"] == "" else None
 
     def default(self) -> dict[str, Any]:
         """The rules of every run: the owner's, else the ones built in."""
@@ -171,3 +247,10 @@ class Rules:
         variables, rules, on_broken = self.together(program)
         verdict = reasons.check(variables, rules, {k: v for k, v in facts.items() if k in variables})
         return {**verdict, "on_broken": on_broken}
+
+    def judge_proposal(self, facts: dict[str, Any]) -> dict[str, Any]:
+        """The verdict on a proposed version's facts (`proposed`) under the admin's PROPOSALS rules: `consistent`
+        (none written: always), or a `contradiction` naming the rules it breaks."""
+        held = self.held(PROPOSALS) or {}
+        variables = {**PROPOSAL_VARS, **reasons.named(held.get("vars"), "vars")}
+        return reasons.check(variables, reasons.listed(held.get("rules")), facts)

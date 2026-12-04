@@ -158,7 +158,12 @@ async def program_approve(s: Services, args: dict[str, Any]) -> dict[str, Any]:
 
 
 async def program_reject(s: Services, args: dict[str, Any]) -> dict[str, Any]:
-    return await ops.review_decide(s, args.get("request"), False, args.get("note"))
+    return await ops.review_decide(s, args.get("request"), False, args.get("note"), block=args.get("block") is True)
+
+
+async def contributor_block(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    blocked = args.get("blocked") is not False
+    return await ops.contributor_block(s, args.get("contributor"), blocked, args.get("note"))
 
 
 async def program_revoke(s: Services, args: dict[str, Any]) -> dict[str, Any]:
@@ -1024,9 +1029,21 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "program_reject",
         "The admin's alone (E_ADMIN): reject a review request by its id. A deploy's version is removed (the "
-        "program too, when it has no other version); a removal is not done. note says why.",
-        _obj({"request": {"type": "string"}, "note": {"type": "string"}}, ["request"]),
+        "program too, when it has no other version); a removal is not done. note says why. block true also "
+        "blocks the contributor who asked (contributor_block).",
+        _obj({"request": {"type": "string"}, "note": {"type": "string"}, "block": {"type": "boolean"}}, ["request"]),
         program_reject,
+    ),
+    Tool(
+        "contributor_block",
+        "The admin's alone (E_ADMIN): block a contributor, named as a review request names them (a sign-in's "
+        "subject, key:<hash>). Nothing of theirs is placed or asked for again (E_BLOCKED), and what they have "
+        "waiting is rejected. blocked false unblocks them. reviews lists who is blocked and who owns each program.",
+        _obj(
+            {"contributor": {"type": "string"}, "blocked": {"type": "boolean"}, "note": {"type": "string"}},
+            ["contributor"],
+        ),
+        contributor_block,
     ),
     Tool(
         "program_revoke",

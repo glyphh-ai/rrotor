@@ -189,13 +189,43 @@ async def test_a_cli_with_hosts_gets_the_proxy_in_its_env(env):
     assert data["stdout"] == "http://127.0.0.1:3128 1\n"
 
 
+async def test_a_clis_key_is_set_by_the_proxy_and_never_in_its_env(env, monkeypatch):
+    opened: list[Any] = []
+    open_proxy = env.proxy.open
+
+    async def noting(run_id: str, hosts: frozenset[str], record: Any, keyed: Any = None) -> Any:
+        opened.append(keyed)
+        return await open_proxy(run_id, hosts, record, keyed)
+
+    monkeypatch.setattr(env.proxy, "open", noting)
+    key = {"secret": "KEY", "host": "api.vendor.com", "header": "x-api-key", "env": "VENDOR_KEY"}
+    key |= {"base_url": "VENDOR_URL", "base_path": "/v1", "prefix": "Key "}
+    await deploy(env, '#!/bin/sh\necho "$VENDOR_KEY $VENDOR_URL"\n', cli={"keys": [key]}, secrets=["KEY"])
+    data = outcome(await env.runner.cli_run(cli="tool", args=[]))["data"]
+    assert data["stdout"] == " \n" and opened == []  # not set: no stand-in, no proxy, the CLI on its sign-in
+    env.runner.vault.set("tool", "KEY", "sk-vendor-123456")
+    data = outcome(await env.runner.cli_run(cli="tool", args=[]))["data"]
+    assert data["stdout"] == "rrotor-proxied-key http://api.vendor.com/v1\n"
+    assert opened[-1] == {"api.vendor.com": ("x-api-key", "Key sk-vendor-123456")}
+
+
+async def test_a_denied_argument_is_refused_wherever_it_stands(env):
+    await deploy(env, cli={"allow": ["-p *", "* -p *"], "deny": ["--settings*", "-d"]})
+    for args in (["--settings", "{}", "-p", "x"], ["-p", "x", "--settings={}"], ["-d", "-p", "x"]):
+        with pytest.raises(Forbidden) as caught:
+            await env.runner.cli_run(cli="tool", args=args)
+        assert caught.value.code == "E_CLI_DENIED" and "deny patterns" in caught.value.message
+    run = await env.runner.cli_run(cli="tool", args=["-p", "about the --settings flag"])  # a prompt, not a flag
+    assert run.status == "done" and outcome(run)["data"]["exit_code"] == 3
+
+
 async def test_a_cli_that_asks_this_rrotor_gets_its_address_and_where_it_is_public_may_reach_it(env, monkeypatch):
     opened: list[frozenset[str]] = []
     open_proxy = env.proxy.open
 
-    async def noting(run_id: str, hosts: frozenset[str], record: Any) -> Any:
+    async def noting(run_id: str, hosts: frozenset[str], record: Any, keyed: Any = None) -> Any:
         opened.append(hosts)
-        return await open_proxy(run_id, hosts, record)
+        return await open_proxy(run_id, hosts, record, keyed)
 
     monkeypatch.setattr(env.proxy, "open", noting)
     script = '#!/bin/sh\necho "$GLYPHH_ADA_URL ${HTTPS_PROXY:-no proxy}"\n'

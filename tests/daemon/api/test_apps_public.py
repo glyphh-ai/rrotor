@@ -23,6 +23,8 @@ from tests.daemon.api.test_apps import (
     publish_as_person,
     publish_body,
     send,
+    text_of,
+    under,
 )
 from tests.daemon.api.test_mcp import rpc
 from tests.fakes import install, manifest
@@ -66,13 +68,18 @@ async def test_the_admin_sets_the_app_served_at_the_root(local: Api):
     status, body = await send(local, "PUT", "/v1/apps/default", json={"name": "board"})
     assert (status, body) == (200, {"default": "board", "url": "http://127.0.0.1:7777/"})
     res = await local.client.get("/")
-    assert res.status == 200 and await res.text() == PAGE and "esm.sh" in res.headers["Content-Security-Policy"]
+    assert res.status == 200 and await text_of(res) == PAGE and "esm.sh" in res.headers["Content-Security-Policy"]
+    at = under(res)
+    assert at.startswith("/@") and 'const P="/",B="/@' in await res.text()
     assert await (await local.client.get("/a.css")).text() == "p{}"
-    res = await local.client.post("/call/rows", data=b'{"n": 1}')
+    assert await (await local.client.get(f"{at}a.css")).text() == "p{}"
+    res = await local.client.post(f"{at}call/rows", data=b'{"n": 1}')
     assert (await res.json())["data"]["rows"] == [2]
-    waiting = await (await local.client.post("/call/ask")).json()
-    res = await local.client.post(f"/runs/{waiting['run_id']}/continue", json={"answer": "monday"})
+    waiting = await (await local.client.post(f"{at}call/ask")).json()
+    res = await local.client.post(f"{at}runs/{waiting['run_id']}/continue", json={"answer": "monday"})
     assert (await res.json())["data"] == "monday"
+    res = await local.client.get(f"{at[:-3]}xx/events")  # a stream under a bad pass is refused, not sent back
+    assert res.status == 401 and (await res.json())["error"]["code"] == "E_APP_PASS"
     assert (await send(local, "GET", "/v1/apps"))[1]["apps"][0]["default"] is True
     res = await local.client.get("/v1/no/such", headers=local.auth())  # rrotor's own paths stay its own
     assert res.status == 404 and (await res.json())["error"]["code"] == "E_NOT_FOUND"
@@ -97,7 +104,8 @@ async def test_a_page_follows_what_its_program_and_the_ones_it_names_emit(local:
     runner = local.services.runner
     runner.streams.emit("nous_heartbeat", "r0", "beat", {"n": 1})
     runner.streams.emit("elsewhere", "r0", "beat", {"n": 2})
-    answer = await (await local.client.post("/apps/board/call/tell", json={"state": "curious"})).json()
+    at = under(await local.client.get("/apps/board/"))
+    answer = await (await local.client.post(f"{at}call/tell", json={"state": "curious"})).json()
     assert answer["status"] == "done", answer
     lines = [str(line.get("message")) for line in runner.records.lines(answer["run_id"])]
     assert "emitted mood" in lines and any(m.startswith("An event was not emitted") for m in lines)
@@ -105,8 +113,10 @@ async def test_a_page_follows_what_its_program_and_the_ones_it_names_emit(local:
     runner.hidden[run.id] = ["s3cret-value"]
     runner._note(run, {"op": "emit", "topic": "said", "data": {"text": "the key is s3cret-value"}})
     assert "s3cret-value" not in json.dumps(runner.streams.recent(["board"]))
-    res = await local.client.get("/apps/board/events", headers={"Last-Event-ID": "1"})
+    res = await local.client.get(f"{at}events", headers={"Last-Event-ID": "1"})
     assert res.status == 200 and res.content_type == "text/event-stream"
+    also = await local.client.get(f"{at}events")  # a second tab from the same address
+    assert also.status == 200
     got: list[dict[str, Any]] = []
     while len(got) < 2:
         line = (await res.content.readline()).decode()
@@ -119,26 +129,50 @@ async def test_a_page_follows_what_its_program_and_the_ones_it_names_emit(local:
     monkeypatch.setattr(streams, "QUEUE", 0)
     runner.streams.emit("board", "r0", "late", {})  # a follower behind is dropped: the stream ends
     assert await res.content.read() == b"\n"
+    await also.content.read()  # the second tab's too
 
 
-async def test_a_public_app_opens_to_anyone_as_far_as_its_manifest_says(hosted: Hosted):
+async def approved(hosted: Hosted, made: dict[str, Any]) -> None:
+    """A member's change the admin approves (opening an app to the public waits for the admin)."""
+    assert made["review"]["dependencies"]["public"][0] == "page", made
+    res = await hosted.api.client.post(
+        f"/v1/reviews/{made['review']['id']}/approve", json={}, headers=hosted.api.auth()
+    )
+    assert res.status == 200, await res.text()
+
+
+async def test_a_public_app_opens_to_anyone_as_far_as_its_manifest_says(hosted: Hosted, monkeypatch):
     client, s = hosted.api.client, hosted.api.services
     functions: dict[str, Any] = {"rows": {}, "ask": {}}
-    await publish_as_person(hosted, functions=functions, program=ROWS, public=True, public_functions=["rows"])
+    made = await publish_as_person(hosted, functions=functions, program=ROWS, public=True, public_functions=["rows"])
+    assert made["review"]["dependencies"]["public"] == ["page", "rows"]
+    res = await client.get("/apps/board/", allow_redirects=False)  # nobody signed in, not opened yet: sign in
+    assert res.status == 302 and res.headers["Location"].startswith("/auth/start")
+    await approved(hosted, made)
     res = await client.get("/apps/board/")  # nobody signed in, not reviewed yet
     assert res.status == 409 and res.headers["X-Error"] == "E_APP_UNREVIEWED" and "Sign out" not in await res.text()
     catalogue(hosted.api).set_one("board", 1, "approved", [])
     res = await client.get("/apps/board/")
-    assert res.status == 200 and await res.text() == PAGE
+    assert res.status == 200 and await text_of(res) == PAGE
+    assert s.passes is not None and s.passes.read(under(res).split("@")[1][:-1], "board") == {
+        "actor": {"type": "public"},
+        "version": None,
+    }
     assert (await client.get("/apps/board/?version=1")).status == 403  # a visitor opens the approved one alone
-    res = await client.post("/apps/board/call/rows", data=b'{"n": 1}')
+    at = under(res)
+    res = await client.post(f"{at}call/rows", data=b'{"n": 1}')
     answer = await res.json()
     assert res.status == 200 and answer["data"]["rows"] == [2], answer
     assert s.runner.get(answer["run_id"]).subject is None
-    res = await client.post("/apps/board/call/ask")
+    res = await client.post(f"{at}call/ask")
     assert res.status == 403 and (await res.json())["error"]["code"] == "E_APP_FUNCTION"
-    res = await client.post("/apps/board/runs/r1/continue", json={"answer": 1})
+    res = await client.post(f"{at}runs/r1/continue", json={"answer": 1})
     assert res.status == 403 and (await res.json())["error"]["code"] == "E_APP_FORBIDDEN"
+    res = await client.get("/v1/apps")  # a visitor's pass opens the app, never the API
+    assert res.status == 401
+    monkeypatch.setattr(streams, "PER_ADDRESS", 0)  # every stream an address may follow is open already
+    res = await client.get(f"{at}events")
+    assert res.status == 429 and (await res.json())["error"]["code"] == "E_RATE"
     statuses = [(await client.get("/apps/board/")).status for _ in range(s.config.public_calls)]
     assert statuses[-1] == 429 and (await (await client.get("/apps/board/")).json())["error"]["code"] == "E_RATE"
 
@@ -165,7 +199,7 @@ async def test_an_apps_functions_bring_in_their_packages(local: Api):
 
 async def test_the_root_of_a_self_hosted_rrotor_is_its_admins_to_set(hosted: Hosted):
     client = hosted.api.client
-    await publish_as_person(hosted, public=True)
+    await approved(hosted, await publish_as_person(hosted, public=True))
     catalogue(hosted.api).set_one("board", 1, "approved", [])
     member = {"Authorization": f"Bearer {hosted.signed_in}"}
     res = await client.put("/v1/apps/default", json={"name": "board"}, headers=member)
@@ -173,7 +207,7 @@ async def test_the_root_of_a_self_hosted_rrotor_is_its_admins_to_set(hosted: Hos
     res = await client.put("/v1/apps/default", json={"name": "board"}, headers=hosted.api.auth())
     assert res.status == 200 and (await res.json())["url"] == "https://rrotor.acme.com/"
     res = await client.get("/")
-    assert res.status == 200 and await res.text() == PAGE
+    assert res.status == 200 and await text_of(res) == PAGE and under(res).startswith("/@")
 
 
 async def test_a_page_that_brings_in_a_library_waits_for_the_admin(hosted: Hosted):
@@ -205,6 +239,16 @@ def test_an_address_asks_its_share_a_minute_and_a_quiet_one_is_forgotten():
     at[0] = 121.5  # the first of b's asks is a minute old: it no longer counts
     limiter.take("b")
     assert list(limiter.seen["b"]) == [100.0, 121.5]
+
+
+def test_an_ipv6_visitor_is_counted_by_their_64_and_a_mapped_one_by_their_ipv4():
+    assert apps.Limiter.key("2001:db8:1:2:aaaa::1") == apps.Limiter.key("2001:db8:1:2:bbbb::9") == "2001:db8:1:2::/64"
+    assert apps.Limiter.key("::ffff:203.0.113.7") == apps.Limiter.key("203.0.113.7") == "203.0.113.7"
+    assert apps.Limiter.key("unknown") == "unknown"
+    limiter = apps.Limiter(1)
+    limiter.take("2001:db8::1")
+    with pytest.raises(RrotorError, match="Too many requests"):
+        limiter.take("2001:db8::2")  # the same /64
 
 
 def test_the_root_app_kept_on_the_node(tmp_path):

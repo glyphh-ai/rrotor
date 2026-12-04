@@ -21,6 +21,7 @@ from rrotord.cluster.node import Cluster
 from rrotord.errors import Unavailable
 from rrotord.licence import licensed
 from rrotord.otel import Telemetry
+from rrotord.passes import Passes, prepare
 
 
 def context(telemetry: Telemetry | None) -> Middleware:
@@ -89,6 +90,8 @@ def opens_publicly(services: Services, request: web.Request) -> bool:
 def make(services: Services) -> web.Application:
     access = services.access or Access(services.config.data)
     telemetry = services.drain.telemetry if services.drain is not None else None
+    if services.passes is None:
+        services.passes = Passes(services.config.data)
     app = web.Application(
         middlewares=[
             context(telemetry),
@@ -105,12 +108,14 @@ def make(services: Services) -> web.Application:
                 lambda: licensed(services.licence),
                 services.router,
                 lambda request: opens_publicly(services, request),
-                lambda: apps.default_app(services.config.data) is not None,
+                lambda: apps.default_app(services.config.data),
+                services.passes,
             ),
             once(),
         ],
         client_max_size=BODY_MAX,
     )
+    app.on_response_prepare.append(prepare)  # an app's page reads what is answered under its pass
     if services.audit is not None:
         app[AUDIT] = services.audit
     setup(app, services)

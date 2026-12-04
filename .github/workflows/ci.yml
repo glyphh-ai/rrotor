@@ -39,9 +39,11 @@ jobs:
           for example in daily_sales hubspot_pipeline aggregate customer_intelligence; do
             uv run pytest "examples/$example/tests" -o addopts="" -p no:cacheprovider --import-mode=importlib
           done
-      # glyphh_swarm imports rrotor alone: it runs in the repo's own environment.
-      - name: The built-in program's tests (programs/)
-        run: uv run pytest programs/glyphh_swarm/tests -o addopts="" -p no:cacheprovider --import-mode=importlib
+      # the built-in programs import rrotor alone: they run in the repo's own environment.
+      - name: The built-in programs' tests (programs/)
+        run: |
+          uv run pytest programs/glyphh_swarm/tests -o addopts="" -p no:cacheprovider --import-mode=importlib
+          uv run pytest programs/review_guard/tests -o addopts="" -p no:cacheprovider --import-mode=importlib
 
   # The self-hosting packages (deploy/, docs/self-hosting/): each is checked as written, nothing is started.
   deploy:

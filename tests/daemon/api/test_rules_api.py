@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 from rrotord.audit import Audit
-from rrotord.rules import BUILTIN, FACTS
+from rrotord.rules import BUILTIN, FACTS, PROPOSAL_FACTS
 from tests.daemon.api.conftest import Api
 from tests.daemon.api.test_mcp import rpc, tool
 from tests.daemon.api.test_routes import send
@@ -23,7 +23,14 @@ async def named(api: Api, called: str, **arguments: Any) -> dict[str, Any]:
 async def test_the_rules_are_read_written_and_removed_over_rest(api, tmp_path):
     assert await send(api, "GET", "/v1/rules") == (
         200,
-        {"default": BUILTIN, "built_in": True, "programs": {}, "facts": FACTS, "broken": []},
+        {
+            "default": BUILTIN,
+            "built_in": True,
+            "programs": {},
+            "facts": FACTS,
+            "proposals": {"vars": {}, "rules": [], "facts": PROPOSAL_FACTS},
+            "broken": [],
+        },
     )
     api.services.audit = Audit(tmp_path / "audit", "n1")
     assert await send(api, "PUT", "/v1/rules/reader", json=OWN) == (200, {"name": "reader", **OWN})

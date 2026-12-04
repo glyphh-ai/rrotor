@@ -32,6 +32,10 @@ A program reads an API key or a password as `ctx.secrets["ANALYTICS_KEY"]`; its 
   audit events (`secret.set`, `secret.delete`) naming the program and the secret. A value of 4 characters or more
   that a program prints or logs is masked as `[secret]` in the run's log; what a program returns or checkpoints
   is its own.
+- **A CLI's vendor key never enters its sandbox** (`keys` in its `cli` block, [CLIs](clis.md)): the egress proxy sets
+  it on the way to the vendor's host, and the CLI holds a stand-in. A program's run of a CLI gets no secret of the
+  CLI's in its env at all. A program's own secrets are its own: masking is no wall (a value split or encoded is not
+  masked), so what a program's code may read, it may send to its declared hosts.
 - **The server never sets one:** secrets go from the person to the runtime, not through Glyphh.
 - **In a cluster, secrets are node-local:** they are not in the replicated log or a snapshot. The head keeps them: a
   follower refuses to set or delete one (503 `E_NOT_HEAD`, naming the head) and asks the head for the list, and every

@@ -49,6 +49,7 @@ from rrotord.parts import Parts
 from rrotord.policy import Policy
 from rrotord.programs import Programs
 from rrotord.proxy import EgressProxy
+from rrotord.reviews import Reviews
 from rrotord.route import Router, routes
 from rrotord.rules import Rules
 from rrotord.runner.engine import Runner
@@ -86,6 +87,7 @@ class Daemon:
     catalogue: Catalogue = field(init=False)
     browser: Browser | None = field(init=False)
     licence: Licence = field(init=False)
+    reviews: Reviews = field(init=False)
     session: aiohttp.ClientSession | None = None
 
     def __post_init__(self) -> None:
@@ -137,6 +139,7 @@ class Daemon:
         vault = Vault(c.data)
         connections = Connections(vault, licence, c.server, private=c.connections_private, version=VERSION)
         self.catalogue = Catalogue(c.data, linked=c.link, licensed=lambda: licence.licensed)
+        self.reviews = Reviews(c.data)  # one store, the API's and the link's: what the admin holds back stays held
         self.handler = handler = LinkHandler(
             programs,
             None,  # type: ignore[arg-type]
@@ -144,6 +147,7 @@ class Daemon:
             self.access,
             self.audit,
             self.catalogue,
+            self.reviews,
         )
         graph = Graph(c.data)
         # the catalog's datasets and the programs are nodes of the one graph; the access plan keeps its own store
@@ -329,6 +333,7 @@ class Daemon:
             self.catalogue,
             self.browser,
             licence=self.licence,
+            reviews=self.reviews,
             router=Router(self.config.server, self.link.credentials, self._post) if routes(self.config) else None,
         )
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import datetime as dt
 import json
 import re
 import shutil
@@ -16,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from rrotord import ada as adas
-from rrotord import apps, clis
+from rrotord import apps, clis, screening
 from rrotord import graph as graphs
 from rrotord import licence as licences
 from rrotord import manifest as manifests
@@ -45,7 +46,7 @@ RUN_FUNCTIONS = ("record", "query", "facts", "probabilities", "decide", "learn",
 RUN_WAIT = 50.0
 KEPT = "Its runs' records and audit events, and what it wrote to the graph and to Ada models."
 KEPT_PURGED = "Its runs' records and audit events, and what it wrote to Ada models."
-REVIEW_STATES = ("pending", "approved", "rejected", "withdrawn", "all")
+REVIEW_STATES = ("pending", "approved", "rejected", "withdrawn", "expired", "all")
 NOTHING = {"nodes": 0, "edges": 0, "shared_nodes": 0, "shared_edges": 0}  # what a program wrote, with no graph
 
 
@@ -93,20 +94,97 @@ def named(name: Any) -> str:
     return name
 
 
-def settle(s: Services, version: Version, activate: bool = True) -> dict[str, Any] | None:
+def unblocked(s: Services) -> None:
+    """A caller the admin has not blocked from proposing changes (`E_BLOCKED`), checked before anything is placed."""
+    if reviewing.who(current().actor) in reviews(s).blocked:
+        raise Forbidden("This rrotor's admin has blocked you from proposing changes.", code="E_BLOCKED")
+
+
+def claim(s: Services, name: str, by: str, version: Version, fresh: bool) -> bool:
+    """A contributor's version of a program, checked before it can wait or run: never a blocked contributor's
+    (`E_BLOCKED`), and never a built-in's (`E_OWNER`: the image's alone). Answers whether the program is another's
+    (one another contributor placed first, or one already here that no contributor owns: the admin's): a change to
+    it always waits for the admin. Refused, a version this call just placed (`fresh`) is taken away again."""
+    held = reviews(s)
+    try:
+        if by in held.blocked:
+            raise Forbidden("This rrotor's admin has blocked you from proposing changes.", code="E_BLOCKED")
+        active = s.programs.active(name)
+        if active is not None and active.builtin is not None:
+            raise Forbidden(f"{name} is built in: only the image changes it.", code="E_OWNER")
+        others = [v for v in s.programs.versions(name) if v.commit_sha != version.commit_sha]
+        return held.claim(name, by, new=not others and name not in held.owners)
+    except RrotorError:
+        if fresh:
+            s.programs.remove(version)
+            if not s.programs.versions(name):
+                s.programs.drop(name)
+        raise
+
+
+def proposal(
+    s: Services,
+    op: str,
+    foreign: bool,
+    version: Version,
+    widened: dict[str, Any],
+    screened: dict[str, Any],
+    fresh: bool,
+) -> bool:
+    """A contributor's version held to the admin's rules over proposals (rules.PROPOSALS) before the admin sees it:
+    one that breaks them is refused `E_RULES_PROPOSAL`, naming the rules (a version this call just placed is taken
+    away again, and a program it made is dropped). Answers True when the rules could not judge it (rules that do not
+    read, or a solver that gave up): it waits for the admin, whatever else this rrotor reviews."""
+    if s.runner.rules is None:
+        return False
+    name = version.program
+    facts = rulesets.proposed(op, foreign, version, widened, screened)
+    try:
+        verdict = s.runner.rules.judge_proposal(facts)
+    except RrotorError:
+        return True
+    if verdict["verdict"] == "unknown":
+        return True
+    if verdict["verdict"] != "contradiction":
+        return False
+    noted(s, "review.refused", program=name, version=version.version, op=op, rules=verdict["rules"])
+    if fresh:
+        s.programs.remove(version)
+        if not s.programs.versions(name):
+            s.programs.drop(name)
+            reviews(s).forget(name, "rules")
+    broken = "; ".join(verdict["rules"])
+    raise Forbidden(f"This change breaks this rrotor's rules over proposals: {broken}.", code="E_RULES_PROPOSAL")
+
+
+async def settle(s: Services, version: Version, activate: bool = True, fresh: bool = True) -> dict[str, Any] | None:
     """A version a caller who is not the admin just deployed, placed but not active: the request it waits on, when
     this rrotor reviews the change (`create` for a program with no active version, `update` for one with another
     active; any deploy of a revoked program; with `dependencies` reviewed, any that brings in something new from
     outside, which its request names); else None, and the version is made active now (unless `activate` is
-    False: an app whose approved version keeps serving)."""
+    False: an app whose approved version keeps serving). Screened first by review_guard (rrotord/screening.py):
+    a high finding, or a guard that did not finish, makes it wait whatever else this rrotor reviews, and the
+    request carries the screening for the admin to read."""
     held, name, active = reviews(s), version.program, s.programs.active(version.program)
     if active is not None and active.commit_sha == version.commit_sha:
         return None  # the version already running: nothing changes
+    by = reviewing.who(current().actor)
+    if version.version < max(v.version for v in s.programs.versions(name)):
+        raise Forbidden(f"Making an earlier version of {name} active again is for this rrotor's admin.", code="E_ADMIN")
+    foreign = claim(s, name, by, version, fresh)
     op = "create" if active is None else "update"
-    brings = reviewing.dependencies(active, version) if "dependencies" in s.config.review else {}
-    if op in s.config.review or name in held.revoked or brings:
-        by = reviewing.who(current().actor)
-        detail = {"version": version.version, "commit_sha": version.commit_sha}
+    widened = reviewing.dependencies(active, version)
+    brings = widened if "dependencies" in s.config.review else {}
+    keyed = op == "update" and bool(s.runner.vault is not None and s.runner.vault.names(name))
+    screened = await screening.screen(s.runner, version, widened)
+    flagged = bool((screened.get("counts") or {}).get("high")) or ("run_id" in screened and not screened["screened"])
+    unsure = proposal(s, op, foreign, version, widened, screened, fresh)
+    if op in s.config.review or name in held.revoked or brings or keyed or foreign or unsure or flagged:
+        detail: dict[str, Any] = {"version": version.version, "commit_sha": version.commit_sha}
+        if foreign:  # the admin sees whose program it is
+            detail["owner"] = held.owners.get(name) or "admin"
+        if screened["screened"] or "run_id" in screened:
+            detail["screening"] = screened
         request = held.ask(op, name, by, **detail, **({"dependencies": brings} if brings else {}))
         noted(s, "review.asked", program=name, version=version.version, op=op, request=request["id"])
         return request
@@ -144,7 +222,9 @@ async def deploy(s: Services, data: dict[str, Any]) -> dict[str, Any]:
     commit, bundle, repo, token = data.get("commit"), data.get("bundle"), data.get("repo"), data.get("token")
     if not isinstance(commit, str):
         raise BadRequest("Send {bundle, commit} (a git bundle, base64) or {repo, commit, token}.")
-    mine = admin(s)
+    mine, started = admin(s), dt.datetime.now(dt.UTC).isoformat()
+    if not mine:
+        unblocked(s)
     try:
         if isinstance(bundle, str):
             version, source = await deploy_bundle(s, bundle, commit, mine), None
@@ -166,7 +246,7 @@ async def deploy(s: Services, data: dict[str, Any]) -> dict[str, Any]:
             repo=source,
             outcome={"status": "done", "code": None},
         )
-    request = None if mine else settle(s, version)
+    request = None if mine else await settle(s, version, fresh=version.deployed_at >= started)
     if mine:
         reviews(s).restore(version.program)
     await forward.committed(s, term)
@@ -254,7 +334,8 @@ async def removal(s: Services, name: str, purge: bool = False) -> dict[str, Any]
     secrets = s.runner.vault.drop(name) if s.runner.vault is not None else 0
     ruleset = 0
     if s.runner.graph is not None:
-        ruleset = (await s.runner.graph.call("delete", {"nodes": [{"type": graphs.RULESET, "key": name}]}))["nodes"]
+        node = {"nodes": [{"type": graphs.RULESET, "key": name}]}
+        ruleset = (await s.runner.graph.call("delete", node, governs=True))["nodes"]
     if s.catalogue is not None:
         s.catalogue.forget(name)
     guard, duck, datasets = s.runner.guard, 0, 0
@@ -332,7 +413,8 @@ async def program_remove(s: Services, name: str, version: Any = None, purge: boo
     try:
         if purge:
             admin_only(s, "Pulling a program's data")
-        if "remove" in s.config.review and not admin(s):
+        foreign = reviews(s).owners.get(name) != reviewing.who(current().actor)  # another's: the removal waits
+        if not admin(s) and ("remove" in s.config.review or foreign):
             return removal_asked(s, name, version)
         done = await removal(s, name, purge) if version is None else version_removal(s, name, version)
     except RrotorError as err:
@@ -374,17 +456,40 @@ async def reviews_list(s: Services, state: Any = None) -> dict[str, Any]:
         "admin": admin(s),
         "requests": held.listed(None if state == "all" else state),
         "revoked": held.revoked,
+        "owners": held.owners,
+        "blocked": held.blocked if admin(s) else {},
     }
 
 
+async def contributor_block(s: Services, who: Any, blocked: bool, note: Any = None) -> dict[str, Any]:
+    """A contributor blocked by the admin (`E_ADMIN` for anyone else), as a request names them (a sign-in's
+    subject, `key:<hash>`): nothing of theirs is placed or asked for again, and what they have waiting is rejected;
+    or unblocked. An audit event `review.block` or `review.unblock`."""
+    on_head(s, "Contributors are blocked")
+    admin_only(s, "Blocking a contributor")
+    if not isinstance(who, str) or not who or (note is not None and not isinstance(note, str)):
+        raise BadRequest("Send {contributor} as a request names them, and note as text.", code="E_INPUTS")
+    if who == reviewing.who(current().actor):
+        raise BadRequest("The admin does not block themselves.", code="E_INPUTS")
+    held = reviews(s)
+    if blocked:
+        done = held.block(who, reviewing.who(current().actor), note)
+        noted(s, "review.block", contributor=who)
+        return {"contributor": who, "blocked": True, **done}
+    was = held.unblock(who)
+    noted(s, "review.unblock", contributor=who)
+    return {"contributor": who, "blocked": False, "was_blocked": was}
+
+
 async def review_decide(
-    s: Services, request: Any, approve: bool, note: Any = None, purge: bool = False
+    s: Services, request: Any, approve: bool, note: Any = None, purge: bool = False, block: bool = False
 ) -> dict[str, Any]:
     """A request decided by the admin (`E_ADMIN` for anyone else). Approved: a deploy's version is made active (an
     app's is left for the catalogue while an approved one serves) and its program is revoked no longer; a removal is
     done (with `purge`, what the program wrote to the graph pulled too), and what refuses it (`E_PROGRAM_BUSY`...)
     leaves the request waiting. Rejected: a deploy's version is removed (the program too, when it has no other); a
-    removal is simply not done. A deploy whose version is gone meanwhile is `E_REVIEW_STALE`: reject it."""
+    removal is simply not done; with `block`, its contributor is blocked too (`contributor_block`). A deploy whose
+    version is gone meanwhile is `E_REVIEW_STALE`: reject it."""
     on_head(s, "Reviews are decided")
     admin_only(s, "Deciding a review")
     if note is not None and not isinstance(note, str):
@@ -416,8 +521,12 @@ async def review_decide(
             if not s.programs.versions(name):
                 s.programs.drop(name)
     decided = dict(held.decide(request, "approved" if approve else "rejected", by, note))
-    if "removal" in extra and found.get("version") is None:
-        held.forget(name, by)
+    if ("removal" in extra and found.get("version") is None) or name not in s.programs.names():
+        held.forget(name, by)  # the program is gone: so is who owned it
+    if block and not approve and found["by"] != by:
+        held.block(str(found["by"]), by, note)
+        noted(s, "review.block", contributor=found["by"])
+        extra["blocked"] = found["by"]
     noted(
         s, f"review.{decided['state']}", program=name, version=found.get("version"), op=found["op"], request=found["id"]
     )
@@ -551,6 +660,8 @@ async def app_publish(s: Services, data: dict[str, Any]) -> dict[str, Any]:
     actor = current().actor
     if s.config.public and actor.get("type") != "sign-in":
         raise Forbidden("Publishing an app is a person's act: sign in to Glyphh for this runtime.", code="E_FORBIDDEN")
+    if not admin(s):
+        unblocked(s)
     name = apps.check_name(data.get("name"))
     files = apps.read_files(data.get("files"))
     manifest = apps.manifest_of(data, name, files)
@@ -584,7 +695,7 @@ async def app_publish(s: Services, data: dict[str, Any]) -> dict[str, Any]:
             repo=None,
             outcome={"status": "done", "code": None},
         )
-    request = settle(s, version, activate=not keep) if made and not mine else None
+    request = await settle(s, version, activate=not keep) if made and not mine else None
     if mine:
         reviews(s).restore(name)
     await forward.committed(s, term)
@@ -638,6 +749,14 @@ async def call(s: Services, data: dict[str, Any], caller: str = "claude", origin
         or not 0 <= clearance <= 1
     ):
         raise BadRequest("Send {program, function, inputs, version?, clearance? (0 to 1), folders?}.")
+    if version is not None and not admin(s):  # a version that waits, or was revoked or replaced, runs for the admin
+        active = s.programs.active(program)
+        if active is None or active.version != version:
+            raise Forbidden(
+                f"Only the active version of {program} runs for you: a version waiting for review runs in a test "
+                "(program_test).",
+                code="E_VERSION_UNREVIEWED",
+            )
     c = s.cluster
     if (
         c is not None
@@ -723,15 +842,26 @@ async def resume(s: Services, run_id: str, value: Any) -> dict[str, Any]:
     if far:
         return await forward.relayed(s, "resume", {"run_id": run_id, "answer": value}, node)
     term = forward.leading(s)
+    owned(s, run_id)
     run = await s.runner.resume(run_id, value)
     await forward.committed(s, term)
     return answer(run)
+
+
+def owned(s: Services, run_id: str) -> Run:
+    """A run the caller may read, answer or cancel: one they asked for, or any, for the admin. Another's is
+    `E_RUN_MISSING`, as a run that is not here: nobody learns another's run ids are real."""
+    run = s.runner.get(run_id)
+    if not admin(s) and (run.owner is None or run.owner != reviewing.who(current().actor)):
+        raise NotFound(f"There is no run {run_id} here.", code="E_RUN_MISSING")
+    return run
 
 
 async def cancel(s: Services, run_id: str) -> dict[str, Any]:
     far, node = forward.elsewhere(s, run_id)
     if far:
         return await forward.relayed(s, "cancel", {"run_id": run_id}, node)
+    owned(s, run_id)
     return answer(await s.runner.cancel(run_id))
 
 
@@ -739,20 +869,24 @@ async def run_status(s: Services, run_id: str) -> dict[str, Any]:
     far, node = forward.elsewhere(s, run_id)
     if far:
         return await forward.relayed(s, "status", {"run_id": run_id}, node)
-    return s.runner.get(run_id).view()
+    return owned(s, run_id).view()
 
 
 async def run_log(s: Services, run_id: str) -> dict[str, Any]:
     far, node = forward.elsewhere(s, run_id)
     if far:
         return await forward.relayed(s, "log", {"run_id": run_id}, node)
-    run = s.runner.get(run_id)
+    run = owned(s, run_id)
     return {"run_id": run.id, "lines": s.runner.records.lines(run.id)}
 
 
 async def approvals(s: Services) -> list[dict[str, Any]]:
-    """The runs waiting for an approval: in a cluster, every node's (a node that does not answer is left out)."""
+    """The runs waiting for an approval: in a cluster, every node's (a node that does not answer is left out). The
+    caller's own, unless they are the admin."""
     here = s.runner.approvals()
+    if not admin(s):
+        me = reviewing.who(current().actor)
+        here = [a for a in here if s.runner.get(a["run_id"]).owner == me]
     c = s.cluster
     if c is None or not c.member:
         return here
@@ -803,6 +937,7 @@ async def secrets_list(s: Services, program: str) -> dict[str, Any]:
 
 async def secret_set(s: Services, program: str, name: str, value: Any) -> dict[str, Any]:
     """A secret's value kept, encrypted, for a program here; an audit event naming it (never the value)."""
+    admin_only(s, "Setting a secret")
     if not isinstance(value, str):
         raise BadRequest("Send {value}: the secret's value, a string.")
     on_head(s, "Secrets are set")
@@ -814,6 +949,7 @@ async def secret_set(s: Services, program: str, name: str, value: Any) -> dict[s
 
 
 async def secret_delete(s: Services, program: str, name: str) -> dict[str, Any]:
+    admin_only(s, "Deleting a secret")
     on_head(s, "Secrets are deleted")
     s.programs.get(program)
     vault(s).delete(program, name)
@@ -850,7 +986,7 @@ async def graph(s: Services, op: str, data: dict[str, Any]) -> dict[str, Any]:
     who, guard = policies.caller(current().actor), s.runner.guard
     if guard is not None:
         guard.graph_before(who, op, data)
-    done = await s.runner.graph.call(op, data)
+    done = await s.runner.graph.call(op, data, governs=admin(s))
     if op in graphs.WRITES and s.audit is not None:
         s.audit.emit(f"graph.{op}", nodes=done["nodes"], edges=done["edges"], outcome={"status": "done", "code": None})
     if op in graphs.WRITES and s.runner.triggers is not None:  # the functions on {graph: <type>} (triggers.py)
@@ -865,10 +1001,11 @@ def guarded(s: Services) -> Guard:
 
 
 def keeper(s: Services) -> policies.Principal:
-    """Who may set the access plan and say what a dataset is: the rrotor's owner (the local token) or a signed-in
-    person, never a runtime key or the link (a key that could grant itself would be no key at all)."""
+    """Who may set the access plan and say what a dataset is: the rrotor's admin, as the local token or a signed-in
+    person, never a runtime key or the link (a key that could grant itself would be no key at all), and never a
+    person who is not the admin (who could grant themselves everything)."""
     who = policies.caller(current().actor)
-    if who.kind not in ("operator", "person"):
+    if who.kind not in ("operator", "person") or not admin(s):
         raise Forbidden(
             "The access plan and the catalog's labels are the owner's to set: the local token, or a sign-in.",
             code="E_FORBIDDEN",
@@ -1020,8 +1157,16 @@ async def ada_run(s: Services, data: dict[str, Any]) -> dict[str, Any]:
 
 async def _rulesets(s: Services) -> dict[str, dict[str, Any]]:
     """Every ruleset the graph holds, by name: `{vars, rules}`, and `on_broken` where it says one."""
-    found = await graph(s, "nodes", {"type": graphs.RULESET, "limit": graphs.LIMIT_MAX})
-    return {n["key"]: rulesets.shaped(n["props"]) for n in found["nodes"]}
+    return {k: rulesets.shaped(p) for k, p in (await governing(s)).items()}
+
+
+async def governing(s: Services) -> dict[str, Any]:
+    """The rulesets the admin wrote, by key (Graph.governing): the head's, as the graph is."""
+    if forward.follower(s):
+        return dict((await forward.relayed(s, "rulesets", {})).get("rulesets") or {})
+    if s.runner.graph is None:
+        raise Unavailable("This rrotor keeps no graph.", code="E_GRAPH")
+    return await asyncio.to_thread(s.runner.graph.governing)
 
 
 async def rules_show(s: Services) -> dict[str, Any]:
@@ -1031,7 +1176,7 @@ async def rules_show(s: Services) -> dict[str, Any]:
     from rrotord.api.routes import audited
 
     held = await _rulesets(s)
-    own = held.pop(rulesets.DEFAULT, None)
+    own, proposals = held.pop(rulesets.DEFAULT, None), held.pop(rulesets.PROPOSALS, None)
     broken = (await audited(s, {"kind": "rules.broken", "limit": "20"}))["events"] if s.audit is not None else []
     shown = ("at", "run_id", "program", "function", "rules", "facts", "action")
     return {
@@ -1039,6 +1184,7 @@ async def rules_show(s: Services) -> dict[str, Any]:
         "built_in": own is None,
         "programs": held,
         "facts": rulesets.FACTS,
+        "proposals": {**(proposals or {"vars": {}, "rules": []}), "facts": rulesets.PROPOSAL_FACTS},
         "broken": [{k: e.get(k) for k in shown} for e in broken],
     }
 
@@ -1048,7 +1194,9 @@ async def rules_set(s: Services, name: str, data: dict[str, Any]) -> dict[str, A
     `on_broken`, what becomes of a run that breaks a rule (`record` or `fail`: the default's is the whole rrotor's,
     a program's its own). What the write does not name (`vars`, `rules`, `on_broken`) stays as it was (the default's,
     as built in). Checked first: rules that do not read are refused `E_REASON`, and rules that cannot all hold (with
-    the default's, for a program's) `E_RULES`, naming them. An audit event `rules.set`, never the rules."""
+    the default's, for a program's) `E_RULES`, naming them. An audit event `rules.set`, never the rules. The
+    admin's alone: rules hold everyone else's runs."""
+    admin_only(s, "Setting rules")
     held = await _rulesets(s)
     default = held.get(rulesets.DEFAULT) or rulesets.BUILTIN
     was = default if name == rulesets.DEFAULT else held.get(name) or {}
@@ -1056,7 +1204,11 @@ async def rules_set(s: Services, name: str, data: dict[str, Any]) -> dict[str, A
     variables, rules, on_broken = reasons.named(kept["vars"], "vars"), reasons.listed(kept["rules"]), kept["on_broken"]
     if on_broken is not None and on_broken not in rulesets.ON_BROKEN:
         raise BadRequest(f"on_broken is {' or '.join(rulesets.ON_BROKEN)}.", code="E_RULES")
+    if name == rulesets.PROPOSALS and on_broken is not None:
+        raise BadRequest("A proposal that breaks a rule is refused: these rules take no on_broken.", code="E_RULES")
     base = {} if name == rulesets.DEFAULT else default
+    if name == rulesets.PROPOSALS:  # held to what rrotor observes of a proposal, not of a run
+        base = {"vars": rulesets.PROPOSAL_VARS, "rules": []}
     together = {
         "vars": {**reasons.named(base.get("vars"), "vars"), **variables},
         "rules": reasons.listed(base.get("rules")) + rules,
@@ -1065,7 +1217,11 @@ async def rules_set(s: Services, name: str, data: dict[str, Any]) -> dict[str, A
     if verdict["verdict"] == "contradiction":
         raise BadRequest(f"These rules cannot all hold: {'; '.join(verdict['rules'])}.", code="E_RULES")
     written = {"vars": variables, "rules": rules} | ({"on_broken": on_broken} if on_broken is not None else {})
-    title = data.get("title") or (f"The rules of {name}" if name != rulesets.DEFAULT else "The rules of every run")
+    titles = {
+        rulesets.DEFAULT: "The rules of every run",
+        rulesets.PROPOSALS: "The rules every proposed change is held to",
+    }
+    title = data.get("title") or titles.get(name) or f"The rules of {name}"
     await graph(s, "upsert", {"nodes": [{"type": graphs.RULESET, "key": name, "title": title, "props": written}]})
     if s.audit is not None:
         outcome = {"status": "done", "code": None}
@@ -1075,6 +1231,7 @@ async def rules_set(s: Services, name: str, data: dict[str, Any]) -> dict[str, A
 
 async def rules_remove(s: Services, name: str) -> dict[str, Any]:
     """A ruleset removed: a program's own rules, or the owner's default (the built-in rules are the default again)."""
+    admin_only(s, "Removing rules")
     done = await graph(s, "delete", {"nodes": [{"type": graphs.RULESET, "key": name}]})
     if s.audit is not None:
         s.audit.emit("rules.remove", name=name, outcome={"status": "done", "code": None})
@@ -1140,6 +1297,7 @@ async def schedules(s: Services) -> dict[str, Any]:
 
 
 async def schedule_pause(s: Services, program: str, name: str, paused: bool) -> dict[str, Any]:
+    admin_only(s, "Pausing and resuming schedules")
     on_head(s, "Schedules are paused and resumed")
     return scheduler(s).pause(program, name, paused)
 

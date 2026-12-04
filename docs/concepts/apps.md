@@ -100,6 +100,23 @@ same deploy, versions, sandbox, vault, hosts, CLIs and audit; its page's calls r
   function `app.functions` does not name is 403 `E_APP_FUNCTION`; a run of another program 404 `E_RUN_MISSING`.
   Every call is a run: `run_status`, `run_log` and the audit log's `run.call` as any.
 
+## Passes: a page rides no session
+
+A page is code someone else wrote, shown to a signed-in person. So it never runs with their session:
+
+- **The door.** `/apps/<name>/` (and the root, for the app there) answers a viewer the gate lets in with a 302 to
+  `/apps/<name>/@<pass>/`: a pass signed by this rrotor (`/data/app_pass.key`) for that app, its version and that
+  viewer, good for 12 hours. A link to the door always works; a stale or forged pass is sent back to it.
+- **An origin of its own.** Under the pass, the page is served with CSP `sandbox` (scripts and forms, never
+  `allow-same-origin`): the browser gives it an opaque origin, so it reads no cookie, sends none, and its requests
+  carry no session. `localStorage` and cookies are not there: keep state in the program. Responses under a pass say
+  `Access-Control-Allow-Origin: null`, `Referrer-Policy: no-referrer` and `Cross-Origin-Opener-Policy: same-origin`.
+- **Its calls carry the pass**, not the person: `./call/…`, `./runs/…/continue` and `./events` resolve under it, and
+  a small script rrotor adds to an HTML page rewrites an absolute `/apps/<name>/…` to the pass's address. Each call
+  is the pass's viewer, at the pass's version, with that app's functions alone (401 `E_APP_PASS` for a bad one).
+- **The API takes no cookie.** The session cookie is read on the doors and `/auth/` alone, never on `/v1` or `/mcp`:
+  a page, or any other site, that sends it there is a caller with nothing.
+
 ## The app at the root
 
 The admin may set one app this rrotor serves at its root, its address alone (`PUT /v1/apps/default` `{name}`, MCP

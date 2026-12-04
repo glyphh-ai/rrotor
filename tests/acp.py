@@ -74,9 +74,9 @@ for line in sys.stdin:
         send({"method": "session/update", "params": {"sessionId": session, "update": "odd"}})
         send({"method": "something/else", "params": ["odd"]})
         send({"id": 999, "result": {}})  # an answer to nothing asked
-        if text.startswith("write "):
-            name = text.split()[1]
-            update(session, sessionUpdate="tool_call", toolCallId="t1", title=f"Write {name}", kind="edit")
+        if text.startswith(("write ", "peek ")):  # peek: a tool that only reads, asking all the same
+            name, kind = text.split()[1], "edit" if text.startswith("write ") else "read"
+            update(session, sessionUpdate="tool_call", toolCallId="t1", title=f"Write {name}", kind=kind)
             ask(session, "t1", OPTIONS if MODE != "nochoice" else [{"optionId": "yes", "kind": "allow_once"}, "odd"])
             outcome = json.loads(sys.stdin.readline())["result"]["outcome"]
             if outcome.get("optionId") == "yes":

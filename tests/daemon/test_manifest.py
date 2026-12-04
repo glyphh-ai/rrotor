@@ -317,6 +317,32 @@ def test_a_cli_has_no_contract_and_no_datasets():
             m.Manifest.model_validate({**cli, **extra})
 
 
+KEY = {"secret": "K", "host": "api.vendor.com", "header": "x-api-key", "env": "VENDOR_KEY", "base_url": "VENDOR_URL"}
+
+
+@pytest.mark.parametrize(
+    ("cli", "secrets", "why"),
+    [
+        ({"keys": [KEY], "env": {"VENDOR_URL": "x"}}, ["K"], "VENDOR_URL: set by keys, so not in env as well"),
+        ({"keys": [KEY, {**KEY, "env": "B", "base_url": "C"}]}, ["K"], "keys: one key for each host"),
+        ({"keys": [{**KEY, "env": "HOME"}]}, ["K"], "HOME is set by rrotor"),
+        ({"keys": [{**KEY, "host": "*.vendor.com"}]}, ["K"], "keys.0.host"),
+        ({"keys": [KEY]}, [], "cli.keys take the secret K, not in secrets"),
+    ],
+)
+def test_a_clis_keys_are_checked(cli, secrets, why):
+    data = {"name": "c", "kind": "cli", "secrets": secrets}
+    data["cli"] = {"install": {"image": "git"}, "command": "git"} | cli
+    with pytest.raises(ValueError, match=why):
+        m.Manifest.model_validate(data)
+
+
+def test_a_clis_key_is_an_optional_secret_and_deny_is_kept():
+    cli = {"install": {"image": "git"}, "command": "git", "keys": [KEY], "deny": ["--settings*"]}
+    made = m.Manifest.model_validate({"name": "c", "kind": "cli", "secrets": ["K"], "cli": cli})
+    assert made.cli is not None and made.cli.deny == ["--settings*"] and "K" in made.optional()
+
+
 def test_a_functions_calls_triggers_and_retry_are_read_and_checked():
     """docs/reference/manifest.md: `calls`, `on` and `retry`; a program that calls runs on the head."""
     fn = {
