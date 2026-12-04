@@ -26,7 +26,7 @@ from rrotord import reason as reasons
 from rrotord import reviews as reviewing
 from rrotord import rules as rulesets
 from rrotord.api import forward
-from rrotord.audit import current
+from rrotord.audit import Who, acting, current
 from rrotord.cluster.transport import ClusterError
 from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, RrotorError, Unavailable
 from rrotord.guard import Guard
@@ -158,14 +158,22 @@ def proposal(
     raise Forbidden(f"This change breaks this rrotor's rules over proposals: {broken}.", code="E_RULES_PROPOSAL")
 
 
-async def settle(s: Services, version: Version, activate: bool = True, fresh: bool = True) -> dict[str, Any] | None:
+async def settle(
+    s: Services,
+    version: Version,
+    activate: bool = True,
+    fresh: bool = True,
+    wait: bool = False,
+    note: str | None = None,
+) -> dict[str, Any] | None:
     """A version a caller who is not the admin just deployed, placed but not active: the request it waits on, when
     this rrotor reviews the change (`create` for a program with no active version, `update` for one with another
     active; any deploy of a revoked program; with `dependencies` reviewed, any that brings in something new from
     outside, which its request names); else None, and the version is made active now (unless `activate` is
     False: an app whose approved version keeps serving). Screened first by review_guard (rrotord/screening.py):
     a high finding, or a guard that did not finish, makes it wait whatever else this rrotor reviews, and the
-    request carries the screening for the admin to read."""
+    request carries the screening for the admin to read. `wait` (a program's proposal, `propose`): it waits
+    whatever this rrotor reviews, its request carrying the program's `note`."""
     held, name, active = reviews(s), version.program, s.programs.active(version.program)
     if active is not None and active.commit_sha == version.commit_sha:
         return None  # the version already running: nothing changes
@@ -180,8 +188,10 @@ async def settle(s: Services, version: Version, activate: bool = True, fresh: bo
     screened = await screening.screen(s.runner, version, widened)
     flagged = bool((screened.get("counts") or {}).get("high")) or ("run_id" in screened and not screened["screened"])
     unsure = proposal(s, op, foreign, version, widened, screened, fresh)
-    if op in s.config.review or name in held.revoked or brings or keyed or foreign or unsure or flagged:
+    if wait or op in s.config.review or name in held.revoked or brings or keyed or foreign or unsure or flagged:
         detail: dict[str, Any] = {"version": version.version, "commit_sha": version.commit_sha}
+        if note:
+            detail["note"] = note
         if foreign:  # the admin sees whose program it is
             detail["owner"] = held.owners.get(name) or "admin"
         if screened["screened"] or "run_id" in screened:
@@ -809,6 +819,34 @@ async def program_test(s: Services, name: str, data: dict[str, Any], caller: str
         program=name, function=function, inputs=inputs, version=found.version, caller=caller, origin="test", trial=True
     )
     return answer(run)
+
+
+async def propose(s: Services, run: Run, name: str, files: dict[str, str], note: str | None) -> dict[str, Any]:
+    """A program's proposal (ctx.propose; docs/concepts/reviews.md, proposals by programs): its files placed as a
+    version of `name` (`Deployer.from_files`, the tree's rules too), then settled as the program, `program:<its
+    name>`, never the admin: refused when blocked, claimed, screened by review_guard and held to the rules over
+    proposals as any contributor's change is, and waiting for the admin whatever this rrotor reviews. Answers
+    `{request, version, state, screening}` (the screening's counts); `request` None, `state: active`, when the files
+    are the version already active. An audit event `program.proposed`."""
+    try:
+        said = json.loads(files["glyphh.json"]).get("name")
+    except (KeyError, ValueError, AttributeError):
+        said = None
+    if said != name:
+        raise BadRequest(f"A proposal of {name} carries a glyphh.json that names it.", code="E_PROPOSE")
+    with acting(Who({"type": "program", "sub": f"program:{run.program}"}, None, "program")):
+        unblocked(s)
+        version, made = await s.deployer.from_files({p: t.encode() for p, t in files.items()}, activate=False)
+        request = await settle(s, version, fresh=made, wait=True, note=note)
+        screened = (request or {}).get("screening") or {}
+        done = {
+            "request": request["id"] if request is not None else None,
+            "version": version.version,
+            "state": "pending" if request is not None else "active",
+            "screening": screened.get("counts") or {},
+        }
+        noted(s, "program.proposed", program=name, version=version.version, by=run.id, request=done["request"])
+    return done
 
 
 async def clis_list(s: Services) -> dict[str, Any]:

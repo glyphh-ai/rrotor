@@ -5,12 +5,14 @@ request does here (rrotord/api/forward.py)."""
 
 from __future__ import annotations
 
+import functools
+
 from aiohttp import web
 from aiohttp.typedefs import Middleware
 
 from rrotord import apps
 from rrotord.access import Access
-from rrotord.api import forward
+from rrotord.api import forward, ops
 from rrotord.api.cors import cors
 from rrotord.api.errors import AUDIT, Handler, errors
 from rrotord.api.gate import gate
@@ -92,6 +94,7 @@ def make(services: Services) -> web.Application:
     telemetry = services.drain.telemetry if services.drain is not None else None
     if services.passes is None:
         services.passes = Passes(services.config.data)
+    services.runner.proposer = functools.partial(ops.propose, services)  # ctx.propose, settled as any proposal
     app = web.Application(
         middlewares=[
             context(telemetry),

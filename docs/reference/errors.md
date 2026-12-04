@@ -78,6 +78,8 @@ without one is a failed run's, or is raised inside a cluster or at start.
 | `E_CALL_CYCLE` | in a program, dead letter | The function is in the chain's path already: A calls B calls A, or a run triggered by its own event |
 | `E_BUDGET` | in a program | The chain's runs (`RROTOR_CALL_RUNS`) or seconds (`RROTOR_CALL_SECONDS`) are spent |
 | `E_CALL` | in a program | A child that ended other than `done` with no code of its own (cancelled, expired) |
+| `E_PROPOSE_UNDECLARED` | in a program | `ctx.propose` by a program whose manifest does not say `"propose": true` ([proposals by programs](../concepts/reviews.md#proposals-by-programs)) |
+| `E_PROPOSE` | in a program | A proposal that is not one: files that are not text, a `glyphh.json` that does not name the program, more than 500 files or 4 MB, or a rrotor that takes none |
 | `E_HOOK` | 400 | A hook with no event id, one longer than 200 characters or with control characters, a body over 64 KB or not JSON ([triggers](../concepts/runs.md#triggers)) |
 | `E_HOOK_MISSING` | 404 | The function's `on` has no `{hook: true}` |
 | `E_QUEUE_FULL` | 503 | The trigger queue holds `RROTOR_TRIGGER_QUEUE` events: send the hook again later (`Retry-After`) |

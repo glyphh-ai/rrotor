@@ -69,6 +69,26 @@ tight, whatever the version's manifest says:
 What it is refused answers `E_TRIAL` in the program. The run says `trial: true` and its origin is `test`; it is an
 audit event `run.test`, not `run.call`, and it is the caller's own, as any run.
 
+## Proposals by programs
+
+A program whose manifest says `"propose": true` may propose a version of a program itself, with
+`ctx.propose(name, files={path: text}, note=...)` ([the SDK](../reference/sdk.md)): an agent's draft, a pipeline
+that writes the next pipeline. rrotord places the files as the program's next version (as a published app's are,
+held to the same rules of the tree), never active, and settles it as the program `program:<its name>`, never as the
+admin, even when the admin started the run:
+
+- it is a contributor like any other: blocked by the admin (`E_BLOCKED`, by `program:<its name>`), the owner of a
+  program it is first to place, and refused a built-in (`E_OWNER`);
+- it is screened by `review_guard` and held to the rules over proposals (`E_RULES_PROPOSAL`);
+- it always waits for the admin, whatever `RROTOR_REVIEW` says; its request names `by: program:<its name>` and
+  carries the `note`.
+
+It answers `{request, version, state: "pending", screening}` (the screening's counts); files that are the version
+already active answer `request: null`, `state: "active"`. A test of a version proposes nothing (`E_TRIAL`).
+`propose` widens what a version may do (its `access`), so a deploy that adds it waits where dependencies are
+reviewed, and the rules over proposals read it as `proposes`. Each proposal is an audit event `program.proposed`,
+a refusal too.
+
 ## Screening
 
 Every change a contributor proposes is screened before the admin reads it, by `review_guard`
@@ -109,7 +129,7 @@ The facts (`GET /v1/rules` lists them under `proposals.facts`): `op` (`create`, 
 what it widens (`hosts_added`, `wildcard_hosts_added`, `secrets_added`, `packages_added`, `clis_added`,
 `connections_added`, `calls_added`, `triggers_added`, `hooks_added`, `access_added`, `public_added`,
 `libraries_added`, `streams_added`, `approvals_removed`, `limits_raised`), its `limit_seconds` and
-`limit_memory_mb`, `graph_write`, `ada_write`, and its screening (`screened`, `screen_high`, `screen_medium`). A
+`limit_memory_mb`, `graph_write`, `ada_write`, `proposes`, and its screening (`screened`, `screen_high`, `screen_medium`). A
 proposal that breaks a rule is refused `E_RULES_PROPOSAL`, naming the rules, and taken away (an audit event
 `review.refused`); rules the solver cannot judge make it wait. The admin's own changes are not held to them.
 

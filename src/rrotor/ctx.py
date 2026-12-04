@@ -21,6 +21,7 @@ from rrotor.errors import (
     CliError,
     DatabaseUndeclared,
     NotJson,
+    ProposeError,
     SecretMissing,
     SecretUndeclared,
     StepUndeclared,
@@ -379,6 +380,27 @@ class Ctx:
         failed: dict[str, Any] = data if isinstance(data, dict) else {}
         why = failed.get("reason") or f"the run ended {status}"
         raise CallError(f"{program}.{function}: {why}", str(failed.get("code") or "E_CALL"))
+
+    def propose(self, name: str, files: Mapping[str, str], *, note: str | None = None) -> dict[str, Any]:
+        """A version of a program proposed to this rrotor's admin (docs/concepts/reviews.md, proposals by programs):
+        `files` (each path in the version, to its text; glyphh.json naming `name`) placed as its next version, never
+        made active by this: screened, held to the admin's rules over proposals, and waiting for the admin whatever
+        the rrotor reviews. Needs `"propose": true` in glyphh.json. Answers `{request, version, state, screening}`
+        (the screening's counts). Once per run, like a checkpoint: the same files and note answer what they did. A
+        refusal raises `ProposeError` with its code."""
+        given = {str(path): str(text) for path, text in files.items()}
+        digest = hashlib.sha256(json.dumps([name, given, note], sort_keys=True).encode()).hexdigest()[:16]
+        step = f"propose:{name}:{digest}"
+        if step in self._state.checkpoints:
+            return dict(self._state.checkpoints[step])
+        answer = self._request({"propose": {"program": name, "files": given, "note": note, "step": step}})
+        data = answer.get("data")
+        if answer.get("status") == "done" and isinstance(data, dict):
+            return dict(self.checkpoint(step, lambda: data))
+        failed: dict[str, Any] = data if isinstance(data, dict) else {}
+        raise ProposeError(
+            f"A proposal of {name}: {failed.get('reason') or 'refused'}", str(failed.get("code") or "E_PROPOSE")
+        )
 
     def log(self, message: str, **detail: Any) -> None:
         self._sink("log", {"message": str(message), "detail": _json_value(detail, "A log line's detail")})

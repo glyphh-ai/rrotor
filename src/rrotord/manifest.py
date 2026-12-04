@@ -672,6 +672,8 @@ class Manifest(BaseModel):
     duck: Literal["read", "write"] | None = None
     # its calls may carry folders of this machine (rrotord/folders.py), mounted for the run and told as ctx.folders
     folders: bool = False
+    # it may propose a version of a program (ctx.propose): placed, screened, and waiting for the admin always
+    propose: bool = False
     # what it is and what it reads and makes (docs/reference/manifest.md, contract): for discovery, never a grant
     contract: Contract | None = None
     # its DuckDB tables, said: key, columns, and what publication will check (docs/reference/manifest.md, datasets)
@@ -761,6 +763,7 @@ class Manifest(BaseModel):
                 ("ada", self.ada),
                 ("duck", self.duck),
                 ("folders", self.folders),
+                ("propose", self.propose),
                 ("contract", self.contract),
                 ("datasets", self.datasets),
                 ("connections", self.connections),

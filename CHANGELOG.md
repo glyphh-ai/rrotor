@@ -27,6 +27,10 @@ is named under **Migration** in its version, and the [release notes](docs/releas
   (MCP `program_test`) runs any placed version, a waiting one too, held tight: no secret, no network, no CLI, agent,
   call or connection, nothing written, nothing emitted, no trigger fired (`E_TRIAL`); the run says `trial`, audited
   `run.test`.
+- **Proposals by programs** ([reviews](docs/concepts/reviews.md#proposals-by-programs)): a program with
+  `"propose": true` proposes a version with `ctx.propose(name, files, note=)`, placed and settled as
+  `program:<name>`, never the admin: screened, held to the rules over proposals (fact `proposes`), and waiting for
+  the admin always; `ProposeError`, `FakeProposals` in `rrotor.testing`, audited `program.proposed`.
 
 ### Security
 

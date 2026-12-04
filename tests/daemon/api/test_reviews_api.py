@@ -20,11 +20,13 @@ from rrotord.api import forward, ops
 from rrotord.api.app import make
 from rrotord.audit import Audit
 from rrotord.catalogue import Catalogue
-from rrotord.errors import Forbidden
+from rrotord.errors import Forbidden, RrotorError
 from rrotord.graph import Graph
 from rrotord.manifest import Manifest
 from rrotord.programs import Version
 from rrotord.rules import PROPOSAL_FACTS, PROPOSALS, Rules, proposed
+from rrotord.runner import engine
+from rrotord.runner.record import Run
 from tests.daemon.api.conftest import Api, services
 from tests.daemon.api.test_apps import publish_body
 from tests.daemon.api.test_hosted import Vouches
@@ -447,7 +449,11 @@ def test_the_facts_of_a_proposal(tmp_path: Path):
     assert (facts["hooks_added"], facts["triggers_added"], facts["graph_write"], facts["ada_write"]) == (1, 1, 1, 1)
     assert (facts["limit_seconds"], facts["limit_memory_mb"]) == (300, 512)
     assert set(facts) == set(PROPOSAL_FACTS)
-    assert (facts["screened"], facts["screen_high"], facts["screen_medium"]) == (0, 0, 0)
+    assert (facts["screened"], facts["screen_high"], facts["screen_medium"], facts["proposes"]) == (0, 0, 0, 0)
+    m = m.model_copy(update={"propose": True})
+    proposer = Version("sample", 2, "b" * 40, "2026-12-04T00:00:00+00:00", tmp_path, m)
+    assert proposed("update", False, proposer, reviewing.dependencies(version, proposer))["proposes"] == 1
+    assert reviewing.dependencies(version, proposer)["access"] == ["propose"]  # it widens what the version may do
     screened = proposed("update", False, version, {}, {"screened": True, "counts": {"high": 2, "medium": 1}})
     assert (screened["screened"], screened["screen_high"], screened["screen_medium"]) == (1, 2, 1)
 
@@ -694,3 +700,75 @@ async def test_a_waiting_version_is_tested_by_who_proposed_it_and_the_admin(team
     monkeypatch.setattr(forward, "relayed", relayed)
     assert (await ops.program_test(team.api.services, "sample", {"version": 1}))["trial"] is True
     assert served == ["program_test"]  # a follower's test is the head's
+
+
+# A program's proposals (ctx.propose; docs/concepts/reviews.md, proposals by programs): placed and settled as the
+# program's own, never the admin's, and waiting for the admin whatever the rrotor reviews.
+
+AUTHOR = """
+import json
+from rrotor import ProposeError, Result
+
+def start(ctx, inputs):
+    files = {"glyphh.json": json.dumps(inputs["manifest"]), "program.py": inputs.get("source", "")}
+    try:
+        said = ctx.propose(inputs["name"], files, note=inputs.get("note"))
+    except ProposeError as err:
+        return Result.done({"refused": err.code})
+    again = ctx.propose(inputs["name"], files, note=inputs.get("note"))  # once per run: the same answer
+    return Result.done({**said, "same": again == said})
+"""
+
+
+async def authored(team: Team, program: str = "author", **inputs: Any) -> dict[str, Any]:
+    asked = {"name": "drafted", "manifest": manifest("drafted"), "source": DONE_PROGRAM, **inputs}
+    status, ran = await team.send(team.admin, "POST", "/v1/runs", json={"program": program, "inputs": asked})
+    assert (status, ran["status"]) == (200, "done"), ran
+    found: dict[str, Any] = ran["data"]
+    return found
+
+
+async def test_a_program_proposes_a_version_that_waits_for_the_admin_whatever_is_reviewed(team: Team):
+    ruled(team)  # nothing waits of its own accord here, yet a program's proposal does
+    s = team.api.services
+    s.runner.audit = s.audit  # one audit, as the daemon wires it
+    install(s.programs, manifest("author", propose=True), AUTHOR)
+    said = await authored(team, note="A draft from a run.")
+    assert (said["state"], said["version"], said["screening"], said["same"]) == ("pending", 1, {}, True)
+    assert s.programs.active("drafted") is None  # placed, not active
+    request = ops.reviews(s).requests[said["request"]]
+    assert (request["by"], request["note"], request["op"]) == ("program:author", "A draft from a run.", "create")
+    assert "review.asked" in kinds(team)  # the admin ran it; the program, not the admin, proposed it
+    status, _ = await team.send(team.admin, "POST", f"/v1/reviews/{said['request']}/approve")
+    assert status == 200 and s.programs.active("drafted") is not None
+    again = await authored(team, note="A draft from a run.")
+    assert (again["request"], again["state"]) == (None, "active")  # the version already running: nothing changes
+    assert (await authored(team, name="other"))["refused"] == "E_PROPOSE"  # its glyphh.json names drafted
+    install(s.programs, manifest("plain"), AUTHOR)
+    assert (await authored(team, "plain"))["refused"] == "E_PROPOSE_UNDECLARED"
+    status, _ = await team.send(team.admin, "PUT", "/v1/contributors/program:author/block")
+    assert status == 200
+    assert (await authored(team, manifest=manifest("drafted", description="two")))["refused"] == "E_BLOCKED"
+    audit = s.audit
+    assert audit is not None
+    events = audit.query({"limit": "200", "kind": "program.proposed"})["events"]
+    assert [e["outcome"]["status"] for e in reversed(events)] == ["done", "done", "refused", "refused", "refused"]
+
+
+async def test_a_proposal_is_refused_when_it_is_not_one(team: Team, monkeypatch: pytest.MonkeyPatch):
+    s = team.api.services
+    install(s.programs, manifest("author", propose=True), AUTHOR)
+    run = Run("r1", "author", 1, "a" * 40, "start", {}, "claude", "api")
+    files = {"glyphh.json": "{}"}
+    for bad in ({"program": 1, "files": files}, {"program": "x", "files": {"a": 1}}, {"program": "x", "note": 2}):
+        assert (await s.runner.program_propose(run, bad))["data"]["code"] == "E_PROPOSE"
+    monkeypatch.setattr(engine, "PROPOSAL_FILES", 0)
+    said = await s.runner.program_propose(run, {"program": "x", "files": files})
+    assert "at most 0 files" in said["data"]["reason"]
+    s.runner.proposer = None
+    said = await s.runner.program_propose(run, {"program": "x", "files": files})
+    assert said["data"]["reason"] == "This rrotor takes no proposals from programs."
+    asked = await s.runner.program_cli(dataclasses.replace(run, trial=True), {"propose": {"program": "x"}})
+    assert (asked["step"], asked["data"]["code"]) == ("propose", "E_TRIAL")
+    with pytest.raises(RrotorError, match="names it"):
+        await ops.propose(s, run, "x", {"glyphh.json": "[]"}, None)

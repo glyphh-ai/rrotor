@@ -705,6 +705,27 @@ class FakeCatalog:
         return {"status": "done", "data": {"datasets": sorted(listed, key=lambda e: str(e["name"]))}}
 
 
+class FakeProposals:
+    """The rrotor's admin as a program's ctx.propose meets it in tests: each proposal kept (`proposed`: the program,
+    its files, the note) and answered waiting, its version the next of that program's proposed here; with `refuse`
+    (a code: E_RULES_PROPOSAL, E_BLOCKED, ...), every one refused with it. A Harness without one refuses
+    E_PROPOSE_UNDECLARED, as rrotor does a manifest without `"propose": true`."""
+
+    def __init__(self, refuse: str | None = None) -> None:
+        self.refuse = refuse
+        self.proposed: list[tuple[str, dict[str, str], str | None]] = []
+
+    def ask(self, ask: dict[str, Any]) -> dict[str, Any]:
+        """One proposal, answered as rrotor answers the worker."""
+        if self.refuse is not None:
+            return {"status": "failed", "data": {"code": self.refuse, "reason": "This test refuses it."}}
+        self.proposed.append((str(ask["program"]), dict(ask["files"]), ask.get("note")))
+        version = sum(name == ask["program"] for name, _, _ in self.proposed)
+        screening = {"high": 0, "medium": 0, "low": 0}
+        said = {"request": f"request-{len(self.proposed)}", "version": version, "state": "pending"}
+        return {"status": "done", "data": {**said, "screening": screening}}
+
+
 class Harness:
     """One run of a program module: `call`, then `resume` with each answer, as rrotor would."""
 
@@ -731,7 +752,9 @@ class Harness:
         catalog: FakeCatalog | None = None,
         calls: Mapping[str, Any] | None = None,
         connections: Mapping[str, FakeConnection] | None = None,
+        proposals: FakeProposals | None = None,
     ) -> None:
+        self.proposals = proposals  # ctx.propose: none refuses, as a manifest without "propose": true does
         self.connections = dict(connections or {})  # ctx.connection: the connections the manifest names
         # ctx.call: what each `<program>.<function>` answers: a Result, its data (done), or a function of the inputs
         # answering either; one not named is refused E_CALL_UNDECLARED, as its absence from `calls` is on rrotor
@@ -811,6 +834,11 @@ class Harness:
     def _cli(self, ask: dict[str, Any]) -> dict[str, Any]:
         if "call" in ask:
             return self._call(ask["call"])
+        if "propose" in ask:
+            if self.proposals is None:
+                reason = 'This test has no proposals (on rrotor: glyphh.json does not say "propose": true).'
+                return {"status": "failed", "data": {"code": "E_PROPOSE_UNDECLARED", "reason": reason}}
+            return self.proposals.ask(ask["propose"])
         name = ask["cli"]
         fake = self.clis[name]
         assert fake is not None  # noqa: S101  (ctx.cli refuses a CLI that is not here first)

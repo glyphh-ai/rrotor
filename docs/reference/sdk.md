@@ -30,6 +30,7 @@ ctx.secrets["NAME"], ctx.secrets.get("NAME")   # a secret the manifest declares 
 ctx.cli(name, args, stdin=None) -> CliResult   # a command of a CLI the manifest names: exit_code, stdout, stderr
 ctx.agent(name, approve=False) -> Agent        # a session with a CLI that is an agent (ACP): .prompt(text), .end() (agents)
 ctx.call(program, function, inputs=None, *, key=None)   # another program's function, a child run: its data (calls)
+ctx.propose(name, files, *, note=None)         # a version of a program proposed to the admin ("propose": true): {request, version, state, screening}
 ctx.graph                     # the rrotor's graph ("graph": "read" or "write"): rows, upsert, search, node, … (the graph)
 ctx.ada                       # the rrotor's Ada models ("ada": "read" or "write"): decide, record, models, … (Ada models)
 ctx.duck                      # its own DuckDB database ("duck": "read" or "write"): query, execute, load, tables, file, data, publish, watermark (DuckDB)
@@ -74,6 +75,15 @@ Ada with `ctx.ada`, not with the SDK: the sandbox has no route to a local rrotor
   waiting with the child's step and prompt; the answer to this run goes to the child, and the function runs again.
   A refusal or a child that ends other than `done` raises `CallError` with its `code`: `E_CALL_UNDECLARED`,
   `E_CALL_DENIED`, `E_CALL_DEPTH`, `E_CALL_CYCLE`, `E_BUDGET`, the child's own code, or `E_CALL`.
+- **`ctx.propose`** ([proposals by programs](../concepts/reviews.md#proposals-by-programs)) proposes a version of a
+  program: `files` maps each path in the version to its text, and its `glyphh.json` names `name`. rrotor places it
+  as the program's next version, never active, and settles it as this program's own proposal (`program:<its
+  name>`), never the admin's: screened, held to the rules over proposals, and waiting for the admin whatever the
+  rrotor reviews. It answers `{request, version, state, screening}` (`screening`: the counts; `request` is `None`,
+  `state: active`, when the files are the version already active). Like `ctx.call` it rides the `cli` request (with
+  `propose`) and is a checkpoint: the same files and note answer what they did. A refusal raises `ProposeError` with
+  its `code`: `E_PROPOSE_UNDECLARED`, `E_PROPOSE`, `E_DEPLOY`, `E_BLOCKED`, `E_OWNER`, `E_RULES_PROPOSAL`,
+  `E_REVIEW_QUEUE`, `E_TRIAL`.
 - **A triggered function** ([triggers](../concepts/runs.md#triggers)) is called with `inputs = {"event": {id, kind,
   subject, ...}}` and `ctx.caller == "trigger"`.
 - **Approved learning:** under `"ada": {"access": "write", "learn": "approved"}`, `ctx.ada.grade(...,
@@ -132,7 +142,10 @@ Ada with `ctx.ada`, not with the SDK: the sandbox has no route to a local rrotor
   `E_DUCK` when the test set none. `catalog=FakeCatalog([{"name": "duck:billing/subscriptions", "kind": "duck",
   …}])` is the catalog `ctx.catalog` reads: its search is by plain words. `calls={"billing.check": {"ok": True}}`
   answers `ctx.call` (data, a `Result`, or a function of the inputs answering either; `h.call_calls` lists each call
-  made); a callee not named is refused `E_CALL_UNDECLARED`. `h.ada.approvals` lists each `(op, approval)` a grade or
+  made); a callee not named is refused `E_CALL_UNDECLARED`. `proposals=FakeProposals()` answers `ctx.propose`
+  waiting, each proposal kept in `h.proposals.proposed` (the program, its files, the note);
+  `FakeProposals(refuse="E_RULES_PROPOSAL")` refuses every one with that code, and a Harness without one refuses
+  `E_PROPOSE_UNDECLARED`. `h.ada.approvals` lists each `(op, approval)` a grade or
   a record named.
 - **`load` and `end` are rrotor's:** it calls a program's `load(ctx)` before every run and `end(ctx)` after, so a
   helper of another shape must not take those names (a pipeline's last step is `store`, not `load`).

@@ -100,6 +100,10 @@ log = logging.getLogger("rrotor.runner")
 # a chain of calls (docs/concepts/runs.md, calls): how deep it goes, and the runs and seconds its children share
 CALL_DEPTH, CALL_RUNS, CALL_SECONDS = 4, 32, 900.0
 CALL = "call"  # a child run's origin, and the step a refused call fails at
+PROPOSE = "propose"  # the step a refused proposal (ctx.propose) fails at
+PROPOSAL_FILES, PROPOSAL_BYTES = 500, 4 * 1024 * 1024  # what one proposal's files may hold: files, and bytes
+# places and settles a program's proposal (rrotord/api/ops.py, propose): the run, the program, its files, a note
+Proposer = Callable[[Run, str, dict[str, str], str | None], Awaitable[dict[str, Any]]]
 GRACE = 15.0  # past a run's seconds before its worker is killed (the worker stops itself first)
 END_WAIT = 35.0
 WAIT_LIMIT = 15 * 60.0
@@ -204,6 +208,7 @@ class Runner:
         self.notes: dict[str, dict[str, int]] = {}  # each run's messages so far, by kind, and their bytes
         self.spent: dict[str, int] = {}  # each chain's children so far, by the chain's id (its budget of runs)
         self.triggers: Triggers | None = None  # the queue of events a run's end, a publication or a write adds to
+        self.proposer: Proposer | None = None  # a program's proposal placed and settled; none: none is taken
         # what calls the programs' connections (rrotord/connections.py); none given: MCP ones only, with no licence
         self.connections = connections or Connections(vault, None)
         self.connecting: dict[str, set[asyncio.Task[dict[str, Any]]]] = {}  # each run's connection calls in flight
@@ -887,10 +892,12 @@ class Runner:
         `agent` in what it asks, a call of a session with the CLI as an agent (`program_agent`)."""
         name, args, stdin = str(ask.get("cli") or ""), ask.get("args"), ask.get("stdin")
         if run.trial:
-            step = CALL if isinstance(ask.get("call"), dict) else CLI
-            return failed(step, "E_TRIAL", "A test of a version runs no CLI, agent or other program.")
+            step = CALL if isinstance(ask.get("call"), dict) else PROPOSE if "propose" in ask else CLI
+            return failed(step, "E_TRIAL", "A test of a version runs no CLI, agent or other program, nor proposes.")
         if isinstance(ask.get("call"), dict):  # ctx.call rides the same request (rrotor/ctx.py)
             return await self.program_call(run, ask["call"])
+        if isinstance(ask.get("propose"), dict):  # and ctx.propose
+            return await self.program_propose(run, ask["propose"])
         if isinstance(ask.get("agent"), dict):
             return await self.program_agent(run, name, ask["agent"])
         self._count(run, "cli_calls")
@@ -1120,6 +1127,40 @@ class Runner:
         """What a test of a version does not do (`op`: this ask is one), refused 403 `E_TRIAL`."""
         if run.trial and op:
             raise Forbidden(f"A test of a version makes no {what}.", code="E_TRIAL")
+
+    async def program_propose(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.propose: a version of a program, its files given as text, placed and settled as the
+        program's own proposal (`proposer`), never the admin's: screened, held to the rules over proposals, and
+        waiting for the admin. Its manifest must say `"propose": true` (E_PROPOSE_UNDECLARED); at most
+        PROPOSAL_FILES files and PROPOSAL_BYTES bytes. Answers `{request, version, state, screening}`. Each is an
+        audit event `program.proposed`, a refusal too."""
+        name, files, note = ask.get("program"), ask.get("files"), ask.get("note")
+        self._count(run, "proposals")
+        try:
+            if not self.programs.get(run.program, run.version).manifest.propose:
+                raise Forbidden(
+                    f'{run.program} does not say "propose": true in glyphh.json.', code="E_PROPOSE_UNDECLARED"
+                )
+            if self.proposer is None:
+                raise Forbidden("This rrotor takes no proposals from programs.", code="E_PROPOSE")
+            if (
+                not isinstance(name, str)
+                or not isinstance(files, dict)
+                or not all(isinstance(k, str) and isinstance(v, str) for k, v in files.items())
+                or not (note is None or isinstance(note, str))
+            ):
+                raise BadRequest("A proposal is {program, files: {path: text}, note?}.", code="E_PROPOSE")
+            if len(files) > PROPOSAL_FILES or sum(len(v.encode()) for v in files.values()) > PROPOSAL_BYTES:
+                raise BadRequest(
+                    f"A proposal holds at most {PROPOSAL_FILES} files and {PROPOSAL_BYTES >> 20} MB.", code="E_PROPOSE"
+                )
+            self._on_head(run, "A proposal")
+            said = await self.proposer(run, name, files, note)
+        except RrotorError as err:
+            self._audit("program.proposed", program=name, by=run.id, outcome={"status": "refused", "code": err.code})
+            return failed(PROPOSE, err.code, err.message)
+        self.records.log(run.id, {"event": "propose", "program": name, **said})
+        return {"status": "done", "data": said}
 
     def _on_head(self, run: Run, what: str) -> None:
         """What only the cluster's head does (a call, a write of DuckDB), refused on a follower: a run that went on
