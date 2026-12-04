@@ -119,6 +119,17 @@ class Retry(BaseModel):
         return seconds_of(self.backoff) * float(2 ** (attempt - 1))
 
 
+class Recurs(BaseModel):
+    """A declared loop (`recurs`, docs/specs/chn-completion.md, 1): the function may run itself again with new inputs
+    (ctx.recur), as a new run once this one ends `done`, at most `max` iterations in all, within `seconds` of the
+    first and `tokens` of inference, all its iterations together (each unset: no limit of its own)."""
+
+    model_config = ConfigDict(extra="forbid")
+    max: int = Field(ge=2, le=1_000_000)
+    seconds: int | None = Field(None, ge=1)
+    tokens: int | None = Field(None, ge=1)
+
+
 class Function(BaseModel):
     model_config = ConfigDict(extra="forbid")
     description: str = ""
@@ -160,6 +171,7 @@ class Function(BaseModel):
     # written, a hook posted to it
     on: list[Trigger] = Field([], max_length=50)
     retry: Retry | None = None  # a triggered run that failed, run again: at most `max` times, `backoff` doubling
+    recurs: Recurs | None = None  # a loop it may run as (ctx.recur); none: it never runs itself again
 
     @field_validator("calls")
     @classmethod

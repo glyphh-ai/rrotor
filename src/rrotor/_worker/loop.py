@@ -209,6 +209,8 @@ class Worker:
             home=Path(start.get("program", "/program")),
             clearance=float(start.get("clearance", 1.0)),
             caller=str(start.get("caller", "claude")),
+            initiator=start.get("initiator"),
+            loop=start.get("loop"),
             readonly=bool(start.get("readonly")),
             secrets=Secrets(secrets.get("declared") or (), secrets.get("values") or {}),
             database=Path(start["data"]) / DATABASE if start.get("sqlite") and start.get("data") else None,

@@ -54,7 +54,12 @@ async def test_a_program_reads_every_programs_runs_and_their_counts(env):
         "created_at",
         "seconds",
         "by",
+        "initiator",
+        "loop",
+        "outcome",
+        "grades",
     }
+    assert said["runs"][0]["initiator"] == {"type": "rrotor", "id": "rrotor"}  # rrotor's own work: no one asked
     assert "never shown" not in str(said)
     assert said["counts"]["programs"] == {"worker": {"start": {"done": 2}}, "watcher": {"start": {"running": 1}}}
     assert said["counts"]["calls"] == [{"from": "worker.start", "to": "worker.start", "via": "program", "runs": 1}]

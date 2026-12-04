@@ -53,6 +53,17 @@ class Run:
     # a test of a version (program_test, docs/concepts/reviews.md, testing a version): no secret, no network, no
     # CLI, agent, call or connection, nothing written, nothing emitted and no trigger fired
     trial: bool = False
+    # who or what started the root of the work this run is part of (docs/specs/chn-completion.md, 10): {type, id,
+    # via}, set once at the root from the authenticated caller and copied unchanged to every run after it
+    initiator: dict[str, Any] | None = None
+    # the declared loop it is an iteration of (`recurs`, ctx.recur): {id, iteration, started, max, seconds, tokens}
+    loop: dict[str, Any] | None = None
+    # the functions it called and the versions they resolved to: [{program, function, version, run_id}]
+    called: list[dict[str, Any]] = field(default_factory=list)
+    # what rrotor observed of it when it ended (docs/specs/chn-completion.md, 6); None while it has not ended
+    outcome: dict[str, Any] | None = None
+    # the grades programs gave it (ctx.grade, run_grade): [{score, objective, note, by, at}]
+    grades: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def final(self) -> bool:
@@ -73,6 +84,11 @@ class Run:
             "ended_at": self.ended_at,
             "seconds": round(self.seconds, 3),
             "result": self.result,
+            "initiator": self.initiator,
+            **({"loop": {"id": self.loop["id"], "iteration": self.loop["iteration"]}} if self.loop else {}),
+            **({"called": self.called} if self.called else {}),
+            **({"outcome": self.outcome} if self.outcome is not None else {}),
+            **({"grades": self.grades} if self.grades else {}),
             **({"trial": True} if self.trial else {}),
         }
 

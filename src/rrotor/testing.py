@@ -785,7 +785,15 @@ class Harness:
         connections: Mapping[str, FakeConnection] | None = None,
         proposals: FakeProposals | None = None,
         history: FakeHistory | None = None,
+        recurs: int | None = None,
+        loop: Mapping[str, Any] | None = None,
+        initiator: Mapping[str, Any] | None = None,
     ) -> None:
+        # ctx.recur: the loop's max iterations (none refuses E_RECUR_UNDECLARED, as a function without `recurs`
+        # does); each next iteration asked is kept in `recurred` (its inputs), never run; `loop` is ctx.loop
+        self.recurs, self.loop, self.initiator = recurs, loop, initiator
+        self.recurred: list[dict[str, Any]] = []
+        self.once: dict[str, Any] = {}  # ctx.once: each key's answer, kept across the calls of this Harness
         self.proposals = proposals  # ctx.propose: none refuses, as a manifest without "propose": true does
         self.history = history  # ctx.history: none refuses, as a manifest without "history": "read" does
         self.connections = dict(connections or {})  # ctx.connection: the connections the manifest names
@@ -846,6 +854,8 @@ class Harness:
             duck=Duck(self.duck.access, self.duck.ask),
             catalog=Catalog(self.catalog.ask),
             folders=self.folders,
+            initiator=self.initiator,
+            loop=self.loop,
             connections=Connections(
                 {name: {"kind": c.kind, "tools": c.tools} for name, c in self.connections.items()},
                 lambda ask: self.connections[ask["connection"]].ask(ask),
@@ -864,9 +874,32 @@ class Harness:
         found = answer if isinstance(answer, Result) else Result.done(answer)
         return {**found.to_json(), "run_id": f"call-{callee}"}
 
+    def _recur(self, ask: dict[str, Any]) -> dict[str, Any]:
+        """ctx.recur, answered as rrotor would: the next iteration kept, or refused past the loop's max."""
+        if self.recurs is None:
+            reason = "This test declares no loop (on rrotor: the function's glyphh.json says no recurs)."
+            return {"status": "failed", "data": {"code": "E_RECUR_UNDECLARED", "reason": reason}}
+        iteration = int((self.loop or {}).get("iteration") or 1) + 1
+        if iteration > self.recurs:
+            reason = f"This loop runs {self.recurs} iterations at most."
+            return {"status": "failed", "data": {"code": "E_RECUR_LIMIT", "reason": reason}}
+        self.recurred.append(dict(ask["inputs"]))
+        return {"status": "done", "data": {"loop": str((self.loop or {}).get("id") or "loop"), "iteration": iteration}}
+
+    def _once(self, ask: dict[str, Any]) -> dict[str, Any]:
+        key = str(ask["key"])
+        if "value" in ask:
+            self.once[key] = ask["value"]
+            return {"status": "done", "data": {"kept": True}}
+        return {"status": "done", "data": {"held": key in self.once, "value": self.once.get(key)}}
+
     def _cli(self, ask: dict[str, Any]) -> dict[str, Any]:
         if "call" in ask:
             return self._call(ask["call"])
+        if "recur" in ask:
+            return self._recur(ask["recur"])
+        if "once" in ask:
+            return self._once(ask["once"])
         if "history" in ask:
             if self.history is None:
                 reason = 'This test has no history (on rrotor: glyphh.json does not say "history": "read").'

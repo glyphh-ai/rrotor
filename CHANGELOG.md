@@ -12,6 +12,19 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ### Added
 
+- **Declared loops** ([loops](docs/concepts/loops.md)): a function that says `"recurs": {"max", "seconds",
+  "tokens"}` runs itself again with `ctx.recur(inputs)`, each iteration a new run once the one before it ended
+  `done`, refused `E_RECUR_LIMIT` past the loop's limits; `loop_status` and `loop_cancel` (MCP), `GET /v1/loops/{id}`
+  and `POST /v1/loops/{id}/cancel`.
+- **`ctx.once(key, fn)`** ([loops](docs/concepts/loops.md#doing-a-side-effect-once-ctxonce)): a side effect done at
+  most once in a run's lineage (its loop, else its chain), its answer kept on `/data/once/`.
+- **Chain budgets kept on `/data/chains/`**, so a restart cannot reset one, and `RROTOR_CHAIN_TOKENS`: the inference
+  tokens one chain's runs may spend together (`E_BUDGET`).
+- **`initiator`** ([loops](docs/concepts/loops.md#who-started-it-initiator)): who or what started the root of the
+  work a run is part of, copied unchanged to every child, iteration and triggered run, and on `run_status`, every
+  audit event and log line of a run, `ctx.history` rows and `ctx.initiator`.
+- **The CHN completion spec** ([docs/specs/chn-completion.md](docs/specs/chn-completion.md)).
+
 - **The app at the root** ([apps](docs/concepts/apps.md#the-app-at-the-root)): the admin sets one app a rrotor serves
   at its address alone (`PUT /v1/apps/default`, MCP `app_default`), with its calls, stream and files beside it.
 - **The welcome page** ([apps](docs/concepts/apps.md#the-app-at-the-root)): with no app at the root, a browser there

@@ -21,6 +21,8 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 | `program_call` `{program, function?, inputs?, version?, clearance?}` | Opens a run: the first `Result`, with its data |
 | `program_continue` `{run_id, answer}` | The next `Result` |
 | `program_cancel` `{run_id}` | Stops a run |
+| `loop_status` `{loop}` | A declared loop: its program, function, running iteration, tokens, whether cancelled ([loops](../concepts/loops.md)) |
+| `loop_cancel` `{loop}` | Cancels a loop: its running iteration and every one after it |
 | `run_status`, `run_log` `{run_id}` | A run's status and last `Result`; its log lines |
 | `approvals` | The runs waiting for the person's approval |
 | `audit_query` `{since?, until?, kind?, program?, run_id?, limit?}` | `GET /v1/audit` |

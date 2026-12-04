@@ -246,6 +246,8 @@ class Triggers:
         cause = json.loads(row["chain"]) if row["chain"] else None
         try:
             chain = self.runner.chained(cause, row["program"], row["function"], run_id) if cause else None
+            caused = self.runner.records.load(row["by"]) if row["by"] else None
+            initiator = caused.initiator if caused is not None else None  # the cause's, unchanged; else rrotor's
             with acting(TRIGGER):
                 await self.runner.call(
                     program=row["program"],
@@ -257,6 +259,7 @@ class Triggers:
                     clearance=row["clearance"],
                     chain=chain,
                     by=row["by"],
+                    initiator=initiator,
                 )
         except RrotorError as err:  # refused before it was a run: its end is told here, not by the runner
             self._failed(self._row(row["id"]), err.code, err.message)

@@ -73,13 +73,14 @@ from rrotord import duck as ducks
 from rrotord import history as histories
 from rrotord import log as logs
 from rrotord.ada import Ada
-from rrotord.audit import Audit, current
+from rrotord.audit import Audit, Who, acting, current, initiating, initiator_now
 from rrotord.connections import Connections
 from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, RrotorError, Unavailable
 from rrotord.folders import Folders
 from rrotord.graph import WRITES, Graph
 from rrotord.guard import Guard
-from rrotord.inference import Inference, Meter
+from rrotord.inference import Inference, Meter, total
+from rrotord.lineage import Chains, Loops, Once
 from rrotord.manifest import OWN_ADDRESS, Manifest, check_inputs
 from rrotord.otel import Telemetry
 from rrotord.parts import KNOWN, Parts
@@ -128,6 +129,7 @@ NOTES_BYTES = 8 * 1024 * 1024
 SAFE_TOOLS = frozenset({"read", "search", "think"})
 
 Notify = Callable[[Run], Awaitable[None]]
+LOOP = Who({"type": "rrotor"}, None, "loop")  # who a loop's next iteration is for, in the audit log
 
 
 def failed(step: str, code: str, reason: str) -> dict[str, Any]:
@@ -156,8 +158,17 @@ def safe_tool(run: Run) -> bool:
 
 
 def about(run: Run) -> dict[str, Any]:
-    """A run as its log lines and audit events name it."""
-    return {"run_id": run.id, "program": run.program, "version": run.version, "function": run.function}
+    """A run as its log lines and audit events name it, with who started the work it is part of (`initiator`)."""
+    named = {"run_id": run.id, "program": run.program, "version": run.version, "function": run.function}
+    return {**named, "initiator": run.initiator} if run.initiator is not None else named
+
+
+@contextlib.contextmanager
+def bound(run: Run) -> Iterator[None]:
+    """While a run is handled: its names on every log line, and its initiator the one any run it starts carries (a
+    CLI's command, an agent's session), whatever asked for that run."""
+    with logs.bind(**about(run)), initiating(run.initiator):
+        yield
 
 
 def graded(op: str, args: dict[str, Any]) -> bool:
@@ -205,11 +216,17 @@ class Runner:
         call_seconds: float = CALL_SECONDS,
         connections: Connections | None = None,
         concurrent: int = CONCURRENT,
+        chain_tokens: int | None = None,
     ) -> None:
         self.call_depth, self.call_runs, self.call_seconds = call_depth, call_runs, call_seconds
+        self.chain_tokens = chain_tokens  # the inference tokens one chain's runs may spend together; none: no budget
         self.concurrent = concurrent  # the workers that go at once; a run past it is refused, never queued
         self.notes: dict[str, dict[str, int]] = {}  # each run's messages so far, by kind, and their bytes
-        self.spent: dict[str, int] = {}  # each chain's children so far, by the chain's id (its budget of runs)
+        # what a chain spent, a loop kept and a lineage's once keys answered, on /data (rrotord/lineage.py)
+        data = records.root.parent
+        self.chains, self.loops, self.once = Chains(data / "chains"), Loops(data / "loops"), Once(data / "once")
+        self.recurring: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}  # each run's next iteration, asked
+        self.looping: set[asyncio.Task[None]] = set()  # next iterations being started
         self.triggers: Triggers | None = None  # the queue of events a run's end, a publication or a write adds to
         self.proposer: Proposer | None = None  # a program's proposal placed and settled; none: none is taken
         # the inference the keyed hosts answer, metered and held to budgets (rrotord/inference.py); none: not metered
@@ -276,6 +293,8 @@ class Runner:
         chain: dict[str, Any] | None = None,
         by: str | None = None,
         trial: bool = False,
+        initiator: dict[str, Any] | None = None,
+        loop: dict[str, Any] | None = None,
     ) -> Run:
         """A run opened and its first Result; the call is an audit event either way (`refused` with its code when it
         never became a run). `folders`: the machine's folders the run is given (rrotord/folders.py); the call is
@@ -290,7 +309,20 @@ class Runner:
             if trial and folders:
                 raise Forbidden("A test of a version is given no folders.", code="E_TRIAL")
             run = await self._call(
-                program, function, inputs, version, caller, origin, run_id, clearance, folders, chain, by, trial
+                program,
+                function,
+                inputs,
+                version,
+                caller,
+                origin,
+                run_id,
+                clearance,
+                folders,
+                chain,
+                by,
+                trial,
+                initiator,
+                loop,
             )
         except RrotorError as err:
             asked = {"program": program, "version": version, "function": function, "run_id": run_id}
@@ -313,6 +345,8 @@ class Runner:
         chain: dict[str, Any] | None = None,
         by: str | None = None,
         trial: bool = False,
+        initiator: dict[str, Any] | None = None,
+        loop: dict[str, Any] | None = None,
     ) -> Run:
         if not self.layers.ready:
             raise Unavailable(
@@ -331,10 +365,11 @@ class Runner:
         )
         run.clearance, run.subject, run.folders = clearance, clis.subject_of(current().actor), given
         run.owner = owner_of(current().actor)
-        run.chain, run.by, run.trial = chain, by, trial
+        run.chain, run.by, run.trial, run.loop = chain, by, trial, loop
+        run.initiator = initiator or initiator_now()  # a root's, from who asked; else the root's, unchanged
         self.records.save(run)
         self.records.log(run.id, {"event": "called", "function": function, "caller": caller, "version": found.version})
-        with logs.bind(**about(run)):
+        with bound(run):
             async with self._lock(run.id):
                 refused = self._parts_refused(program, found)
                 if refused:
@@ -475,7 +510,7 @@ class Runner:
             )
         text, given = clis.check_stdin(stdin), clis.check_files(files)
         run = Run(new_id(self.node()), found.program, found.version, found.commit_sha, CLI, {}, caller, origin)
-        run.subject, run.owner = subject, owner_of(current().actor)
+        run.subject, run.owner, run.initiator = subject, owner_of(current().actor), initiator_now()
         work = self.records.folder(run.id) / WORK
         work.mkdir(parents=True)
         run.inputs = {"args": args, "stdin": text, "files": clis.write_files(work, given)}
@@ -488,7 +523,7 @@ class Runner:
         self.records.save(run)
         called = {"event": "called", "command": line, "caller": caller, "version": found.version}
         self.records.log(run.id, called | ({"login": True} if login else {}) | ({"agent": True} if agent else {}))
-        with logs.bind(**about(run)):
+        with bound(run):
             async with self._lock(run.id):
                 await self._go(run, found, None)
         return run
@@ -644,7 +679,7 @@ class Runner:
             if (run.pending or {}).get("kind") == CALL:  # it waits on a child it called: the answer is the child's
                 with contextlib.suppress(RrotorError):  # one that ended meanwhile: the caller reads how, run again
                     await self.resume(str((run.pending or {}).get("run")), answer)
-            with logs.bind(**about(run)):
+            with bound(run):
                 self.current[run.id] = run  # what its worker's checkpoints and commands go to from here
                 state = RunState.from_json(run.state)
                 state.record(run.pending or {}, answer)
@@ -688,7 +723,7 @@ class Runner:
         async with self._lock(run_id):
             run = self.get(run_id)
             if not run.final:
-                with logs.bind(**about(run)):
+                with bound(run):
                     stopped = self._stopped("cancelled", "cancel", "The run was cancelled.")
                     await self._end(run, self.workers.get(run_id), stopped)
             return run
@@ -805,6 +840,8 @@ class Runner:
             hosts=sorted(hosts),
             clearance=run.clearance,
             caller=run.caller,
+            initiator=run.initiator,
+            loop=run.loop,
             secrets={"declared": [] if run.trial else manifest.secrets, "values": values},
             sqlite="sqlite" in manifest.databases,
             clis={name: self._cli_patterns(name) for name in manifest.clis},
@@ -917,6 +954,10 @@ class Runner:
         name, args, stdin = str(ask.get("cli") or ""), ask.get("args"), ask.get("stdin")
         if isinstance(ask.get("history"), dict):  # ctx.history, a read: a test of a version reads it too
             return await self.program_history(run, ask["history"])
+        if isinstance(ask.get("once"), dict):  # ctx.once: kept for the run's lineage
+            return self.program_once(run, ask["once"])
+        if isinstance(ask.get("recur"), dict):  # ctx.recur: the next iteration of a declared loop
+            return self.program_recur(run, ask["recur"])
         if run.trial:
             step = CALL if isinstance(ask.get("call"), dict) else PROPOSE if "propose" in ask else CLI
             return failed(step, "E_TRIAL", "A test of a version runs no CLI, agent or other program, nor proposes.")
@@ -1065,16 +1106,39 @@ class Runner:
             )
         if budget is not None:
             return {"id": budget, "depth": depth, "path": [*path, callee], "started": now()}
-        spent = self.spent.get(parent["id"], 0) + 1
+        held = self.chains.spent(parent["id"])
         took = (dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(parent["started"])).total_seconds()
-        if spent > self.call_runs or took > self.call_seconds:
+        if held["runs"] + 1 > self.call_runs or took > self.call_seconds:
             raise Forbidden(
                 f"This chain's budget is spent: {self.call_runs} runs and {self.call_seconds:g} seconds at most, from "
                 "its first run.",
                 code="E_BUDGET",
             )
-        self.spent[parent["id"]] = spent
+        if self.chain_tokens is not None and self.chain_spent(parent["id"]) >= self.chain_tokens:
+            raise Forbidden(
+                f"This chain's inference budget is spent: {self.chain_tokens} tokens, all its runs together.",
+                code="E_BUDGET",
+            )
+        self.chains.add(parent["id"], runs=1)
         return {"id": parent["id"], "depth": depth, "path": [*path, callee], "started": parent["started"]}
+
+    def tokens(self, run_id: str) -> int:
+        """The inference tokens a run spent so far (rrotord/inference.py); none metered: 0."""
+        if self.inference is None:
+            return 0
+        return total(self.inference.runs.get(run_id) or {})
+
+    def chain_spent(self, chain_id: str) -> int:
+        """The tokens a chain spent: its ended runs', kept, and its first run's so far (running while it calls)."""
+        return self.chains.spent(chain_id)["tokens"] + self.tokens(chain_id)
+
+    def remaining(self, run: Run) -> dict[str, Any]:
+        """What is left of the budget of the chain a run is in: runs, seconds and tokens (None: no token budget)."""
+        chain = self.chain_of(run)
+        took = (dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(chain["started"])).total_seconds()
+        left = None if self.chain_tokens is None else max(0, self.chain_tokens - self.chain_spent(chain["id"]))
+        runs = max(0, self.call_runs - self.chains.spent(chain["id"])["runs"])
+        return {"runs": runs, "seconds": max(0.0, round(self.call_seconds - took, 3)), "tokens": left}
 
     async def program_call(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
         """A program's ctx.call: another program's function, run as a child of this run. It must be in the calling
@@ -1116,6 +1180,7 @@ class Runner:
                 clearance=run.clearance,
                 chain=chain,
                 by=run.id,
+                initiator=run.initiator,
             )
         except RrotorError as err:
             if not started:
@@ -1124,6 +1189,145 @@ class Runner:
             return failed(CALL, err.code, err.message)
         self.records.log(run.id, {"event": "call", "callee": f"{program}.{function}", "run_id": child.id})
         return {**dict(child.result or {}), "run_id": child.id}
+
+    # loops and lineage (docs/specs/chn-completion.md, 1)
+
+    def lineage(self, run: Run) -> str:
+        """The lineage a run is part of: its loop, else its chain (its own id when it starts one)."""
+        return str(run.loop["id"]) if run.loop is not None else str(self.chain_of(run)["id"])
+
+    def program_once(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.once: what `key` answered in this run's lineage, if it ran (`{held, value}`); or, with
+        `value`, that answer kept. A test of a version keeps nothing and finds nothing."""
+        key = ask.get("key")
+        try:
+            if not isinstance(key, str):
+                raise BadRequest("A once key is text.", code="E_ONCE")
+            if "value" in ask:
+                if not run.trial:
+                    self.once.keep(self.lineage(run), key, ask["value"])
+                return {"status": "done", "data": {"kept": True}}
+        except RrotorError as err:
+            return failed("once", err.code, err.message)
+        held, value = (False, None) if run.trial else self.once.answer(self.lineage(run), key)
+        return {"status": "done", "data": {"held": held, "value": value}}
+
+    def program_recur(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.recur: the next iteration of the loop its function declares (`recurs`), asked; it starts,
+        a new run of the same version, once this run ends `done`. Refused past the loop's iterations, seconds or
+        tokens (E_RECUR_LIMIT), for a function that declares none (E_RECUR_UNDECLARED), for a loop cancelled
+        (E_LOOP_CANCELLED), inputs its function refuses, or in a test of a version (E_TRIAL). Answers `{loop,
+        iteration}`, the next one's. Each refusal is an audit event `loop.refused`."""
+        inputs = ask.get("inputs")
+        try:
+            fn = self.programs.get(run.program, run.version).manifest.functions[run.function]
+            if fn.recurs is None:
+                raise Forbidden(
+                    f"{run.program}.{run.function} declares no loop (recurs) in glyphh.json.", code="E_RECUR_UNDECLARED"
+                )
+            self._held(run, "next iteration")
+            if not isinstance(inputs, dict):
+                raise BadRequest("A next iteration's inputs are an object.", code="E_INPUTS")
+            check_inputs(fn, inputs)
+            loop = run.loop or self._loop_begun(run, fn.recurs.max, fn.recurs.seconds, fn.recurs.tokens)
+            nxt = self._next_iteration(run, loop)
+        except RrotorError as err:
+            self._audit("loop.refused", **about(run), code=err.code)
+            return failed("recur", err.code, err.message)
+        self.recurring[run.id] = (inputs, nxt)
+        self.records.log(run.id, {"event": "recur", "loop": nxt["id"], "iteration": nxt["iteration"]})
+        return {"status": "done", "data": {"loop": nxt["id"], "iteration": nxt["iteration"]}}
+
+    def _loop_begun(self, run: Run, most: int, seconds: int | None, tokens: int | None) -> dict[str, Any]:
+        """A loop begun by the run that first asks for a next iteration: its first iteration, kept."""
+        loop = {"id": run.id, "iteration": 1, "started": run.created_at, "max": most, "seconds": seconds}
+        loop["tokens"] = tokens
+        held = self.current.get(run.id, run)
+        held.loop = run.loop = loop
+        self.records.save(held)
+        self.loops.put(run.id, {"program": run.program, "function": run.function, "current": run.id, "tokens": 0})
+        return loop
+
+    def _next_iteration(self, run: Run, loop: dict[str, Any]) -> dict[str, Any]:
+        held, nxt = self.loops.get(str(loop["id"])), int(loop["iteration"]) + 1
+        took = (dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(str(loop["started"]))).total_seconds()
+        spent = int(held.get("tokens") or 0) + self.tokens(run.id)
+        if held.get("cancelled"):
+            raise Forbidden("This loop was cancelled.", code="E_LOOP_CANCELLED")
+        if nxt > int(loop["max"]):
+            raise Forbidden(f"This loop runs {loop['max']} iterations at most.", code="E_RECUR_LIMIT")
+        if loop.get("seconds") is not None and took > float(loop["seconds"]):
+            raise Forbidden(f"This loop runs {loop['seconds']} seconds at most.", code="E_RECUR_LIMIT")
+        if loop.get("tokens") is not None and spent >= int(loop["tokens"]):
+            raise Forbidden(f"This loop spends {loop['tokens']} inference tokens at most.", code="E_RECUR_LIMIT")
+        return {**loop, "iteration": nxt}
+
+    def _recur(self, run: Run) -> None:
+        """As a run ends: the next iteration it asked for started, once it ended `done`; else its loop ends there
+        (its once keys with it)."""
+        asked = self.recurring.pop(run.id, None)
+        if asked is not None and run.status == "done":
+            task = asyncio.create_task(self._iterate(run, *asked))
+            self.looping.add(task)
+            task.add_done_callback(self.looping.discard)
+            return
+        if asked is not None:
+            self.records.log(run.id, {"event": "loop ended", "status": run.status})
+        if run.loop is not None:
+            self.once.drop(str(run.loop["id"]))
+        elif run.chain is None:
+            self.once.drop(run.id)
+
+    async def _iterate(self, run: Run, inputs: dict[str, Any], loop: dict[str, Any]) -> None:
+        """A loop's next iteration: a run of the same version, the same initiator and clearance, called by the one
+        before it. Not when the loop was cancelled meanwhile."""
+        ident = str(loop["id"])
+        held = self.loops.get(ident)
+        if held.get("cancelled"):
+            return
+        child = new_id(self.node())
+        self.loops.put(ident, {**held, "current": child})
+        with acting(LOOP):
+            try:
+                await self.call(
+                    program=run.program,
+                    function=run.function,
+                    inputs=inputs,
+                    version=run.version,
+                    caller="loop",
+                    origin="loop",
+                    run_id=child,
+                    clearance=run.clearance,
+                    by=run.id,
+                    initiator=run.initiator,
+                    loop=loop,
+                )
+            except RrotorError as err:
+                log.warning("a loop's next iteration was refused", extra={**about(run), "code": err.code})
+
+    async def loop_cancel(self, loop_id: str) -> dict[str, Any]:
+        """A loop cancelled: its running iteration, and every one after it. An audit event `loop.cancel`."""
+        held = self.loops.get(loop_id)
+        if not held:
+            raise NotFound("There is no such loop.", code="E_LOOP_MISSING")
+        self.loops.put(loop_id, {**held, "cancelled": True})
+        for run_id, (_, loop) in list(self.recurring.items()):
+            if loop["id"] == loop_id:
+                del self.recurring[run_id]
+        current_run = self.records.load(str(held.get("current") or ""))
+        stopped = None
+        if current_run is not None and not current_run.final:
+            stopped = current_run.id
+            with contextlib.suppress(RrotorError):
+                await self.cancel(current_run.id)
+        self._audit("loop.cancel", loop=loop_id, program=held.get("program"), run_id=stopped)
+        return {"loop": loop_id, "cancelled": True, "run_id": stopped}
+
+    def loop_view(self, loop_id: str) -> dict[str, Any]:
+        held = self.loops.get(loop_id)
+        if not held:
+            raise NotFound("There is no such loop.", code="E_LOOP_MISSING")
+        return {"loop": loop_id, **held, "cancelled": bool(held.get("cancelled"))}
 
     def _remember(self, run: Run, step: str, child: str) -> None:
         """A call's child kept in its caller's state, by the call's step, before the child starts."""
@@ -1399,7 +1603,7 @@ class Runner:
         if self.guard is not None and self.guard.ducks is not None:  # what it has in flight, and stages left
             self.guard.ducks.release(run.id)
         self._stop_connections(run.id)
-        self.spent.pop(run.id, None)  # a chain that began here: its budget with it
+        self._spent(run)
         if (self.records.folder(run.id) / WORK).is_dir():  # a CLI's run: only it has a working folder
             result = self._cli_ended(run, result, hidden or [])
         spent = self.budget_spent.pop(run.id, None)
@@ -1421,7 +1625,20 @@ class Runner:
             self.telemetry.ended(run.program, run.function, run.status, run.seconds)
         if self.triggers is not None and not run.trial:
             self.triggers.ended(run)  # its event's end, and the events of those on its completion
+        self._recur(run)
         await self._tell(run)
+
+    def _spent(self, run: Run) -> None:
+        """A run's tokens counted to its chain and its loop as it ends; a chain that began here, its budget gone with
+        it (its children ended before it: `_end_children`)."""
+        used = self.tokens(run.id)
+        chain = run.chain["id"] if run.chain is not None else run.id
+        if chain == run.id:
+            self.chains.drop(run.id)
+        elif used:
+            self.chains.add(chain, tokens=used)
+        if run.loop is not None and used:
+            self.loops.add_tokens(str(run.loop["id"]), used)
 
     def _count(self, run: Run, what: str, many: int = 1) -> None:
         counts = self.asked.setdefault(run.id, {})
@@ -1581,6 +1798,8 @@ class Runner:
         return stopped
 
     async def shutdown(self) -> None:
+        for task in list(self.looping):  # a next iteration not started yet: none at the next start
+            task.cancel()
         for worker in list(self.workers.values()):
             await worker.stop(grace=1)
         self.workers.clear()
