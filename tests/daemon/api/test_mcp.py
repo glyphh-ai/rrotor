@@ -56,6 +56,7 @@ async def test_initialize_discover_ping_and_the_tools_listed(api):
         "run_log",
         "loop_status",
         "loop_cancel",
+        "contract_check",
         "approvals",
         "program_deploy",
         "program_remove",

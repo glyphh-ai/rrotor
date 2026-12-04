@@ -19,6 +19,7 @@ from rrotor.duck import Catalog, Duck
 from rrotor.errors import (
     CallError,
     CliError,
+    ComposeError,
     DatabaseUndeclared,
     LoopError,
     NotJson,
@@ -444,6 +445,22 @@ class Ctx:
             said: dict[str, Any] = kept["data"] if isinstance(kept.get("data"), dict) else {}
             raise LoopError(str(said.get("reason") or "refused"), str(said.get("code") or "E_ONCE"))
         return value
+
+    def contract_check(self, first: str, second: str) -> dict[str, Any]:
+        """Whether what `first` answers is what `second` takes, each `<program>.<function>`: this run's own function
+        or one it may call (docs/specs/chn-completion.md, 2). Answers `{from, to, compatible, missing,
+        mismatched}`, read from the two functions' `outputs` and `inputs`. A refusal raises `ComposeError`
+        (E_CALL_DENIED, E_CONTRACT, E_PROGRAM_MISSING, E_FUNCTION_MISSING)."""
+        said: dict[str, Any] = self._composed({"contract": {"from": str(first), "to": str(second)}}, "E_CONTRACT")
+        return said
+
+    def _composed(self, ask: dict[str, Any], code: str) -> Any:
+        answer = self._request(ask)
+        data = answer.get("data")
+        if answer.get("status") == "done":
+            return data
+        failed: dict[str, Any] = data if isinstance(data, dict) else {}
+        raise ComposeError(str(failed.get("reason") or "refused"), str(failed.get("code") or code))
 
     def log(self, message: str, **detail: Any) -> None:
         self._sink("log", {"message": str(message), "detail": _json_value(detail, "A log line's detail")})

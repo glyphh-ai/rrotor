@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from rrotor import LoopError, Result
+from rrotor import ComposeError, LoopError, Result
 from rrotor.ctx import Ctx, RunState
 from rrotor.testing import FakeHttp, Harness
 from tests.sdk.test_call import program
@@ -58,6 +58,27 @@ def test_a_refused_once_raises_with_its_code(tmp_path, answers):
     with pytest.raises(LoopError) as err:
         _ctx(list(answers), tmp_path).once("k", lambda: 1)
     assert err.value.code == "E_ONCE"
+
+
+def checks(ctx, inputs):
+    try:
+        return Result.done(ctx.contract_check(inputs["a"], inputs["b"]))
+    except ComposeError as err:
+        return Result.done({"code": err.code})
+
+
+def test_a_contract_check_answers_what_the_test_says_and_refuses_one_it_does_not(tmp_path):
+    fit = {"compatible": True, "missing": [], "mismatched": []}
+    h = Harness(program(start=checks), tmp_path, contracts={("a.f", "b.g"): fit})
+    assert h.call("start", {"a": "a.f", "b": "b.g"}).data == {"from": "a.f", "to": "b.g", **fit}
+    assert h.call("start", {"a": "b.g", "b": "a.f"}).data == {"code": "E_CALL_DENIED"}
+
+
+@pytest.mark.parametrize("answer", [{"status": "failed", "data": None}, {"status": "failed", "data": {"code": "E_X"}}])
+def test_a_refused_contract_check_raises_compose_error(tmp_path, answer):
+    with pytest.raises(ComposeError) as err:
+        _ctx([answer], tmp_path).contract_check("a.f", "b.g")
+    assert err.value.code == ("E_X" if answer["data"] else "E_CONTRACT")
 
 
 def test_the_errors_carry_their_codes():

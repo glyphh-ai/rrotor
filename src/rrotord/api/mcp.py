@@ -149,6 +149,10 @@ async def run_log(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.run_log(s, ops.run_id_of(args))
 
 
+async def contract_check(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return ops.contract_check(s, args)
+
+
 async def approvals(s: Services, _: dict[str, Any]) -> dict[str, Any]:
     return {"approvals": await ops.approvals(s)}
 
@@ -1029,6 +1033,15 @@ TOOLS: tuple[Tool, ...] = (
         "Cancel a declared loop: its running iteration and every one after it.",
         _obj({"loop": {"type": "string"}}, ["loop"]),
         loop_cancel,
+    ),
+    Tool(
+        "contract_check",
+        "Whether what one program function answers is what another takes, each <program>.<function>: compatible, "
+        "the inputs the second requires that the first never answers (missing) and the ones whose types differ "
+        "(mismatched).",
+        _obj({"from": {"type": "string"}, "to": {"type": "string"}}, ["from", "to"]),
+        contract_check,
+        True,
     ),
     Tool(
         "approvals",

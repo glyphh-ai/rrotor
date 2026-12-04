@@ -788,7 +788,11 @@ class Harness:
         recurs: int | None = None,
         loop: Mapping[str, Any] | None = None,
         initiator: Mapping[str, Any] | None = None,
+        contracts: Mapping[tuple[str, str], Mapping[str, Any]] | None = None,
     ) -> None:
+        # ctx.contract_check: what each (from, to) answers ({compatible, missing, mismatched}); one not named is
+        # refused E_CALL_DENIED, as a function the program may not call is on rrotor
+        self.contracts = {k: dict(v) for k, v in (contracts or {}).items()}
         # ctx.recur: the loop's max iterations (none refuses E_RECUR_UNDECLARED, as a function without `recurs`
         # does); each next iteration asked is kept in `recurred` (its inputs), never run; `loop` is ctx.loop
         self.recurs, self.loop, self.initiator = recurs, loop, initiator
@@ -900,6 +904,12 @@ class Harness:
             return self._recur(ask["recur"])
         if "once" in ask:
             return self._once(ask["once"])
+        if "contract" in ask:
+            pair = (ask["contract"]["from"], ask["contract"]["to"])
+            if pair not in self.contracts:
+                reason = f"This test says nothing of {pair[0]} → {pair[1]} (on rrotor: one it may not call)."
+                return {"status": "failed", "data": {"code": "E_CALL_DENIED", "reason": reason}}
+            return {"status": "done", "data": {"from": pair[0], "to": pair[1], **self.contracts[pair]}}
         if "history" in ask:
             if self.history is None:
                 reason = 'This test has no history (on rrotor: glyphh.json does not say "history": "read").'
