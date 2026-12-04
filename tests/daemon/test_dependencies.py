@@ -68,8 +68,8 @@ def test_a_clis_install_and_a_pages_libraries_are_brought_in(tmp_path):
     tool = Version("tool", 1, "a" * 40, "", tmp_path / "tool", manifests.Manifest.model_validate(cli_manifest()))
     assert reviews.dependencies(None, tool)["install"]["url"] == "https://example.com/tool.tar.gz"
     assert reviews.dependencies(tool, tool) == {}
-    page = {"kind": "app", "app": {"title": "Spike", "libraries": ["https://cdn.example.com"]}}
-    made = placed(programs, {"name": "spike", **page}, "b" * 40)
+    page = {"kind": "app", "app": {"title": "Nous", "libraries": ["https://cdn.example.com"]}}
+    made = placed(programs, {"name": "nous", **page}, "b" * 40)
     assert reviews.dependencies(None, made) == {"libraries": ["https://cdn.example.com"]}
 
 
@@ -85,7 +85,7 @@ def test_a_clis_install_and_a_pages_libraries_are_brought_in(tmp_path):
 )
 def test_what_a_public_app_says_is_checked(app, why):
     with pytest.raises(ValidationError, match=why):
-        manifests.App.model_validate({"title": "Spike", **app})
+        manifests.App.model_validate({"title": "Nous", **app})
 
 
 def test_a_visitor_is_never_the_rrotor_itself():

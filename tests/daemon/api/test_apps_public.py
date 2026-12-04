@@ -91,11 +91,11 @@ async def test_the_admin_sets_the_app_served_at_the_root(local: Api):
 
 async def test_a_page_follows_what_its_program_and_the_ones_it_names_emit(local: Api, monkeypatch):
     monkeypatch.setattr(streams, "PING", 0.05)
-    body = publish_body(functions={"tell": {}}, program=TELL, streams=["spike_heartbeat", "board"])
+    body = publish_body(functions={"tell": {}}, program=TELL, streams=["nous_heartbeat", "board"])
     status, made = await send(local, "POST", "/v1/apps", json=body)
     assert status == 201, made
     runner = local.services.runner
-    runner.streams.emit("spike_heartbeat", "r0", "beat", {"n": 1})
+    runner.streams.emit("nous_heartbeat", "r0", "beat", {"n": 1})
     runner.streams.emit("elsewhere", "r0", "beat", {"n": 2})
     answer = await (await local.client.post("/apps/board/call/tell", json={"state": "curious"})).json()
     assert answer["status"] == "done", answer
@@ -211,5 +211,5 @@ def test_the_root_app_kept_on_the_node(tmp_path):
     assert apps.default_app(tmp_path) is None
     (tmp_path / apps.DEFAULT_FILE).write_text('{"name": 3}')
     assert apps.default_app(tmp_path) is None
-    apps.set_default_app(tmp_path, "spike")
-    assert apps.default_app(tmp_path) == "spike"
+    apps.set_default_app(tmp_path, "nous")
+    assert apps.default_app(tmp_path) == "nous"

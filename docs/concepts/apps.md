@@ -103,7 +103,7 @@ same deploy, versions, sandbox, vault, hosts, CLIs and audit; its page's calls r
 ## The app at the root
 
 The admin may set one app this rrotor serves at its root, its address alone (`PUT /v1/apps/default` `{name}`, MCP
-`app_default`; `{name: null}` for none; kept on the node in `/data/default_app.json`): `spike.glyphh.app/` opens that
+`app_default`; `{name: null}` for none; kept on the node in `/data/default_app.json`): `nous.glyphh.app/` opens that
 app's page as `/apps/<name>/` would. Its calls are `POST /call/{function}` and `POST /runs/{run_id}/continue`, its
 stream `GET /events`, and its files are served at any path that is not one of rrotor's own (`/v1`, `/mcp`, `/auth`,
 `/apps`, `/cluster`, `/.well-known`, `/healthz`, `/readyz`), so a page that asks for `./call/…`, `./events` and
