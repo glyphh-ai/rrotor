@@ -12,6 +12,7 @@ go forwards only.
 
 | Version | Date | In short |
 |---|---|---|
+| [1.2.1](../../CHANGELOG.md#121---2026-12-04) | 2026-12-04 | The programs, told to Glyphh for the platform's Programs tab; same `/data`, nothing to do |
 | [1.2.0](../../CHANGELOG.md#120---2026-12-04) | 2026-12-04 | The security lockdown: contributor proposals screened by review_guard, admin-only secrets, rules and schedules, CLI keys at the egress proxy, inference budgets; the root app and the welcome page; a renamed hosted rrotor's old address redirects; see Migration |
 | [1.1.1](../../CHANGELOG.md#111---2026-12-04) | 2026-12-04 | Licence keys from api.glyphh.ai verify, so a hosted rrotor can be added as a connector; same `/data`, nothing to do |
 | [1.1.0](../../CHANGELOG.md#110---2026-12-03) | 2026-12-03 | Several hosted rrotors in one Fly app; semantic pipelines; connections (the org's own MCP servers, free; Glyphh-managed ones with a licence); the licence, which adds only signing in through Glyphh, managed connections and the catalogue review |
@@ -28,6 +29,11 @@ go forwards only.
 
 There was no 0.9.0: the version went from 0.8.0 to 0.10.0. There was no 1.0.0: the version went from 0.11.0 to
 1.1.0.
+
+## Upgrading to 1.2.1
+
+The image is `ghcr.io/glyphh-ai/rrotor:1.2.1`, over the same `/data` (hosted: the server's
+`GLYPHH_FLY_IMAGE=ghcr.io/glyphh-ai/rrotor:1.2.1`). Nothing to do; from 1.1.x, read Upgrading to 1.2.0 first.
 
 ## Upgrading to 1.2.0
 

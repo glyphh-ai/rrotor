@@ -10,6 +10,8 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-04
+
 ### Added
 
 - **The programs, told to Glyphh** ([link protocol](docs/reference/link-protocol.md)): a linked, licensed rrotor
