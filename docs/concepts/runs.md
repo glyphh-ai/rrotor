@@ -31,20 +31,33 @@ stateDiagram-v2
 
 ## Calls
 
-A program's function calls another program's function with `ctx.call(program, function, inputs, key=None)`. rrotor
+A program's function calls another program's function with `ctx.call(program, function, inputs, key=None,
+version=None)`. rrotor
 runs the callee as a child run of the caller and answers the child's Result's data.
 
 - **Declared and granted:** the callee must be in the calling function's `calls` in `glyphh.json`
   (`E_CALL_UNDECLARED`), and the [access plan](access-control.md#calls) must grant `call` on it to
   `program:<caller>` (`E_CALL_DENIED`). Nothing is allowed by default, and the owner rule does not apply: a program
   calling itself needs a grant too.
+- **Patterns:** `calls` may name `<program>.*` (every function of a program), `*` (any function) or
+  `@<CLASSIFICATION>` (any function of a program whose contract says it, such as `@DECIDE`). A pattern only
+  declares: each callee it reaches still needs its grant of `call`, and only the admin writes the access plan, so a
+  program never widens its own reach.
+- **Finding:** `ctx.find(classification=, consumes=, produces=, feeds=)` lists the functions this run may call
+  (declared and granted) that match, read from their programs' contracts at their active versions; `feeds` keeps
+  those whose `outputs` fit a `<program>.<function>`'s `inputs`. A function it may not call is never listed:
+  finding is never leave. Choosing among them is the program's own.
+- **A version pinned:** `version=` runs that version of the callee: the active one or one before it, never one
+  waiting for review or of a program with none active (`E_VERSION_UNAPPROVED`); one not here is
+  `E_VERSION_MISSING`.
 - **As itself:** the child runs as the callee, with the callee's own manifest, secrets and grants. Its clearance is
   the caller's run's, so the clearance of a chain is the least along it: a caller with low clearance cannot read
   through a callee with high clearance.
 - **A chain:** every call carries its chain: a depth, the path of `program.function` entries, and a shared budget.
   A call past the depth (`RROTOR_CALL_DEPTH`, 4 by default) is refused `E_CALL_DEPTH`. A call of a function already
   in the path is refused `E_CALL_CYCLE`. The chain's children share a budget of runs (`RROTOR_CALL_RUNS`, 32) and
-  seconds from its first run (`RROTOR_CALL_SECONDS`, 900); once it is spent, a call is refused `E_BUDGET`.
+  seconds from its first run (`RROTOR_CALL_SECONDS`, 900), and inference tokens (`RROTOR_CHAIN_TOKENS`, none by
+  default), kept on `/data`; once it is spent, a call is refused `E_BUDGET`.
 - **Once per run:** a call is a checkpoint. The same call again (the same callee, inputs and `key`) answers what it
   answered, and a resumed run never opens a second child.
 - **A child that waits puts its caller in waiting.** The caller's run waits with the child's step and prompt, and
@@ -58,7 +71,9 @@ runs the callee as a child run of the caller and answers the child's Result's da
   node no longer the head (a waiting run continued after a deposal) has its call refused, `E_NOT_HEAD`.
 - **Seen:** a call is an audit event `run.call` with `by` (the caller's run) and `depth`. A refused call is one too,
   with its code. Activation writes an edge `calls` from the caller's program node to each callee's, with the
-  functions it calls.
+  functions it calls (none for `*` and `@<CLASSIFICATION>`). What a call resolved to is kept: on the caller's run,
+  `called: [{program, function, version, run_id}]`, and as an edge `run_called` from the caller's program node to
+  the callee's, with the function, the version and the child's run.
 
 ## Triggers
 

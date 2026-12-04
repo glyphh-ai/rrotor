@@ -82,7 +82,7 @@ from rrotord.graph import WRITES, Graph
 from rrotord.guard import Guard
 from rrotord.inference import Inference, Meter, total
 from rrotord.lineage import Chains, Loops, Once
-from rrotord.manifest import CALLEE, OWN_ADDRESS, Manifest, check_inputs
+from rrotord.manifest import CALLEE, OWN_ADDRESS, Manifest, check_inputs, names_callee
 from rrotord.otel import Telemetry
 from rrotord.parts import KNOWN, Parts
 from rrotord.policy import Principal
@@ -104,6 +104,7 @@ log = logging.getLogger("rrotor.runner")
 # a chain of calls (docs/concepts/runs.md, calls): how deep it goes, and the runs and seconds its children share
 CALL_DEPTH, CALL_RUNS, CALL_SECONDS = 4, 32, 900.0
 CALL = "call"  # a child run's origin, and the step a refused call fails at
+FOUND_MAX = 200  # the functions one ctx.find answers at most
 PROPOSE = "propose"  # the step a refused proposal (ctx.propose) fails at
 BUDGET = "E_INFERENCE_BUDGET"  # a run an inference budget refused (rrotord/inference.py)
 PROPOSAL_FILES, PROPOSAL_BYTES = 500, 4 * 1024 * 1024  # what one proposal's files may hold: files, and bytes
@@ -965,6 +966,8 @@ class Runner:
             return self.program_recur(run, ask["recur"])
         if isinstance(ask.get("contract"), dict):  # ctx.contract_check, a read
             return self.program_contract(run, ask["contract"])
+        if isinstance(ask.get("find"), dict):  # ctx.find, a read
+            return self.program_find(run, ask["find"])
         if run.trial:
             step = CALL if isinstance(ask.get("call"), dict) else PROPOSE if "propose" in ask else CLI
             return failed(step, "E_TRIAL", "A test of a version runs no CLI, agent or other program, nor proposes.")
@@ -1148,14 +1151,16 @@ class Runner:
         return {"runs": runs, "seconds": max(0.0, round(self.call_seconds - took, 3)), "tokens": left}
 
     async def program_call(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
-        """A program's ctx.call: another program's function, run as a child of this run. It must be in the calling
-        function's `calls` (E_CALL_UNDECLARED), granted by a grant of `call` (E_CALL_DENIED), and fit the chain
-        (E_CALL_DEPTH, E_CALL_CYCLE, E_BUDGET). The child runs as its own program, with its own grants, and with this
-        run's clearance (the least of its chain's); answers the child's Result with its run's id. The same call
-        again (its step: a resumed run asks again) answers the child it opened, as it stands now. Each refusal is an
-        audit event `run.call`."""
+        """A program's ctx.call: another program's function, run as a child of this run. It must be named by the
+        calling function's `calls`, by name or by a pattern (E_CALL_UNDECLARED), granted by a grant of `call`
+        (E_CALL_DENIED), and fit the chain (E_CALL_DEPTH, E_CALL_CYCLE, E_BUDGET, its tokens too). `version`: that
+        version of the callee, not its active one (E_VERSION_MISSING). The child runs as its own program, with its
+        own grants, and with this run's clearance (the least of its chain's); answers the child's Result with its
+        run's id, and the caller's run keeps what it called, at which version (`called`, and an edge `run_called` in
+        the graph). The same call again (its step: a resumed run asks again) answers the child it opened, as it
+        stands now. Each refusal is an audit event `run.call`."""
         program, function = str(ask.get("program") or ""), str(ask.get("function") or "")
-        step, inputs = str(ask.get("step") or ""), ask.get("inputs")
+        step, inputs, version = str(ask.get("step") or ""), ask.get("inputs"), ask.get("version")
         self._count(run, "calls")
         held = RunState.from_json(self.current.get(run.id, run).state).calls.get(step)
         child = self.records.load(held) if held else None
@@ -1163,8 +1168,11 @@ class Runner:
             return {**dict(child.result or {}), "run_id": child.id}
         started = False
         try:
-            manifest = self.programs.get(run.program, run.version).manifest
-            if f"{program}.{function}" not in manifest.functions[run.function].calls:
+            if version is not None and (isinstance(version, bool) or not isinstance(version, int) or version < 1):
+                raise BadRequest("A call's version is a whole number from 1.", code="E_VERSION")
+            if version is not None:
+                self.pinnable(program, version)
+            if not self.declares(run, program, function, version):
                 raise Forbidden(
                     f"{run.program}.{run.function} does not name {program}.{function} in its calls in glyphh.json.",
                     code="E_CALL_UNDECLARED",
@@ -1181,6 +1189,7 @@ class Runner:
                 program=program,
                 function=function,
                 inputs=inputs if isinstance(inputs, dict) else {},
+                version=version,
                 caller=f"program:{run.program}",
                 origin=CALL,
                 run_id=child_id,
@@ -1195,7 +1204,52 @@ class Runner:
                 self._audit("run.call", **asked, outcome={"status": "refused", "code": err.code})
             return failed(CALL, err.code, err.message)
         self.records.log(run.id, {"event": "call", "callee": f"{program}.{function}", "run_id": child.id})
+        await self._resolved(run, child)
         return {**dict(child.result or {}), "run_id": child.id}
+
+    def pinnable(self, program: str, version: int) -> None:
+        """A version a call may pin: the active one or one before it, never one newer (waiting for review) nor one of
+        a program with none active (revoked): 403 E_VERSION_UNAPPROVED; one not here is E_VERSION_MISSING."""
+        self.programs.get(program, version)
+        active = self.programs.active(program)
+        if active is None or version > active.version:
+            raise Forbidden(
+                f"{program} version {version} is not one this rrotor approved to run: a call pins the active version "
+                "or one before it.",
+                code="E_VERSION_UNAPPROVED",
+            )
+
+    def declares(self, run: Run, program: str, function: str, version: int | None = None) -> bool:
+        """Whether a run's function names `program.function` in its `calls`, by name or by a pattern; a
+        classification read from the callee's contract (at `version`, else its active one)."""
+        calls = self.programs.get(run.program, run.version).manifest.functions[run.function].calls
+        if f"{program}.{function}" in calls:
+            return True
+        try:
+            contract = self.programs.get(program, version).manifest.contract
+        except RrotorError:
+            contract = None
+        return names_callee(calls, program, function, list(contract.classifications) if contract else [])
+
+    async def _resolved(self, run: Run, child: Run) -> None:
+        """What a call resolved to, kept: on the caller's run (`called`), and as an edge `run_called` from the
+        caller's program to the callee's in the graph, with the function and the version."""
+        said = {"program": child.program, "function": child.function, "version": child.version, "run_id": child.id}
+        held = self.current.get(run.id, run)
+        held.called = run.called = [*held.called, said]
+        self.records.save(held)
+        if self.graph is None:
+            return
+        edge = {
+            "from": {"type": "program", "key": run.program},
+            "rel": "run_called",
+            "to": {"type": "program", "key": child.program},
+            "props": {"function": child.function, "version": child.version, "by": run.function, "run_id": child.id},
+        }
+        try:
+            await asyncio.to_thread(self.graph.upsert, edges=[edge], source="rrotor")
+        except Exception:
+            log.exception("a call's edge was not written", extra=about(run))
 
     # loops and lineage (docs/specs/chn-completion.md, 1)
 
@@ -1430,13 +1484,54 @@ class Runner:
         except RrotorError as err:
             return failed("contract", err.code, err.message)
 
-    def may_call(self, run: Run, named: str) -> bool:
-        """Whether a run's function names `named` among its calls and the access plan grants it."""
+    def program_find(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.find: the functions of the programs here, at their active versions, that match and that
+        this run may call (its `calls` names them, by name or pattern, and the access plan grants it). One it may
+        not call is never listed: finding is never leave. `classification`, `consumes`, `produces`: what the
+        program's contract says; `feeds`: `<program>.<function>` whose inputs the function's outputs fit."""
         try:
-            fn = self.programs.get(run.program, run.version).manifest.functions[run.function]
-            if named not in fn.calls or self.guard is None:
-                return False
+            wanted = {k: ask.get(k) for k in ("classification", "consumes", "produces", "feeds")}
+            if any(v is not None and not isinstance(v, str) for v in wanted.values()):
+                raise BadRequest("ctx.find's filters are text.", code="E_FIND")
+            target = self.function_of(wanted["feeds"])[1] if wanted["feeds"] else None
+        except RrotorError as err:
+            return failed("find", err.code, err.message)
+        found: list[dict[str, Any]] = []
+        for name in sorted(self.programs.names()):
+            version = self.programs.active(name)
+            if version is None or version.manifest.kind == "cli":
+                continue
+            contract = version.manifest.contract
+            said = contract.model_dump(mode="json") if contract is not None else {}
+            if wanted["classification"] and wanted["classification"] not in said.get("classifications", []):
+                continue
+            if any(wanted[k] and wanted[k] not in said.get(k, []) for k in ("consumes", "produces")):
+                continue
+            for function, fn in sorted(version.manifest.functions.items()):
+                own = (name, function) == (run.program, run.function)
+                if own or not self.may_call(run, f"{name}.{function}"):
+                    continue
+                if target is not None and not contracts.compatible(fn.outputs, target.inputs)["compatible"]:
+                    continue
+                found.append(
+                    {
+                        "program": name,
+                        "function": function,
+                        "version": version.version,
+                        "description": fn.description,
+                        "inputs": fn.inputs,
+                        "outputs": fn.outputs,
+                        "contract": said or None,
+                    }
+                )
+        return {"status": "done", "data": {"functions": found[:FOUND_MAX]}}
+
+    def may_call(self, run: Run, named: str) -> bool:
+        """Whether a run's function names `named` among its calls (or a pattern does) and the access plan grants it."""
+        try:
             program, function = named.split(".")
+            if self.guard is None or not self.declares(run, program, function):
+                return False
             self.guard.access.require_call(self._who(run), program, function)  # a check: no audit event
         except (RrotorError, KeyError, ValueError):
             return False

@@ -84,7 +84,7 @@ A function may also say what it calls, what it runs on, and how a triggered run 
 
 | Key | What |
 |---|---|
-| `calls` | The functions of other programs it calls with `ctx.call`, each `<program>.<function>` (at most 50, repeats dropped). A call also needs a grant of `call` in [the access plan](../concepts/access-control.md#calls). A program with any `calls` runs on a cluster's head ([calls](../concepts/runs.md#calls)) |
+| `calls` | The functions of other programs it calls with `ctx.call`, each `<program>.<function>`, or a pattern: `<program>.*`, `*`, `@<CLASSIFICATION>` (at most 50, repeats dropped). A call, by name or by pattern, also needs a grant of `call` in [the access plan](../concepts/access-control.md#calls). A program with any `calls` runs on a cluster's head ([calls](../concepts/runs.md#calls)) |
 | `on` | The events it runs on, each exactly one of `{"published": "<dataset>"}`, `{"completed": "<program>.<function>"}`, `{"graph": "<type>"}` or `{"hook": true}` (at most 50) ([triggers](../concepts/runs.md#triggers)) |
 | `retry` | For a triggered run that ends other than `done`: `max` more runs (0 to 20) and `backoff`, an ISO 8601 duration of a day at most (default `PT30S`), doubled before each next one. Then its event is dead letter. Unset: no retry |
 | `recurs` | A loop the function may run as with `ctx.recur` ([loops](../concepts/loops.md)): `max` iterations in all (2 or more), and optionally `seconds` from the first and `tokens` of inference, all iterations together. Unset: it never runs itself again (`E_RECUR_UNDECLARED`) |

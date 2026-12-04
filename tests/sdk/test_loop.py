@@ -74,6 +74,29 @@ def test_a_contract_check_answers_what_the_test_says_and_refuses_one_it_does_not
     assert h.call("start", {"a": "b.g", "b": "a.f"}).data == {"code": "E_CALL_DENIED"}
 
 
+def finds(ctx, inputs):
+    found = [f["program"] for f in ctx.find(**inputs)]
+    return Result.done({"found": found, "called": ctx.call("judge", "start", {}, version=2)})
+
+
+def test_find_answers_what_the_test_says_by_its_contract_and_a_call_may_pin_a_version(tmp_path):
+    decides = {"program": "judge", "function": "start", "contract": {"classifications": ["DECIDE"], "produces": ["x"]}}
+    plain = {"program": "util", "function": "a", "contract": None}
+    h = Harness(program(start=finds), tmp_path, found=[decides, plain], calls={"judge.start": {"ok": True}})
+    assert h.call("start", {}).data == {"found": ["judge", "util"], "called": {"ok": True}}
+    assert h.call_versions == {"judge.start": 2}
+    assert h.call("start", {"classification": "DECIDE"}).data["found"] == ["judge"]
+    assert h.call("start", {"produces": "x", "consumes": "y"}).data["found"] == []
+    asked: list[dict[str, Any]] = []
+
+    def request(ask: dict[str, Any]) -> dict[str, Any]:
+        asked.append(ask)
+        return {"status": "done", "data": {"functions": []}}
+
+    ctx = Ctx(inputs={}, approvals=frozenset(), state=RunState(), files=tmp_path, http=FakeHttp({}), request=request)
+    assert ctx.find(feeds="a.b") == [] and asked == [{"find": {"feeds": "a.b"}}]
+
+
 @pytest.mark.parametrize("answer", [{"status": "failed", "data": None}, {"status": "failed", "data": {"code": "E_X"}}])
 def test_a_refused_contract_check_raises_compose_error(tmp_path, answer):
     with pytest.raises(ComposeError) as err:

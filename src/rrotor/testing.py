@@ -34,7 +34,7 @@ import datetime as dt
 import decimal
 import json
 import tempfile
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -789,7 +789,11 @@ class Harness:
         loop: Mapping[str, Any] | None = None,
         initiator: Mapping[str, Any] | None = None,
         contracts: Mapping[tuple[str, str], Mapping[str, Any]] | None = None,
+        found: Sequence[Mapping[str, Any]] = (),
     ) -> None:
+        # ctx.find: the functions this run may call, as rrotor would list them ({program, function, contract, ...});
+        # each filter keeps those whose contract says it (`feeds` is not read here: every one fits)
+        self.found = [dict(f) for f in found]
         # ctx.contract_check: what each (from, to) answers ({compatible, missing, mismatched}); one not named is
         # refused E_CALL_DENIED, as a function the program may not call is on rrotor
         self.contracts = {k: dict(v) for k, v in (contracts or {}).items()}
@@ -805,6 +809,7 @@ class Harness:
         # answering either; one not named is refused E_CALL_UNDECLARED, as its absence from `calls` is on rrotor
         self.calls = dict(calls or {})
         self.call_calls: list[tuple[str, dict[str, Any]]] = []  # each call made: (program.function, inputs)
+        self.call_versions: dict[str, int] = {}  # each callee a call pinned a version of: that version
         self.program, self.files, self.database = program, files, database
         self.duck = duck or FakeDuck(None)  # ctx.duck: a manifest that names none refuses, as on rrotor
         self.duck.files, self.duck.data = self.duck.files or files, self.duck.data or data  # its files: the run's own
@@ -873,6 +878,8 @@ class Harness:
             reason = f"{callee} is not in this test's calls (on rrotor: not in the function's calls)."
             return {"status": "failed", "data": {"code": "E_CALL_UNDECLARED", "reason": reason}}
         self.call_calls.append((callee, inputs))
+        if ask.get("version") is not None:
+            self.call_versions[callee] = int(ask["version"])
         said = self.calls[callee]
         answer = said(inputs) if callable(said) else said
         found = answer if isinstance(answer, Result) else Result.done(answer)
@@ -904,6 +911,8 @@ class Harness:
             return self._recur(ask["recur"])
         if "once" in ask:
             return self._once(ask["once"])
+        if "find" in ask:
+            return {"status": "done", "data": {"functions": [f for f in self.found if _matches(f, ask["find"])]}}
         if "contract" in ask:
             pair = (ask["contract"]["from"], ask["contract"]["to"])
             if pair not in self.contracts:
@@ -958,3 +967,11 @@ class Harness:
             raise RuntimeError("This run is not waiting.")
         self.state.record(self.pending, answer)
         return self._run(answer)
+
+
+def _matches(found: Mapping[str, Any], wanted: Mapping[str, Any]) -> bool:
+    """Whether a function a Harness finds fits ctx.find's filters, read from its contract."""
+    said = found.get("contract") or {}
+    if wanted.get("classification") and wanted["classification"] not in said.get("classifications", []):
+        return False
+    return all(not wanted.get(k) or wanted[k] in said.get(k, []) for k in ("consumes", "produces"))

@@ -29,6 +29,10 @@ is named under **Migration** in its version, and the [release notes](docs/releas
   `side_effects`, `idempotent`, `deterministic` and `cost` among the facts a run's rules read; `contract_check`
   (MCP), `POST /v1/contracts/check` and `ctx.contract_check(a, b)` for whether one function's outputs are another's
   inputs.
+- **Governed dynamic composition** ([calls](docs/concepts/runs.md#calls)): `calls` patterns (`<program>.*`, `*`,
+  `@<CLASSIFICATION>`), each callee still granted by the access plan; `ctx.find(classification=, consumes=,
+  produces=, feeds=)` lists only what a run may call; `ctx.call(..., version=N)` pins an approved version
+  (`E_VERSION_UNAPPROVED`, `E_VERSION_MISSING`); the caller's run keeps `called`, and the graph an edge `run_called`.
 - **The CHN completion spec** ([docs/specs/chn-completion.md](docs/specs/chn-completion.md)).
 
 - **The app at the root** ([apps](docs/concepts/apps.md#the-app-at-the-root)): the admin sets one app a rrotor serves
