@@ -53,6 +53,9 @@ class Run:
     # a test of a version (program_test, docs/concepts/reviews.md, testing a version): no secret, no network, no
     # CLI, agent, call or connection, nothing written, nothing emitted and no trigger fired
     trial: bool = False
+    # the network test it is part of (docs/specs/chn-completion.md, 4): a test whose calls, fixtures and forked
+    # stores it uses; None: none
+    network: str | None = None
     # who or what started the root of the work this run is part of (docs/specs/chn-completion.md, 10): {type, id,
     # via}, set once at the root from the authenticated caller and copied unchanged to every run after it
     initiator: dict[str, Any] | None = None
@@ -90,6 +93,7 @@ class Run:
             **({"outcome": self.outcome} if self.outcome is not None else {}),
             **({"grades": self.grades} if self.grades else {}),
             **({"trial": True} if self.trial else {}),
+            **({"network": self.network} if self.network else {}),
         }
 
 

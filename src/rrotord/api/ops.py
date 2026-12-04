@@ -807,18 +807,35 @@ async def program_test(s: Services, name: str, data: dict[str, Any], caller: str
     if forward.follower(s):
         return await forward.relayed(s, "program_test", {"program": name, "data": data, "caller": caller})
     found = s.programs.get(named(name), version)
-    if not admin(s):
-        held, by = reviews(s), reviewing.who(current().actor)
-        asked = {r["by"] for r in held.pending(name) if r.get("version") == found.version}
-        if held.owners.get(name) != by and by not in asked:
-            raise Forbidden(
-                f"A test of {name} is its owner's, the admin's, or the contributor's whose change waits.",
-                code="E_OWNER",
-            )
+    _may_test(s, name, found.version)
     run = await s.runner.call(
         program=name, function=function, inputs=inputs, version=found.version, caller=caller, origin="test", trial=True
     )
     return answer(run)
+
+
+def _may_test(s: Services, name: str, version: int) -> None:
+    """A test of a version is the admin's, the program's owner's, or the contributor's whose request it waits on."""
+    if admin(s):
+        return
+    held, by = reviews(s), reviewing.who(current().actor)
+    asked = {r["by"] for r in held.pending(name) if r.get("version") == version}
+    if held.owners.get(name) != by and by not in asked:
+        raise Forbidden(
+            f"A test of {name} is its owner's, the admin's, or the contributor's whose change waits.", code="E_OWNER"
+        )
+
+
+async def network_test(s: Services, data: dict[str, Any], caller: str = "claude") -> dict[str, Any]:
+    """A network test (docs/specs/chn-completion.md, 4): several versions run together as tests, their calls among
+    them allowed, fixtures for what reaches out, forked stores. Each program's test must be the caller's to run,
+    as program_test's is (E_OWNER). Run on the node asked, never relayed."""
+    programs = data.get("programs")
+    if isinstance(programs, dict):
+        for name, version in programs.items():
+            if isinstance(version, int) and not isinstance(version, bool):
+                _may_test(s, named(str(name)), s.programs.get(str(name), version).version)
+    return await s.runner.network_test(data, caller)
 
 
 async def propose(s: Services, run: Run, name: str, files: dict[str, str], note: str | None) -> dict[str, Any]:
