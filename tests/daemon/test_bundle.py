@@ -4,10 +4,11 @@ holds; restored whole, or its programs imported beside what a rrotor holds."""
 from __future__ import annotations
 
 import gzip
+import importlib
 import io
 import json
 import tarfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pytest
@@ -115,11 +116,13 @@ def test_import_adds_versions_never_overwriting(tmp_path):
     said = bundle.import_programs(path, other)
     assert said["held"] == [{"program": "bare", "commit_sha": "b" * 40}]
     assert said["added"] == [{"program": "crm", "version": 2, "commit_sha": "a" * 40}]
-    assert other.active("crm").commit_sha == "c" * 40  # its own stays active
+    kept = other.active("crm")
+    assert kept is not None and kept.commit_sha == "c" * 40  # its own stays active
     fresh = Programs(tmp_path / "fresh")
     said = bundle.import_programs(path, fresh)
     assert {a["program"] for a in said["added"]} == {"crm", "bare"}
-    assert fresh.active("crm").commit_sha == "a" * 40 and (fresh.data("crm") / "kept.txt").read_text() == "mine"
+    taken = fresh.active("crm")
+    assert taken is not None and taken.commit_sha == "a" * 40 and (fresh.data("crm") / "kept.txt").read_text() == "mine"
 
 
 def tarred(tmp_path: Path, members: dict[str, bytes], name: str = "bad.bundle") -> Path:
@@ -192,7 +195,7 @@ def test_a_linked_member_is_refused(tmp_path):
     path.write_bytes(gzip.compress(raw.getvalue()))
     with pytest.raises(BadRequest, match="not a file inside it"):
         bundle.unpacked(path, tmp_path / "o")
-    assert not bundle.kept(bundle.PurePosixPath("graph/graph.sqlite3-wal"), True)
+    assert not bundle.kept(PurePosixPath("graph/graph.sqlite3-wal"), True)
 
 
 def test_zstd_is_none_without_it_and_a_program_with_none_active_needs_nothing(tmp_path, monkeypatch):
@@ -204,5 +207,5 @@ def test_zstd_is_none_without_it_and_a_program_with_none_active_needs_nothing(tm
     def gone(name: str) -> Any:
         raise ImportError(name)
 
-    monkeypatch.setattr(bundle.importlib, "import_module", gone)
+    monkeypatch.setattr(importlib, "import_module", gone)
     assert bundle.zstd() is None
