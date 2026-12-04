@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from rrotord import tail
 from rrotord.store import append_line, read_json, read_lines, write_json
 
 FINAL = frozenset({"done", "failed", "expired", "cancelled"})
@@ -160,6 +161,7 @@ class Records:
             if isinstance(line.get(key), str) and len(line[key]) > LOG_LINE_MAX:
                 line[key] = line[key][:LOG_LINE_MAX] + "…"
         append_line(self.folder(run_id) / "log.jsonl", line)
+        tail.note("run", {"run_id": run_id, **line})
 
     def lines(self, run_id: str, limit: int = 500) -> list[dict[str, Any]]:
         return read_lines(self.folder(run_id) / "log.jsonl", limit)

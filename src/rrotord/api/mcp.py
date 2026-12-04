@@ -150,6 +150,10 @@ async def run_log(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.run_log(s, ops.run_id_of(args))
 
 
+async def logs_tail(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return ops.logs_tail(s, args)
+
+
 async def run_grade(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.run_grade(s, ops.run_id_of(args), args)
 
@@ -1052,6 +1056,27 @@ TOOLS: tuple[Tool, ...] = (
     Tool("program_cancel", "Stop a run; its end runs.", RUN, program_cancel),
     Tool("run_status", "A run's status, timing and last Result.", RUN, run_status, True),
     Tool("run_log", "A run's log lines.", RUN, run_log, True),
+    Tool(
+        "logs_tail",
+        "The admin's tail of this rrotor's log: the daemon's lines, runs' log lines and audit events, the newest "
+        "first kept in memory, each with its cursor seq. Filters: program, run (a run's id), level (at least: "
+        "debug, info, warning, error), origin (the id of who started the work), stream (daemon, run, audit); since "
+        "(a cursor: the lines after it; pass the answer's next to read on), limit (100; 1000).",
+        _obj(
+            {
+                "program": {"type": "string"},
+                "run": {"type": "string"},
+                "level": {"type": "string", "enum": ["debug", "info", "warning", "error", "critical"]},
+                "origin": {"type": "string"},
+                "stream": {"type": "string", "enum": ["daemon", "run", "audit"]},
+                "since": {"type": "integer", "minimum": 0},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 1000},
+            },
+            [],
+        ),
+        logs_tail,
+        True,
+    ),
     Tool(
         "run_grade",
         "Grade a run: a score from 0 to 1, with the objective it scores and a note, kept on the run (run_status "

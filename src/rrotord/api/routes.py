@@ -21,7 +21,7 @@ from urllib.parse import urlencode
 
 from aiohttp import web
 
-from rrotord import VERSION, apps, jobs, passes, streams
+from rrotord import VERSION, apps, jobs, passes, streams, tail
 from rrotord import ada as adas
 from rrotord import drain as drains
 from rrotord.access import Access
@@ -473,6 +473,32 @@ def setup(app: web.Application, s: Services) -> None:
     async def run_log(request: web.Request) -> web.Response:
         return web.json_response(await ops.run_log(s, request.match_info["run_id"]))
 
+    async def logs_tail(request: web.Request) -> web.StreamResponse:
+        """The admin's tail of this node's log lines (rrotord/tail.py): the newest that match, `{lines, next}`; with
+        `follow=1`, those, then each new one, as server-sent events (`id` the line's cursor) that stay open, a
+        comment when none came for a while. `Last-Event-ID` reads on after a cursor, as `since` does."""
+        query = request.query
+        ask: dict[str, Any] = {k: query[k] for k in tail.FILTERS if k in query}
+        for name in ("since", "limit"):
+            value = query.get(name) or (request.headers.get("Last-Event-ID") if name == "since" else None)
+            if value is not None:
+                ask[name] = int(value) if value.isdigit() else value
+        if query.get("follow") not in ("1", "true"):
+            return web.json_response(ops.logs_tail(s, ask))
+        ring, asked = ops.logs_ring(s), tail.wanted(ask)
+        response = web.StreamResponse(
+            headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+        )
+        await response.prepare(request)
+        async with contextlib.aclosing(ring.follow(asked)) as lines:  # a client gone: it follows no more
+            async for line in lines:
+                if line is None:
+                    await response.write(b": ping\n\n")
+                    continue
+                said = json.dumps(line, separators=(",", ":"), default=str)
+                await response.write(f"id: {line['seq']}\ndata: {said}\n\n".encode())
+        return response  # pragma: no cover  (a follow ends only when its client goes)
+
     async def run_grade(request: web.Request) -> web.Response:
         return web.json_response(await ops.run_grade(s, request.match_info["run_id"], await body(request)))
 
@@ -817,6 +843,7 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_get("/v1/runs/{run_id}", run_status)
     app.router.add_get("/v1/runs/{run_id}/log", run_log)
     app.router.add_post("/v1/runs/{run_id}/grade", run_grade)
+    app.router.add_get("/v1/logs", logs_tail)
     app.router.add_get("/v1/loops/{loop}", loop_status)
     app.router.add_post("/v1/loops/{loop}/cancel", loop_cancel)
     app.router.add_post("/v1/contracts/check", contract_check)

@@ -16,7 +16,7 @@ from typing import Any
 import aiohttp
 from aiohttp import web
 
-from rrotord import VERSION
+from rrotord import VERSION, tail
 from rrotord import log as logs
 from rrotord.access import Access
 from rrotord.ada import Ada
@@ -538,6 +538,7 @@ async def main(config: Config) -> None:  # pragma: no cover  (the process itself
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
+    tail.install(config.log_ring)  # the lines /v1/logs tails, from here on
     await boot_restore(config)
     layers = await probe()
     if not layers.ready:
