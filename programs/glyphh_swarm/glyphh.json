@@ -2,6 +2,11 @@
   "name": "glyphh_swarm",
   "description": "A Glyphh project's steps on this rrotor: a bot's turn on its own branch of the project's GitHub repo (Claude Code doing its part, committed as the bot, opened as a pull request), the orchestrator's pick of who goes next, and merging or closing a turn's pull request. Called by the server over the link.",
   "python": "3.13",
+  "contract": {
+    "classifications": ["ACT", "DECIDE"],
+    "purpose": "Take a Glyphh project's steps on its GitHub repo: a bot's turn as a pull request, the pick of who goes next, merging or closing a turn.",
+    "side_effects": "external"
+  },
   "functions": {
     "turn": {
       "writes": true,

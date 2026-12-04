@@ -43,6 +43,7 @@ def test_the_image_carries_these_programs():
 def test_each_builtin_program_has_a_manifest_rrotor_takes_and_a_vendor(name):
     found = m.read(PROGRAMS / name)
     assert found.name == name and found.kind == "program"
+    assert found.contract is not None and found.contract.classifications and found.contract.purpose  # discoverable
     vendor = json.loads((PROGRAMS / name / "vendor.json").read_text())
     assert vendor["vendor"] == "Glyphh" and vendor["version"]
     assert [rel for rel, _ in builtin_files(PROGRAMS / name)] == sorted(
