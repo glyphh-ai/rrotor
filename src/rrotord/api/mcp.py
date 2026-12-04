@@ -158,6 +158,18 @@ async def network_test(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.network_test(s, args)
 
 
+async def backups_list(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.backups_list(s)
+
+
+async def backup_now(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.backup_now(s)
+
+
+async def backup_restore(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.backup_restore(s, args)
+
+
 async def system_export(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return (await ops.system_export(s, args))[1]
 
@@ -1076,6 +1088,24 @@ TOOLS: tuple[Tool, ...] = (
             ["programs", "entry"],
         ),
         network_test,
+    ),
+    Tool(
+        "backups_list",
+        "The admin's: the backups Glyphh keeps of this hosted rrotor (each one's key, time and size, as the server "
+        "lists them) and the last made here.",
+        _obj({}),
+        backups_list,
+        True,
+    ),
+    Tool(
+        "backup_now", "The admin's: a backup of this hosted rrotor made now, beside its schedule.", _obj({}), backup_now
+    ),
+    Tool(
+        "backup_restore",
+        "The admin's: a backup (key, from backups_list) downloaded and checked now, restored over all of this "
+        "rrotor's data when it next starts; nothing changes until then.",
+        _obj({"key": {"type": "string"}}, ["key"]),
+        backup_restore,
     ),
     Tool(
         "system_export",

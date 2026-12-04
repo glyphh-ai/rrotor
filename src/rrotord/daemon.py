@@ -25,6 +25,7 @@ from rrotord.api import ops
 from rrotord.api.app import make
 from rrotord.api.routes import Services
 from rrotord.audit import SERVER, Audit
+from rrotord.backups import Backups, Http, restore_at_boot
 from rrotord.browser import Browser
 from rrotord.catalogue import Catalogue
 from rrotord.cluster.node import Cluster
@@ -89,6 +90,7 @@ class Daemon:
     browser: Browser | None = field(init=False)
     licence: Licence = field(init=False)
     reviews: Reviews = field(init=False)
+    backups: Backups | None = field(init=False)
     session: aiohttp.ClientSession | None = None
 
     def __post_init__(self) -> None:
@@ -230,8 +232,18 @@ class Daemon:
             if c.public and c.link
             else None
         )
+        # a hosted rrotor's backups to Glyphh's storage (rrotord/backups.py): its runtime token, never a storage key
+        self.backups = (
+            Backups(c.data, c.server, lambda: credentials.token, programs, self.http(), c.backup_hours, self.audit)
+            if c.backup and c.link and c.server
+            else None
+        )
         if self.drain is not None:
             self._gauges(self.drain)
+
+    def http(self) -> Http:
+        """How backups reach the server and the storage it points to."""
+        return Http(self._post, self._get, self._put, self._download)
 
     def _leading(self) -> bool:
         """Whether this node fires schedules and runs the trigger queue: the cluster's head, or a standalone node."""
@@ -296,6 +308,28 @@ class Daemon:
             except (aiohttp.ContentTypeError, ValueError):
                 return res.status, None
 
+    async def _get(self, url: str, headers: dict[str, str]) -> tuple[int, Any]:
+        """A JSON GET of the server, answered as (status, body): the backups it keeps."""
+        if self.session is None:
+            self.session = aiohttp.ClientSession()
+        async with self.session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=30)) as res:
+            try:
+                return res.status, await res.json()
+            except (aiohttp.ContentTypeError, ValueError):
+                return res.status, None
+
+    async def _put(self, url: str, path: Path) -> int:
+        """A file put at a presigned URL (a backup into storage): its status. No credential of rrotor's goes."""
+        if self.session is None:
+            self.session = aiohttp.ClientSession()
+        return await put_file(self.session, url, path)
+
+    async def _download(self, url: str, path: Path) -> int:
+        """A presigned URL's file downloaded into `path`: its status."""
+        if self.session is None:
+            self.session = aiohttp.ClientSession()
+        return await download_file(self.session, url, path)
+
     async def _post_form(self, url: str, headers: dict[str, str], form: dict[str, str]) -> tuple[int, Any]:
         """A form-encoded POST to the Cloud (OAuth's token endpoint, rrotord/browser.py), answered as (status, body)."""
         if self.session is None:
@@ -338,6 +372,7 @@ class Daemon:
             self.browser,
             licence=self.licence,
             reviews=self.reviews,
+            backups=self.backups,
             router=Router(self.config.server, self.link.credentials, self._post) if routes(self.config) else None,
         )
 
@@ -476,6 +511,8 @@ class Daemon:
             tasks.append(asyncio.create_task(self.drain.run()))
         if self.config.cluster:
             tasks.append(asyncio.create_task(self.aggregate.run()))
+        if self.backups is not None and self._leading():
+            tasks.append(asyncio.create_task(self.backups.run()))
         await stop.wait()
         try:
             await self.report_usage()  # the last minute's calls, while the link may still carry them
@@ -501,9 +538,52 @@ async def main(config: Config) -> None:  # pragma: no cover  (the process itself
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
+    await boot_restore(config)
     layers = await probe()
     if not layers.ready:
         log.warning("sandbox not ready: runs are refused", extra={"why": layers.why()})
     daemon = Daemon(config, layers)
     with contextlib.suppress(asyncio.CancelledError):
         await daemon.serve(stop)
+
+
+async def put_file(session: aiohttp.ClientSession, url: str, path: Path) -> int:
+    """A file put at a presigned URL: its status."""
+    headers = {"Content-Type": "application/octet-stream", "Content-Length": str(path.stat().st_size)}
+    with path.open("rb") as f:
+        async with session.put(url, data=f, headers=headers, timeout=aiohttp.ClientTimeout(total=3600)) as res:
+            return res.status
+
+
+async def download_file(session: aiohttp.ClientSession, url: str, path: Path) -> int:
+    """A presigned URL's file downloaded into `path`: its status."""
+    async with session.get(url, timeout=aiohttp.ClientTimeout(total=3600)) as res:
+        if res.status == 200:
+            with path.open("wb") as f:
+                async for chunk in res.content.iter_chunked(1 << 20):
+                    f.write(chunk)
+        return res.status
+
+
+async def boot_restore(config: Config) -> dict[str, Any] | None:
+    """Before anything opens /data: a backup the server asked to restore, or one the admin staged
+    (rrotord/backups.py), through an HTTP session of its own, closed before the daemon starts."""
+    async with aiohttp.ClientSession() as session:
+
+        async def post(url: str, headers: dict[str, str], body: dict[str, Any]) -> tuple[int, Any]:
+            async with session.post(url, headers=headers, json=body, timeout=aiohttp.ClientTimeout(total=30)) as res:
+                try:
+                    return res.status, await res.json()
+                except (aiohttp.ContentTypeError, ValueError):
+                    return res.status, None
+
+        async def download(url: str, path: Path) -> int:
+            return await download_file(session, url, path)
+
+        token = Credentials(config.data).token or config.runtime_token
+        return await restore_at_boot(config.data, config.server, token, Http(post, nothing, nothing, download))
+
+
+async def nothing(*_: Any) -> Any:
+    """What a boot restore lists or puts: nothing, ever."""
+    raise RrotorError("A boot restore lists and puts nothing.", code="E_BACKUP")

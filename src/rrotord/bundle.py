@@ -233,7 +233,9 @@ def restore(path: Path, root: Path) -> dict[str, Any]:
     """/data replaced by a bundle, whole, once every hash is checked; what it held before is moved aside and
     removed only once the bundle's is in place (on a failure, put back). What a bundle never holds (the vault,
     the link's credential, ...) stays as it was."""
-    work = Path(tempfile.mkdtemp(prefix=".restore-", dir=root.parent))
+    scratch = root / ".restore"  # inside /data, so each move is a rename on one disk (a volume is its own)
+    scratch.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="work-", dir=scratch))
     try:
         manifest = unpacked(path, work)
         aside = work / "before"
