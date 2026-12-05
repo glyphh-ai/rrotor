@@ -98,7 +98,7 @@ async def test_a_follower_promoted_while_the_head_is_down_takes_the_writes_and_t
     assert promoted[-1]["reason"] == "promoted" and promoted[-1]["actor"] == {"type": "local"}
     await until(lambda: two.cluster.role == "follower" and two.cluster.state.get("head") == "n1" and ready(ring, "n2"))
     # writes resume on the promoted node, forwarded from the other follower too
-    status, body, _ = await ring.write("n2")
+    status, body, _ = await ring.write_once_led("n2")
     assert (status, body.get("status")) == (200, "done") and body["run_id"].startswith("n1~"), (status, body)
     await until(lambda: held(two) == 2 == held(one))
     # the old head comes back: a member it reaches knows term 2, so it follows instead of leading again
@@ -126,8 +126,8 @@ async def test_a_head_that_answers_hands_over_at_once_and_its_writing_runs_fail(
     deposed_events = [e for e in events if e["kind"] == "cluster.head"]
     assert deposed_events[-1]["reason"] == "deposed" and deposed_events[-1]["term"] == 2
     await until(lambda: ready(ring, "n0", "n1") and heads(ring) == ["n2"])
-    status, body, _ = await ring.write("n0")
-    assert (status, body["status"]) == (200, "done") and body["run_id"].startswith("n2~"), body
+    status, body, _ = await ring.write_once_led("n0")
+    assert (status, body.get("status")) == (200, "done") and body["run_id"].startswith("n2~"), (status, body)
     await until(lambda: held(zero) == held(one) == 2)
 
 
@@ -281,8 +281,8 @@ async def test_a_head_restarted_leads_again_in_its_term_and_a_follower_that_cann
     two = ring.daemons["n2"]
     await until(lambda: zero.cluster.role == "head" and two.cluster.head_channel is not None and ready(ring, "n2"))
     assert zero.cluster.raft.term == 1 and heads(ring) == ["n0"]
-    status, body, _ = await ring.write("n2")
-    assert (status, body["status"]) == (200, "done") and body["run_id"].startswith("n0~"), body
+    status, body, _ = await ring.write_once_led("n2")
+    assert (status, body.get("status")) == (200, "done") and body["run_id"].startswith("n0~"), (status, body)
     one = ring.daemons["n1"]
 
     async def full(msg: dict[str, Any]) -> dict[str, Any]:

@@ -447,13 +447,14 @@ def tarball(files: dict[str, str | bytes], modes: dict[str, int] | None = None) 
     import tarfile
 
     out = io.BytesIO()
-    with tarfile.open(fileobj=out, mode="w:gz") as tar:
+    with tarfile.open(fileobj=out, mode="w") as tar:
         for name, content in files.items():
             raw = content.encode() if isinstance(content, str) else content
             info = tarfile.TarInfo(name)
             info.size, info.mode = len(raw), (modes or {}).get(name, 0o644)
             tar.addfile(info, io.BytesIO(raw))
-    return out.getvalue()
+    # no time in the gzip header: the same files are the same bytes, however far apart two tarballs are made
+    return gzip.compress(out.getvalue(), mtime=0)
 
 
 def zipped(files: dict[str, str | bytes], executable: frozenset[str] = frozenset()) -> bytes:
