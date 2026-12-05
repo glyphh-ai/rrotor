@@ -84,6 +84,30 @@ async def test_an_outsider_is_let_in_only_while_public_and_never_as_the_admin(se
         await client.close()
 
 
+async def test_a_refused_sign_in_is_logged_with_why_and_never_the_token(self_hosted, caplog):  # noqa: F811
+    outsider, gone = token(), token()
+    self_hosted.services.introspect = Signed(
+        **{
+            outsider: Identity(True, "user_x", member=False),
+            gone: Identity(False, why="inactive: the Cloud says it is no live sign-in for this runtime"),
+        }
+    )
+    client = await started(self_hosted)
+    try:
+        with caplog.at_level("INFO", logger="rrotor.gate"):
+            for bearer in (outsider, gone):
+                res = await client.get("/v1/programs", headers={"Authorization": f"Bearer {bearer}"})
+                assert res.status == 401
+    finally:
+        await client.close()
+    said = [r for r in caplog.records if r.getMessage() == "sign-in refused"]
+    assert [(r.reason, r.sub, r.how) for r in said] == [
+        ("outsider of the org while private", "user_x", "bearer"),
+        ("inactive: the Cloud says it is no live sign-in for this runtime", None, "bearer"),
+    ]
+    assert outsider not in caplog.text and gone not in caplog.text
+
+
 def _call(name: str, **arguments: Any) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
 

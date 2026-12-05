@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from rrotord.link.credentials import Credentials, digest
@@ -35,6 +35,7 @@ class Identity:
     role: str | None = None
     groups: tuple[str, ...] = ()
     member: bool | None = None
+    why: str | None = field(default=None, compare=False)  # an inactive answer's reason, for the log alone
 
     @property
     def outsider(self) -> bool:
@@ -106,14 +107,16 @@ class Introspector:
     async def _ask(self, token: str) -> Identity:
         own = self.credentials.token
         if not own:
-            return NOBODY
+            return Identity(False, why="no runtime token to ask the Cloud with")
         try:
             status, body = await self.post(self.url, {"Authorization": f"Bearer {own}"}, {"token": token})
         except Exception as err:  # noqa: BLE001  (whatever the Cloud or the network did: not signed in, for now)
             log.warning("introspection failed", extra={"error": type(err).__name__})
-            return NOBODY
-        if status != 200 or not isinstance(body, dict) or body.get("active") is not True:
-            return NOBODY
+            return Identity(False, why="the Cloud did not answer")
+        if status != 200 or not isinstance(body, dict):
+            return Identity(False, why=f"the Cloud answered {status}")
+        if body.get("active") is not True:
+            return Identity(False, why="inactive: the Cloud says it is no live sign-in for this runtime")
         sub, role, groups, member = body.get("sub"), body.get("role"), body.get("groups"), body.get("member")
         return Identity(
             True,

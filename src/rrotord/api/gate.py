@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -50,6 +51,8 @@ from rrotord.introspect import NOBODY, Identity, Introspector
 from rrotord.licence import HOW
 from rrotord.passes import Passes
 from rrotord.route import Router, under
+
+log = logging.getLogger("rrotor.gate")
 
 OPEN = frozenset({"/healthz", "/readyz"})
 METADATA = "/.well-known/oauth-protected-resource"
@@ -299,6 +302,12 @@ def gate(
         The Cloud refuses an outsider of a private rrotor itself; this holds to the visibility kept here too."""
         return not who.outsider or access.public
 
+    def refused(request: web.Request, who: Identity, how: str) -> None:
+        """A Glyphh sign-in this rrotor turns away, logged with why (never the token): the Cloud's inactive answer
+        and its reason, or an outsider of the org while this rrotor holds private."""
+        why = (who.why or "inactive") if not who.active else f"outsider of the org while {access.visibility}"
+        log.info("sign-in refused", extra={"reason": why, "sub": who.sub, "how": how, "path": request.path})
+
     async def session_actor(request: web.Request) -> dict[str, Any] | None:
         """The browser's session, introspected: the sign-in's actor, or None (no session, not live, or an outsider of
         a private rrotor)."""
@@ -309,6 +318,7 @@ def gate(
             return None
         who = await introspect.who(session.access_token)
         if not (who.active and invited(who)):
+            refused(request, who, "browser")
             browser.drop(session.id)
             return None
         browser.remember(session, who.sub)
@@ -369,6 +379,8 @@ def gate(
             )
         who = await introspect.who(token) if signs_in and introspect is not None else NOBODY
         if key is None and person is None and not (who.active and invited(who)):
+            if signs_in:
+                refused(request, who, "bearer")
             raise challenge(request, True, config.public_host)
         admit(request, {"type": "key", "key_sha256": key} if key is not None else person or who.actor())
         if access.paused is not None and config.mode == "hosted":
