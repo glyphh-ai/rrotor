@@ -1198,7 +1198,7 @@ class Runner:
                 raise Forbidden(
                     f'{run.program} does not say "history": "read" in glyphh.json.', code="E_HISTORY_UNDECLARED"
                 )
-            found = await asyncio.to_thread(self.records.all)
+            found = await asyncio.to_thread(self.records.light)
             if ask.get("op") == "counts":
                 tokens = self.inference.tokens() if self.inference is not None else None
                 said = histories.counts(found, ask, tokens)
@@ -1525,7 +1525,7 @@ class Runner:
         """Waiting runs past 15 minutes end, `expired`; `end` runs."""
         at = at or dt.datetime.now(dt.UTC)
         gone = []
-        for run in self.records.all():
+        for run in self.records.light():
             if (
                 run.status in WAITING
                 and run.waiting_since
@@ -1559,7 +1559,7 @@ class Runner:
                 "prompt": (r.result or {}).get("prompt"),
                 "asked_at": r.waiting_since,
             }
-            for r in self.records.all()
+            for r in self.records.light()
             if r.status == "needs_approval" and r.origin != CALL  # a called run's approval waits on its caller's run
         ]
 

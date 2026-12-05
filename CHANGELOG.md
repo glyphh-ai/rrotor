@@ -10,6 +10,15 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+## [1.3.3] - 2026-12-05
+
+### Fixed
+
+- Reading the runs' history, expiring waiting runs, listing approvals and checking a program before its removal no
+  longer read every run's file each time: the runs are kept in memory without their inputs, state or answer, and a
+  run's file is read again only when it changed. With a few thousand runs, each history read (and the expiry every
+  minute) parsed every `run.json`, answers and all, and kept a small machine too busy to answer its health check.
+
 ## [1.3.2] - 2026-12-05
 
 ### Fixed
