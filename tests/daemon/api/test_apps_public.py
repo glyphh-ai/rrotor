@@ -176,7 +176,7 @@ async def test_a_public_app_opens_to_anyone_as_far_as_its_manifest_says(hosted: 
     monkeypatch.setattr(apps.Running, "PER_ADDRESS", 0)  # every call an address may have running is running already
     res = await client.post(f"{at}call/rows", data=b'{"n": 1}')
     assert res.status == 503 and (await res.json())["error"]["code"] == "E_BUSY" and res.headers["Retry-After"] == "5"
-    statuses =[(await client.get("/apps/board/")).status for _ in range(s.config.public_calls)]
+    statuses = [(await client.get("/apps/board/")).status for _ in range(s.config.public_calls)]
     assert statuses[-1] == 429 and (await (await client.get("/apps/board/")).json())["error"]["code"] == "E_RATE"
 
 
@@ -250,13 +250,12 @@ def test_the_calls_running_at_once_are_capped_for_everyone_and_for_one_address()
         with pytest.raises(RrotorError, match="busy") as one_too_many, running.one("a"):
             pass
         assert one_too_many.value.code == "E_BUSY" and one_too_many.value.status == 503
-        with running.one("b"):
-            with pytest.raises(RrotorError, match="busy"), running.one("c"):  # three running: everyone waits
-                pass
+        with running.one("b"), pytest.raises(RrotorError, match="busy"), running.one("c"):  # three running: all wait
+            pass
         assert running.by == {"a": 2}
     assert running.by == {} and running.total == 0
-    with pytest.raises(ValueError), running.one("a"):  # a call that fails still gives its place back
-        raise ValueError
+    with pytest.raises(ValueError, match="failed"), running.one("a"):  # a call that fails still gives its place back
+        raise ValueError("failed")
     assert running.total == 0
 
 
