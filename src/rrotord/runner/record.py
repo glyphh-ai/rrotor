@@ -4,9 +4,11 @@ state. Inputs stay here, on the machine; nothing of them goes to the Cloud."""
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
+import threading
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -109,9 +111,19 @@ def well_formed(run_id: str) -> bool:
     return True
 
 
+def lightened(run: Run) -> Run:
+    """A run as `Records.light` keeps it: without its inputs, its state or its answer's data, which can be large;
+    a waiting run keeps the step and prompt it waits on (the approvals list them)."""
+    kept = ("status", "step", "prompt")
+    said: dict[str, Any] | None = {k: run.result[k] for k in kept if k in run.result} if run.result else None
+    return replace(run, inputs={}, state={}, result=said)
+
+
 class Records:
     def __init__(self, data: Path) -> None:
         self.root = data / "runs"
+        self._light: dict[str, tuple[tuple[int, int], Run]] = {}
+        self._lock = threading.Lock()  # history reads it from a thread, expiry from the loop
 
     def folder(self, run_id: str) -> Path:
         return self.root / run_id
@@ -129,10 +141,37 @@ class Records:
         return Run(**data) if data else None
 
     def all(self) -> list[Run]:
+        """Every run, whole, read from its file: for what changes runs (recovering them at start). To look over them,
+        `light`."""
         if not self.root.is_dir():
             return []
         found = [r for p in self.root.iterdir() if (r := self.load(p.name))]
         return sorted(found, key=lambda r: r.created_at)
+
+    def light(self) -> list[Run]:
+        """Every run without its inputs, state or answer (`lightened`), oldest first: what history, expiry, the
+        approvals and the checks before a removal look over. Kept in memory and read again from a run's file only
+        when the file changed (its time and size), so a look over thousands of runs reads none of them; whoever
+        wrote the file (this node, or a cluster's snapshot), the next look sees it."""
+        if not self.root.is_dir():
+            return []
+        with self._lock:
+            seen: dict[str, tuple[tuple[int, int], Run]] = {}
+            for entry in os.scandir(self.root):
+                try:
+                    stat = os.stat(os.path.join(entry.path, "run.json"))
+                except OSError:  # a folder with no run in it (yet)
+                    continue
+                key = (stat.st_mtime_ns, stat.st_size)
+                held = self._light.get(entry.name)
+                if held is None or held[0] != key:
+                    run = self.load(entry.name)
+                    if run is None:
+                        continue
+                    held = (key, lightened(run))
+                seen[entry.name] = held
+            self._light = seen
+            return sorted((run for _, run in seen.values()), key=lambda r: r.created_at)
 
     def log(self, run_id: str, entry: dict[str, Any]) -> None:
         line = {"at": now(), **entry}

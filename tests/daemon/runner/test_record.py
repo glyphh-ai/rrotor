@@ -72,3 +72,32 @@ def test_in_a_cluster_a_run_id_names_the_node_that_holds_it(tmp_path):
     assert records.load(made) == r
     assert records.load("Bad Node~" + made.split("~")[1]) is None
     assert records.load("rrotor-1~not-a-uuid") is None
+
+
+def test_the_light_runs_leave_out_what_is_large_and_are_read_again_only_when_their_file_changes(tmp_path, monkeypatch):
+    records = Records(tmp_path)
+    assert records.light() == []  # no runs folder yet
+    asks = {"status": "needs_approval", "step": "pay", "prompt": "Pay?", "data": {"big": 1}}
+    waiting = run(status="needs_approval", result=asks)
+    done = run(status="done", result={"status": "done", "data": {"rows": list(range(100))}}, state={"calls": [1]})
+    for r in (waiting, done):
+        records.save(r)
+    (records.root / "empty").mkdir()  # a folder with no run in it
+    (records.root / "junk").mkdir()  # nor a run's id
+    (records.root / "junk" / "run.json").write_text("{}")
+    light = {r.id: r for r in records.light()}
+    assert set(light) == {waiting.id, done.id}
+    assert light[waiting.id].result == {"status": "needs_approval", "step": "pay", "prompt": "Pay?"}
+    assert light[done.id].result == {"status": "done"} and light[done.id].state == {} and light[done.id].inputs == {}
+    loads: list[str] = []
+
+    def counted(run_id: str) -> Run | None:
+        loads.append(run_id)
+        return Records.load(records, run_id)
+
+    monkeypatch.setattr(records, "load", counted)
+    records.light()
+    assert loads == ["junk"]  # the runs not changed are not read again
+    done.status, done.result = "failed", None
+    records.save(done)
+    assert {r.id: r.status for r in records.light()}[done.id] == "failed" and done.id in loads

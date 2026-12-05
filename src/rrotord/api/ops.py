@@ -275,7 +275,9 @@ def carried(s: Services, found: Version) -> bool:
 def unended(s: Services, name: str, version: int | None = None) -> None:
     """Refused while a run of the program (of that version, when one is named) has not ended: running, or waiting
     for an input or an approval."""
-    runs = [r.id for r in s.runner.records.all() if r.program == name and not r.final and version in (None, r.version)]
+    runs = [
+        r.id for r in s.runner.records.light() if r.program == name and not r.final and version in (None, r.version)
+    ]
     if runs:
         raise Conflict(
             f"{name} has {len(runs)} run{'s' if len(runs) > 1 else ''} that {'have' if len(runs) > 1 else 'has'} "
