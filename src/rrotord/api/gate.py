@@ -5,12 +5,13 @@ rebinding), an Origin other than its own is refused (no web page may call it), a
 its SHA-256, in constant time.
 
 Hosted: anyone with a runtime key, or signed in to Glyphh for this runtime (a connector's token the Cloud vouches
-for, rrotord/introspect.py), at this machine's own address, `<machine>.<domain>`. A request for another machine's
-address is answered with `fly-replay: instance=<machine>`, and Fly's proxy carries it there (the doorman machine
-answers every request this way); any other Host is 421. A refusal names where to sign in (`WWW-Authenticate`, RFC
-9728), and the resource metadata it points at is open. A paused rrotor (the plan's hours spent) answers 402 to
-everything but its health. Each request served with a runtime key is counted for that key (access.Usage); a Glyphh
-sign-in is no key and is not counted.
+for, rrotord/introspect.py), at this machine's own address, `<machine>.<domain>`; a sign-in of someone outside the
+rrotor's org only while it is public, and never as its admin (docs/concepts/visibility.md). A request for another
+machine's address is answered with `fly-replay: instance=<machine>`, and Fly's proxy carries it there (the doorman
+machine answers every request this way); any other Host is 421. A refusal names where to sign in
+(`WWW-Authenticate`, RFC 9728), and the resource metadata it points at is open. A paused rrotor (the plan's hours
+spent) answers 402 to everything but its health. Each request served with a runtime key is counted for that key
+(access.Usage); a Glyphh sign-in is no key and is not counted.
 
 Self-hosted: the hosted gate at the one exact host it was given (RROTOR_PUBLIC_HOST), never paused (its owner's
 machine has no hosted hours). Nothing is replayed, except by a rrotor Glyphh hosts in its one Fly app
@@ -45,7 +46,7 @@ from rrotord.audit import WHO, Who, client_of
 from rrotord.browser import Browser
 from rrotord.config import Config
 from rrotord.errors import Forbidden, RrotorError, Unauthorized
-from rrotord.introspect import NOBODY, Introspector
+from rrotord.introspect import NOBODY, Identity, Introspector
 from rrotord.licence import HOW
 from rrotord.passes import Passes
 from rrotord.route import Router, under
@@ -293,15 +294,21 @@ def gate(
         admit(request, {"type": "local"})
         return await handler(request)
 
+    def invited(who: Identity) -> bool:
+        """A sign-in this rrotor takes: one of its org's, or anyone while it is public (docs/concepts/visibility.md).
+        The Cloud refuses an outsider of a private rrotor itself; this holds to the visibility kept here too."""
+        return not who.outsider or access.public
+
     async def session_actor(request: web.Request) -> dict[str, Any] | None:
-        """The browser's session, introspected: the sign-in's actor, or None (no session, or not live)."""
+        """The browser's session, introspected: the sign-in's actor, or None (no session, not live, or an outsider of
+        a private rrotor)."""
         if browser is None or introspect is None or not licensed():
             return None
         session = await browser.session(request)
         if session is None:
             return None
         who = await introspect.who(session.access_token)
-        if not who.active:
+        if not (who.active and invited(who)):
             browser.drop(session.id)
             return None
         browser.remember(session, who.sub)
@@ -361,7 +368,7 @@ def gate(
                 code="E_LICENSE_REQUIRED",
             )
         who = await introspect.who(token) if signs_in and introspect is not None else NOBODY
-        if key is None and person is None and not who.active:
+        if key is None and person is None and not (who.active and invited(who)):
             raise challenge(request, True, config.public_host)
         admit(request, {"type": "key", "key_sha256": key} if key is not None else person or who.actor())
         if access.paused is not None and config.mode == "hosted":

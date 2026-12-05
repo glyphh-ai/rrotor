@@ -141,8 +141,8 @@ def dependencies(before: Version | None, after: Version) -> dict[str, Any]:
 def is_admin(actor: dict[str, Any], config: Config) -> bool:
     """Whether the caller is this rrotor's admin: its changes never wait, and it decides the others'."""
     kind = actor.get("type")
-    if kind == "sign-in":
-        return str(actor.get("role") or "").lower() == ADMIN
+    if kind == "sign-in":  # one outside the org (a public rrotor's visitor) is never the admin
+        return actor.get("member") is not False and str(actor.get("role") or "").lower() == ADMIN
     if kind == "key":
         return not config.admin_keys_sha256 or actor.get("key_sha256") in config.admin_keys_sha256
     return kind in ("local", "rrotor")

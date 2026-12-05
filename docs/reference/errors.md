@@ -24,6 +24,8 @@ without one is a failed run's, or is raised inside a cluster or at start.
 | `E_CONFLICT` | 409 | A removal without `confirm`; a model of that name is there already |
 | `E_IDEMPOTENCY` | 422 | The same `Idempotency-Key` on another request |
 | `E_LIMIT` | 402 | A hosted runtime its server paused |
+| `E_NOT_SELF_HOSTED` | 400 | `PUT /v1/visibility` on a local rrotor, which has no address to sign in to ([visibility](../concepts/visibility.md)) |
+| `E_LINK_OFFLINE` | 409 | `PUT /v1/visibility` while the link to Glyphh is not online: the server keeps the setting, so nothing changed |
 | `E_INTERNAL`, `E_UNAVAILABLE` | 500, 503 | Something went wrong here; not ready |
 | `E_CONFIG` | at start | A setting missing or malformed, naming the variable ([configuration](configuration.md)) |
 | `E_RUNTIME_ID`, `E_TOKEN`, `E_SIGNATURE` | 400 | `PUT /v1/runtime/token` with a runtime id that is no UUID, or no token; a signature that is not base64 |

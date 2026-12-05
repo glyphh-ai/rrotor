@@ -8,7 +8,7 @@ Whatever is done on a rrotor, by any route, is an audit event, kept on its own d
 - **Audit events** (`rrotord/audit.py`): `{id, at, node_id, cluster_id, kind, actor, client, via, …, outcome,
   seconds}`, one per `run.call`, `run.continue`, `run.cancel` (refused ones too, `outcome.status: refused` with the
   code) and `run.end`, by any route (REST, MCP, the link); `program.deploy`, `program.activate`, `program.remove`,
-  `program.deploy_failed`; `keys.changed` (counts, hashes added and removed); `access.denied` (a 401 or 403, with the code); `config.server_logs`; `cluster.head`,
+  `program.deploy_failed`; `keys.changed` (counts, hashes added and removed); `visibility.set` (the admin asked) and `visibility.changed` (the server's word applied); `access.denied` (a 401 or 403, with the code); `config.server_logs`; `cluster.head`,
   `cluster.join`, `cluster.refused` and `cluster.leave` (the node, the code or the reason, the term; on the head;
   `cluster.head` with its reason: `bootstrap`, `elected`, `promoted` by an operator, `deposed`, `no_majority`). `actor.type` is `key` (its
   SHA-256), `sign-in` (`sub` from the introspection's answer), `local`, `server` (the link), `rrotor` (its own work)

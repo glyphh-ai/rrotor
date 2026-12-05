@@ -26,6 +26,7 @@ from rrotord import drain as drains
 from rrotord.access import Access
 from rrotord.aggregate import ClusterAudit
 from rrotord.api import mcp, ops, welcome, work
+from rrotord.api import visibility as visible
 from rrotord.api.gate import METADATA, SCOPE, public_url, viewer_roles
 from rrotord.audit import Audit, client_of, current
 from rrotord.browser import Browser
@@ -75,6 +76,9 @@ class LinkView(Protocol):
     def view(self) -> dict[str, Any]: ...
 
 
+Tell = Callable[[dict[str, Any]], Awaitable[bool]]
+
+
 @dataclass(slots=True)
 class Services:
     config: Config
@@ -100,6 +104,7 @@ class Services:
     licence: Licence | None = None  # the licence held (rrotord/licence.py); none: open-source mode
     passes: Passes | None = None  # what lets an app's page, and it alone, reach its app (rrotord/passes.py)
     router: Router | None = None  # hosted by Glyphh on Fly: another rrotor's host replayed (rrotord/route.py)
+    tell: Tell | None = None  # what goes up the link while it is online (the admin's `visibility`); False: it is not
 
 
 async def body(request: web.Request) -> dict[str, Any]:
@@ -300,6 +305,17 @@ def setup(app: web.Application, s: Services) -> None:
 
     async def access_set(request: web.Request) -> web.Response:
         return web.json_response(await ops.access_plan(s, "set", await body(request)))
+
+    async def visibility_show(_: web.Request) -> web.Response:
+        """Who may sign in through Glyphh (docs/concepts/visibility.md): private or public."""
+        return web.json_response(await visible.visibility(s, {}))
+
+    async def visibility_set(request: web.Request) -> web.Response:
+        """`{visibility}`, the admin's alone: sent up the link to Glyphh, where it is kept."""
+        data = await body(request)
+        if data.get("visibility") is None:
+            raise BadRequest("visibility is private or public.", code="E_INPUTS")
+        return web.json_response(await visible.visibility(s, data))
 
     async def access_check(request: web.Request) -> web.Response:
         """Whether a principal may read or write a dataset at a moment, and the rule that decides: nothing is
@@ -696,6 +712,8 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_patch("/v1/catalog/{dataset:.+}", catalog_describe)
     app.router.add_get("/v1/access", access_show)
     app.router.add_put("/v1/access", access_set)
+    app.router.add_get("/v1/visibility", visibility_show)
+    app.router.add_put("/v1/visibility", visibility_set)
     app.router.add_post("/v1/access/check", access_check)
     app.router.add_get("/v1/ada", ada_op("versions"))
     app.router.add_get("/v1/models", ada_op("models"))

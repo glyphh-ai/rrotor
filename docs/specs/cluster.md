@@ -300,6 +300,7 @@ One per thing that happened, who did it and how it ended:
 | `run.call`, `run.continue`, `run.cancel`, `run.end` | Every call, by any route (REST, MCP, the link); `run.end` with the final status |
 | `program.deploy`, `program.activate`, `program.remove`, `program.deploy_failed` | Every deploy and its outcome |
 | `keys.changed` | The runtime keys' list changed (counts and the hashes added and removed) |
+| `visibility.set`, `visibility.changed` | The admin asked to change who may sign in; the server's word on it applied |
 | `cluster.join`, `cluster.refused`, `cluster.leave`, `cluster.head` | Membership and head changes, with the term |
 | `access.denied` | A 401 or 403, with the code |
 | `config.server_logs` | Server-side logging turned on or off |

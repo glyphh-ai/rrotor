@@ -49,6 +49,7 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 | `apps_list` | `GET /v1/apps` ([apps](../concepts/apps.md)) |
 | `app_publish` `{name, title, description?, type?, roles?, files, entry?, functions?, program?, …}` | `POST /v1/apps`: what Claude made (a page, a React page, a Markdown document, a diagram, a PDF, an image) published as an app for the org's people, awaiting the catalogue's review; `requirements`, `public`, `public_functions`, `streams` and `libraries` too |
 | `app_default` `{name}` | `PUT /v1/apps/default`: the app served at the runtime's root (`null`: none); the admin's |
+| `visibility` `{visibility?}` | `GET /v1/visibility`, and with `visibility` (`private`, `public`) `PUT /v1/visibility`: who may sign in through Glyphh; setting it is the admin's ([visibility](../concepts/visibility.md)) |
 | `clis_list` | `GET /v1/clis` ([CLIs](../concepts/clis.md)) |
 | `cli_run` `{cli, args, stdin?, files?}` | `POST /v1/clis/{name}/run`; a command that needs approval is answered with `program_continue` like a program's run |
 | `cli_login` `{cli}` | `POST /v1/clis/{name}/login`; answered with `program_continue` (the code the page shows) |

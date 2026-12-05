@@ -17,6 +17,7 @@ from aiohttp import web
 from rrotord import VERSION, applets
 from rrotord import manifest as manifests
 from rrotord.api import ops, panel
+from rrotord.api import visibility as visible
 from rrotord.api.gate import viewer_roles
 from rrotord.audit import current
 from rrotord.errors import RrotorError
@@ -310,6 +311,10 @@ async def app_publish(s: Services, args: dict[str, Any]) -> dict[str, Any]:
 
 async def app_default(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.app_default(s, args)
+
+
+async def visibility_tool(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await visible.visibility(s, args)
 
 
 async def schedules_list(s: Services, _: dict[str, Any]) -> dict[str, Any]:
@@ -948,6 +953,16 @@ TOOLS: tuple[Tool, ...] = (
         "page at the root calls its functions (call/<function>) and follows its stream (events) as at /apps/<name>/.",
         _obj({"name": {"type": ["string", "null"]}}, ["name"]),
         app_default,
+    ),
+    Tool(
+        "visibility",
+        "Who can connect to this rrotor through Glyphh: private (the default: only its org's members) or public "
+        "(anyone with a Glyphh account, e.g. a public demo; someone outside the org calls its tools as a plain "
+        "caller and is never its admin). With no visibility, says which it is; with one, sets it: the admin's alone "
+        "(E_ADMIN), sent to Glyphh, where it is kept (E_LINK_OFFLINE while the link is down), on a self-hosted or "
+        "hosted rrotor only (E_NOT_SELF_HOSTED).",
+        _obj({"visibility": {"type": "string", "enum": ["private", "public"]}}),
+        visibility_tool,
     ),
     Tool(
         "programs_list",
