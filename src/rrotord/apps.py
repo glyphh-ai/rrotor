@@ -300,13 +300,16 @@ def manifest_of(data: dict[str, Any], name: str, files: dict[str, bytes]) -> dic
     return manifest
 
 
-def csp(app: manifests.App) -> str:
+def csp(app: manifests.App, origin: str | None = None) -> str:
     """The page's Content-Security-Policy: rrotor's, with the app's own libraries (approved with its version) added
-    where its scripts and styles may load from."""
+    where its scripts and styles may load from. With the rrotor's origin, each 'self' names it too: a page runs
+    sandboxed, its origin opaque, and WebKit (every browser on an iPhone) matches 'self' against that opaque origin,
+    so without the address a page there can reach nothing of its own (its calls, its stream)."""
+    policy = CSP if origin is None else CSP.replace("'self'", f"'self' {origin}")
     if not app.libraries:
-        return CSP
+        return policy
     more = " ".join(app.libraries)
-    return CSP.replace(f"{CDN};", f"{CDN} {more};").replace(f"{CDN} https://fonts", f"{CDN} {more} https://fonts")
+    return policy.replace(f"{CDN};", f"{CDN} {more};").replace(f"{CDN} https://fonts", f"{CDN} {more} https://fonts")
 
 
 DEFAULT_FILE = "default_app.json"

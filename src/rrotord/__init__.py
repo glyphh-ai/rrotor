@@ -1,4 +1,4 @@
 """rrotord: the rrotor daemon. One asyncio process: the link client, the API (REST and MCP), the program runner, the
 sandbox and the egress proxy (docs/concepts/sandbox.md)."""
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"

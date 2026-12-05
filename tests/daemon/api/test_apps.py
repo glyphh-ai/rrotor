@@ -127,6 +127,8 @@ async def test_an_app_is_published_listed_and_served_on_a_local_rrotor(local: Ap
     # opened through its door, under a pass: sandboxed, its own origin, its answers readable by it alone
     assert under(res).startswith("/apps/board/@") and res.history[0].status == 302
     assert res.headers["Content-Security-Policy"].endswith(passes.SANDBOX)
+    # its own address named beside 'self', which WebKit matches against the opaque origin alone
+    assert re.search(r"connect-src 'self' https://\S+;", res.headers["Content-Security-Policy"])
     assert (res.headers["Access-Control-Allow-Origin"], res.headers["Referrer-Policy"]) == ("null", "no-referrer")
     assert (await res.text()).startswith('<meta name="referrer" content="no-referrer"><script>')
     res = await local.client.get("/apps/board/a/b.css")
