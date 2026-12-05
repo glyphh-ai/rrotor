@@ -99,7 +99,7 @@ async def test_a_follower_promoted_while_the_head_is_down_takes_the_writes_and_t
     await until(lambda: two.cluster.role == "follower" and two.cluster.state.get("head") == "n1" and ready(ring, "n2"))
     # writes resume on the promoted node, forwarded from the other follower too
     status, body, _ = await ring.write("n2")
-    assert (status, body["status"]) == (200, "done") and body["run_id"].startswith("n1~"), body
+    assert (status, body.get("status")) == (200, "done") and body["run_id"].startswith("n1~"), (status, body)
     await until(lambda: held(two) == 2 == held(one))
     # the old head comes back: a member it reaches knows term 2, so it follows instead of leading again
     zero = await ring.add("n0", ids)
