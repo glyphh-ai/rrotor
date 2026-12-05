@@ -584,7 +584,7 @@ def setup(app: web.Application, s: Services) -> None:
             plain = prefix(request)
             data = passes.marked(data, plain, f"{plain}@{request.match_info['token']}/")
         headers = {
-            "Content-Security-Policy": f"{apps.csp(app)}; {passes.SANDBOX}",
+            "Content-Security-Policy": f"{apps.csp(app, public_url(request, s.config.public_host))}; {passes.SANDBOX}",
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
             "Cross-Origin-Opener-Policy": "same-origin",

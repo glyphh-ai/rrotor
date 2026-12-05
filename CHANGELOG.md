@@ -10,6 +10,14 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-05
+
+### Fixed
+
+- An app's page reaches its own calls and stream on an iPhone: its Content-Security-Policy names the rrotor's origin
+  beside each `'self'`. The page runs sandboxed, its origin opaque, and WebKit (every browser on iOS) matched
+  `'self'` against that opaque origin, so every call and the event stream were refused there ("Load failed").
+
 ## [1.3.0] - 2026-12-04
 
 ### Added

@@ -12,6 +12,7 @@ go forwards only.
 
 | Version | Date | In short |
 |---|---|---|
+| [1.3.1](../../CHANGELOG.md#131---2026-12-05) | 2026-12-05 | App pages work on an iPhone (their policy names the rrotor's origin beside `'self'`); same `/data`, nothing to do |
 | [1.3.0](../../CHANGELOG.md#130---2026-12-04) | 2026-12-04 | Who may sign in: private (the org's people, the default) or public (anyone with a Glyphh account, as a plain caller); a sign-in from outside the org is never the admin; same `/data`, nothing to do |
 | [1.2.1](../../CHANGELOG.md#121---2026-12-04) | 2026-12-04 | The programs, told to Glyphh for the platform's Programs tab; same `/data`, nothing to do |
 | [1.2.0](../../CHANGELOG.md#120---2026-12-04) | 2026-12-04 | The security lockdown: contributor proposals screened by review_guard, admin-only secrets, rules and schedules, CLI keys at the egress proxy, inference budgets; the root app and the welcome page; a renamed hosted rrotor's old address redirects; see Migration |
@@ -30,6 +31,11 @@ go forwards only.
 
 There was no 0.9.0: the version went from 0.8.0 to 0.10.0. There was no 1.0.0: the version went from 0.11.0 to
 1.1.0.
+
+## Upgrading to 1.3.1
+
+The image is `ghcr.io/glyphh-ai/rrotor:1.3.1`, over the same `/data` (hosted: the server's
+`GLYPHH_FLY_IMAGE=ghcr.io/glyphh-ai/rrotor:1.3.1`). Nothing to do.
 
 ## Upgrading to 1.3.0
 
