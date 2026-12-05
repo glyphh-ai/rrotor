@@ -10,6 +10,15 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-05
+
+### Fixed
+
+- A public app's visitors can no longer run a rrotor out of memory: at most `RROTOR_PUBLIC_CALLS_AT_ONCE` (6) of
+  their calls run at once, every visitor together, and two for one address; a call past either is refused at once
+  (503 `E_BUSY`, `Retry-After: 5`), never queued. Each call is a run in its own process, and the per-minute limit
+  alone let a page that read in a loop hold a hundred of them open on a 1 GB machine until it stopped answering.
+
 ## [1.3.1] - 2026-12-05
 
 ### Fixed

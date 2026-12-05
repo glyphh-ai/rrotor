@@ -214,6 +214,8 @@ def test_the_changes_that_wait_for_the_admin_and_the_admins_keys_are_read():
     assert config.load(SELF | {"RROTOR_REVIEW": "off"}).review == ()
     assert config.load(SELF | {"RROTOR_REVIEW": "ALL"}).review == ("create", "update", "remove", "dependencies")
     assert config.load(SELF | {"RROTOR_PUBLIC_CALLS_PER_MINUTE": "5"}).public_calls == 5
+    assert config.load(SELF).public_at_once == 6
+    assert config.load(SELF | {"RROTOR_PUBLIC_CALLS_AT_ONCE": "2"}).public_at_once == 2
     assert config.load(SELF | {"RROTOR_REVIEW": "create, remove,create"}).review == ("create", "remove")
     keys = config.load(SELF | {"RROTOR_ADMIN_KEYS_SHA256": f"{'A' * 64}, {'b' * 64}"}).admin_keys_sha256
     assert keys == ("a" * 64, "b" * 64)

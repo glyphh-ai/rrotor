@@ -99,6 +99,9 @@ class Config:
     review: tuple[str, ...] = ("dependencies",)
     # RROTOR_PUBLIC_CALLS_PER_MINUTE: what one address may ask of the public apps (pages, calls, streams) a minute
     public_calls: int = 30
+    # RROTOR_PUBLIC_CALLS_AT_ONCE: the public apps' calls that run at once, every visitor together (rrotord/apps.py
+    # Running); one past it is refused 503 E_BUSY, so a burst of visitors never runs the machine out of memory
+    public_at_once: int = 6
     # RROTOR_ADMIN_KEYS_SHA256: the runtime keys that are the admin's; none: every runtime key is (as before reviews)
     admin_keys_sha256: tuple[str, ...] = ()
     otel: tuple[tuple[str, str], ...] = ()  # the OTEL_* variables as set: the drain's endpoint, headers, sampler
@@ -476,6 +479,7 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         admin_keys_sha256=digests(env, "RROTOR_ADMIN_KEYS_SHA256"),
         unattended_clearance=share(env, "RROTOR_UNATTENDED_CLEARANCE"),
         public_calls=count(env, "RROTOR_PUBLIC_CALLS_PER_MINUTE", 30),
+        public_at_once=count(env, "RROTOR_PUBLIC_CALLS_AT_ONCE", 6),
         call_depth=count(env, "RROTOR_CALL_DEPTH", 4),
         call_runs=count(env, "RROTOR_CALL_RUNS", 32),
         call_seconds=count(env, "RROTOR_CALL_SECONDS", 900),

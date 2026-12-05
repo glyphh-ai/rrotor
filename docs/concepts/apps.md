@@ -141,7 +141,10 @@ session and no bearer in as `public`, on that app's paths alone, and only once t
 version (a draft is never shown to a visitor). A visitor may call only the functions `app.public_functions` names
 (each one of `app.functions`; 403 `E_APP_FUNCTION` for any other), never answers a waiting run (403
 `E_APP_FORBIDDEN`), and each address may ask `RROTOR_PUBLIC_CALLS_PER_MINUTE` (30) things of the public apps a
-minute (429 `E_RATE` past it). A visitor's run has no subject: its functions run as the program, with nobody's CLIs,
+minute (429 `E_RATE` past it). At most `RROTOR_PUBLIC_CALLS_AT_ONCE` (6) visitors' calls run at once, every
+visitor together, and two for one address: each is a run in its own process, and a call past either is refused at
+once (503 `E_BUSY`, `Retry-After: 5`), so a burst of visitors costs refusals, never the machine's memory. A
+visitor's run has no subject: its functions run as the program, with nobody's CLIs,
 and are on record as any run. Signed-in viewers see a public app as before, by its roles.
 
 ## Streams

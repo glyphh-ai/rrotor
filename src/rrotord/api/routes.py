@@ -510,6 +510,7 @@ def setup(app: web.Application, s: Services) -> None:
         return apps.Apps(s.programs, s.catalogue, s.config.address)
 
     limiter = apps.Limiter(s.config.public_calls)
+    running = apps.Running(s.config.public_at_once)  # the visitors' calls running now
     following: dict[str, int] = {}  # the streams a visitor's address holds open
 
     def visiting(request: web.Request) -> bool:
@@ -606,7 +607,10 @@ def setup(app: web.Application, s: Services) -> None:
         apps.Apps.check_call(version, function, public)
         inputs = apps.Apps.inputs_of(await request.read())
         data = {"program": name, "function": function, "inputs": inputs, "version": version.version}
-        return web.json_response(await ops.call(s, data, caller="app", origin="app"))
+        if not public:
+            return web.json_response(await ops.call(s, data, caller="app", origin="app"))
+        with running.one(client_of(request) or "unknown"):
+            return web.json_response(await ops.call(s, data, caller="app", origin="app"))
 
     async def app_events(request: web.Request) -> web.StreamResponse:
         """What the app's program and the programs its `streams` names emit, as server-sent events: the last ones
