@@ -10,6 +10,8 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-04
+
 ### Added
 
 - **Who may sign in** ([visibility](docs/concepts/visibility.md)): a hosted or self-hosted rrotor is `private`
