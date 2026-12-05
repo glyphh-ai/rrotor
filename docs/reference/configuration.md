@@ -26,6 +26,7 @@ is required, or malformed, stops it at start with `E_CONFIG`, naming the variabl
 | `RROTOR_AGENT_SESSIONS` | `off` | `on`: a caller may open a session with an agent itself (`agent_start`, `POST /v1/clis/{name}/agent`). Off, only a program runs one ([agents](../concepts/acp-agents.md)) |
 | `RROTOR_REVIEW` | `dependencies` | The changes to programs that wait for the admin: `off`, `all`, or any of `create`, `update`, `remove`, `dependencies`, comma-separated ([reviews](../concepts/reviews.md)) |
 | `RROTOR_PUBLIC_CALLS_PER_MINUTE` | `30` | What one address may ask of the public apps (pages, files, calls, streams) a minute ([apps](../concepts/apps.md#public-apps)) |
+| `RROTOR_PUBLIC_CALLS_AT_ONCE` | `6` | The public apps' calls that run at once, every visitor together (two for one address); one past it is refused 503 `E_BUSY` ([apps](../concepts/apps.md#public-apps)) |
 | `RROTOR_ADMIN_KEYS_SHA256` | none | The runtime keys that are the admin's, by their SHA-256, comma-separated; none: every runtime key is |
 | `RROTOR_FOLDERS` | none | The folders of this machine a run may be given, absolute paths joined by `:` ([the machine's folders](../concepts/folders.md)) |
 | `RROTOR_PLATFORM_ORIGIN` | none | The one web origin whose pages may read this rrotor from a browser (`GET /v1/folders`, `/v1/work`) |

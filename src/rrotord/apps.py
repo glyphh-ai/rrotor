@@ -29,13 +29,14 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import html
 import ipaddress
 import json
 import re
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote
@@ -359,6 +360,38 @@ class Limiter:
         if len(asked) >= self.per_minute:
             raise RrotorError("Too many requests from this address: try again in a minute.", code="E_RATE", status=429)
         asked.append(at)
+
+
+class Running:
+    """The public apps' calls running now (RROTOR_PUBLIC_CALLS_AT_ONCE): each is a run, its own process, so at most
+    `at_once` run at once for every visitor together and `PER_ADDRESS` for one address. A call past either is
+    refused at once (503 E_BUSY, try again shortly), never queued: a burst of visitors costs refusals, not the
+    machine's memory."""
+
+    PER_ADDRESS = 2
+
+    def __init__(self, at_once: int) -> None:
+        self.at_once = at_once
+        self.by: dict[str, int] = {}
+
+    @property
+    def total(self) -> int:
+        return sum(self.by.values())
+
+    @contextlib.contextmanager
+    def one(self, address: str) -> Iterator[None]:
+        address = Limiter.key(address)
+        if self.total >= self.at_once or self.by.get(address, 0) >= self.PER_ADDRESS:
+            raise RrotorError(
+                "This app is busy: try again in a few seconds.", code="E_BUSY", status=503, headers={"Retry-After": "5"}
+            )
+        self.by[address] = self.by.get(address, 0) + 1
+        try:
+            yield
+        finally:
+            self.by[address] -= 1
+            if not self.by[address]:
+                del self.by[address]
 
 
 def content_type(path: str) -> str:
