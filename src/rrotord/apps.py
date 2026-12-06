@@ -272,7 +272,7 @@ def manifest_of(data: dict[str, Any], name: str, files: dict[str, bytes]) -> dic
     functions = data.get("functions") or {}
     if not isinstance(functions, dict) or not all(isinstance(v, dict) for v in functions.values()):
         raise BadRequest("functions is an object: each function's name to {description, inputs}.", code="E_INPUTS")
-    opened = {k: data[k] for k in ("public", "public_functions", "streams", "libraries") if k in data}
+    opened = {k: data[k] for k in ("public", "public_functions", "streams", "libraries", "permissions") if k in data}
     entry = data.get("entry") or (next(iter(files)) if len(files) == 1 else "index.html")
     if not isinstance(entry, str) or manifests.entry_type(entry) is None:
         raise BadRequest(manifests.ENTRY_REFUSED, code="E_INPUTS")

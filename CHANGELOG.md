@@ -62,6 +62,10 @@ is named under **Migration** in its version, and the [release notes](docs/releas
   `RROTOR_RESTORE` / `RROTOR_RESTORE_AT` (once per time) or a staged backup, every hash checked, the old `/data`
   kept when it fails.
 - **The CHN completion spec** ([docs/specs/chn-completion.md](docs/specs/chn-completion.md)).
+- An app may ask for the microphone (`app.permissions: ["microphone"]`, a dependency the admin approves). On a
+  rrotor Glyphh hosts, its page is served on a host of its own, `<slug>--<app>.glyphh.app`, unsandboxed with
+  `Permissions-Policy: microphone=(self)`, so voice input works; that host answers the app's pass paths alone
+  (docs/concepts/apps.md, passes).
 
 ## [1.6.0] - 2026-12-06
 

@@ -33,6 +33,8 @@ is required, or malformed, stops it at start with `E_CONFIG`, naming the variabl
 | `RROTOR_PUBLIC_CALLS_AT_ONCE` | `6` | The public apps' calls that run at once, every visitor together (two for one address); one past it waits its turn ([apps](../concepts/apps.md#public-apps)) |
 | `RROTOR_PUBLIC_QUEUE` | `200` | The public calls that may wait for room, every address together (four for one address); one past it is refused 503 `E_BUSY` |
 | `RROTOR_PUBLIC_WAIT` | `20` | The seconds a public call may wait its turn before it is refused 503 `E_BUSY` |
+| `RROTOR_PUBLIC_CALLS_PER_ADDRESS` | `2` | One address's public calls running at once (twice that may wait); raise it where many visitors share an address |
+| `RROTOR_PUBLIC_STREAMS_PER_ADDRESS` | `4` | One address's public event streams open at once; raise it where many visitors share an address |
 | `RROTOR_WARM` | `2` | The workers started ahead for each program version called in the last ten minutes, in their sandbox with the program imported, so a run skips the start (0 to 16; 0: none). Each still serves one run |
 | `RROTOR_LIVE` | `60` | The seconds a program version's live worker is kept with no call: started on its first call, it serves every call of that version on threads and stops once idle this long (0 to 3600; 0: none kept live, a process for each run) ([live programs](../concepts/sandbox.md#live-programs)) |
 | `RROTOR_LIVE_THREADS` | `16` | The runs one live worker serves at once; past it another is started, four a version at most (1 to 64) |

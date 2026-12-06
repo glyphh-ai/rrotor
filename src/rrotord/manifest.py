@@ -614,6 +614,10 @@ class App(BaseModel):
     # The page's own third-party libraries: https origins its scripts and styles may load from, besides rrotor's
     # CDNs. A change to them is a change of dependencies, which waits for the admin (docs/concepts/reviews.md).
     libraries: list[Annotated[str, Field(pattern=LIBRARY)]] = Field([], max_length=20)
+    # What of the viewer's device the page may ask for: "microphone". No browser lets a sandboxed page (its origin
+    # opaque) use the microphone, so such a page is served on its own host instead (rrotord/passes.py, own hosts).
+    # A change to them is a change of dependencies, which waits for the admin.
+    permissions: list[Literal["microphone"]] = Field([], max_length=5)
 
     @field_validator("entry")
     @classmethod

@@ -596,7 +596,11 @@ def setup(app: web.Application, s: Services) -> None:
     limiter = apps.Limiter(s.config.public_calls)
     # the visitors' calls running now, and those waiting their turn (rrotord/admission.py)
     running = Admission(
-        s.config.public_at_once, waiting=s.config.public_queue, wait=s.config.public_wait, key=apps.Limiter.key
+        s.config.public_at_once,
+        s.config.public_calls_per_address,
+        waiting=s.config.public_queue,
+        wait=s.config.public_wait,
+        key=apps.Limiter.key,
     )
     cache = s.cache if s.cache is not None else Cache(s.config.runtime_id or s.config.node_id)
     kept = Served(cache)  # the answers of functions that say `cache`, served again (rrotord/served.py)
@@ -628,6 +632,14 @@ def setup(app: web.Application, s: Services) -> None:
         signed_in = roles is not None and not public
         return pages.page(err.status, err.code, err.message, signed_in=signed_in, headers=err.headers)
 
+    def apart_of(version: Any, name: str) -> str | None:
+        """The host an app's page is served on alone, when it asks for what a sandboxed page is never given (its
+        manifest's `permissions`) and this rrotor gives its apps hosts (rrotord/passes.py); else None."""
+        app = version.manifest.app
+        if app is None or not app.permissions:
+            return None
+        return passes.own_host(s.config.public_host, s.config.public_domain, name)
+
     async def app_door(request: web.Request) -> web.Response:
         """An app's address without a pass, which a browser opens (rrotord/passes.py): the viewer the gate let in,
         checked as the page would be, is sent to the same path under a pass for this app (and the version asked
@@ -646,6 +658,9 @@ def setup(app: web.Application, s: Services) -> None:
         token = s.passes.mint(name, current().actor, version.version if asked else None)
         rest = urlencode([(k, v) for k, v in request.query.items() if k != "version"])
         where = f"{prefix(request)}@{token}/{request.match_info.get('path', '')}" + (f"?{rest}" if rest else "")
+        host = apart_of(version, name)
+        if host is not None:  # a page that asks for the microphone, on its own host (rrotord/passes.py)
+            where = f"https://{host}/apps/{name}/" + where.removeprefix(prefix(request))
         raise web.HTTPFound(where, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
     async def root_door(request: web.Request) -> web.Response:
@@ -676,14 +691,20 @@ def setup(app: web.Application, s: Services) -> None:
         if kind == "text/html":
             plain = prefix(request)
             data = passes.marked(data, plain, f"{plain}@{request.match_info['token']}/")
+        alone = apart_of(version, app_of(request)) == passes.bare(request.host)  # on its own host: unsandboxed
+        policy = (
+            apps.csp(app) if alone else f"{apps.csp(app, public_url(request, s.config.public_host))}; {passes.SANDBOX}"
+        )
         headers = {
-            "Content-Security-Policy": f"{apps.csp(app, public_url(request, s.config.public_host))}; {passes.SANDBOX}",
+            "Content-Security-Policy": policy,
             # asked again each time, answered 304 from memory when it is the same (its ETag)
             "Cache-Control": "private, no-cache",
             "ETag": '"' + hashlib.sha256(data).hexdigest()[:32] + '"',
             "X-Content-Type-Options": "nosniff",
             "Cross-Origin-Opener-Policy": "same-origin",
         }
+        if alone:
+            headers["Permissions-Policy"] = ", ".join(passes.ALLOWED[p] for p in app.permissions)
         if kind in apps.INLINE:  # a PDF or an SVG opened as it is: the browser's own viewer, never a download
             headers["Content-Disposition"] = "inline"
         if headers["ETag"] in request.headers.get("If-None-Match", ""):
@@ -745,7 +766,7 @@ def setup(app: web.Application, s: Services) -> None:
         public = await visiting(request)
         version = served().serving(app_of(request), viewer_roles(current().actor), passed(request), public)
         address = apps.Limiter.key(client_of(request) or "unknown")
-        if public and following.get(address, 0) >= streams.PER_ADDRESS:
+        if public and following.get(address, 0) >= (s.config.public_streams_per_address or streams.PER_ADDRESS):
             raise RrotorError("Too many streams open from this address.", code="E_RATE", status=429)
         last = request.headers.get("Last-Event-ID", "")
         response = web.StreamResponse(

@@ -1007,6 +1007,7 @@ TOOLS: tuple[Tool, ...] = (
                 "public_functions": {"type": "array", "items": {"type": "string"}},
                 "streams": {"type": "array", "items": {"type": "string"}},
                 "libraries": {"type": "array", "items": {"type": "string"}},
+                "permissions": {"type": "array", "items": {"type": "string", "enum": ["microphone"]}},
             },
             ["name", "title", "files"],
         ),
