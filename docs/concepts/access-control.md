@@ -158,6 +158,38 @@ the action `call`:
 - **Seen:** each decision is an audit event `access.allow` or `access.deny` with `callee`. `access_check` (`POST
   /v1/access/check`) asks `{principal, action: "call", callee: "<program>.<function>", at?}` without calling.
 
+## Use
+
+Who may use what: this rrotor at all, and each app, program and connection on it. A grant of `use` names a person,
+a role (as an app's `roles` is matched: the sign-in's role and groups) or a key, and one thing:
+
+```json
+{"id": "sales-crm", "to": "role:sales", "action": "use", "on": {"connection": "crm"}}
+```
+
+- **`on`** is `{rrotor: "*"}`, `{app}`, `{program, function?}` or `{connection}`, each by its name or `*`.
+- **`to`** is `person:<subject>`, `role:<role>`, `key:<id>` or `*`.
+- **`uses`** says, for each of `rrotor`, `app`, `program`, `connection`, `allow` or `deny` when no grant of use names
+  it. Every one is `allow` until the org says otherwise: nothing that worked closes on upgrade. Role A may use rrotor
+  B, apps C and programs D is `uses: {rrotor: deny, app: deny, program: deny}` and three grants to `role:a`.
+- **Where it is checked.** Every request a person or a key makes, once the gate has let them in: the rrotor, then the
+  app it is for (its door, page, files, calls and stream), 403 `E_USE_DENIED`. A program's call, as it is called (an
+  app's call of its own functions is the app's use). A connection, as a run calls it, as the person the run is for
+  (and the runs it calls in turn). `programs_list`, `apps_list` and `connections_list` show what the caller may use.
+- **Never held to it:** the admin (a sign-in whose role is `admin`, an admin key), the local token, the link and
+  rrotor's own work (schedules, triggers), so nobody can lock the admin out.
+- **`sign_in: "required"`** opens nothing to a visitor nobody signed in: a public app asks them to sign in too.
+- **Signing in** is through Glyphh, which signs a person in with the org's own identity provider (OIDC) where the
+  org has one, so roles and groups come from it. Who may sign in at all is [visibility](visibility.md).
+- `access_check` with `action: "use"` and `used` (`rrotor`, `app:<name>`, `program:<name>[.<function>]`,
+  `connection:<name>`) asks without using it.
+- **The org's roles.** An org's admin sets roles in Glyphh (the platform's Roles page, or the connector's `role_set`
+  and `roles_settings`). Glyphh sends them down the link as `roles`, a plan of use (`sign_in`, `uses`, grants to
+  `role:<name>`), and every welcome carries it. It is kept beside this rrotor's own plan: the grants of both count,
+  and a kind is closed when either plan closes it, and a sign-in is required when either requires it. Glyphh names a
+  member's roles among their groups, so `role:<name>` matches them. A Glyphh-managed connection is matched by its
+  app's slug (`gmail`) as well as by its name here, as the org's roles name the org's connections.
+
 ## How it is enforced
 
 The decision is made in the daemon, before the access. What a principal may not read is never in an answer.

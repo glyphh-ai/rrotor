@@ -68,6 +68,8 @@ class LinkHandler:
             self.access.set_keys(message.keys)
         if message.visibility is not None:
             self._visible(message.visibility)
+        if message.roles is not None:
+            self._roles(message.roles)
         if message.apps is not None and self.catalogue is not None:
             self.catalogue.set_all([a.model_dump() for a in message.apps], message.reviewers)
             for reviewed in message.apps:
@@ -81,8 +83,24 @@ class LinkHandler:
         if self.access is not None and self.access.set_visibility(value):
             log.info("visibility %s", value, extra={"visibility": value})
 
-    async def on_access(self, message: p.Keys | p.Pause | p.Resume | p.Visibility) -> None:
-        """The keys changed, the plan's hours ran out (or came back), or who may sign in changed."""
+    def _roles(self, plan: dict[str, Any]) -> None:
+        """The org's roles, as a plan of use, kept beside this rrotor's own plan (rrotord/policy.py, `org_plan`); one
+        that does not hold is logged and the roles kept before stay."""
+        guard = self.runner.guard if self.runner is not None else None
+        if guard is None:
+            return
+        try:
+            kept = guard.access.set_org_plan(plan)
+        except RrotorError as err:
+            log.warning("the org's roles were refused: %s", err.message, extra={"code": err.code})
+            return
+        self._audit("access.roles", grants=len(kept["grants"]), sign_in=kept["sign_in"], uses=kept["uses"])
+
+    async def on_access(self, message: p.Keys | p.Pause | p.Resume | p.Visibility | p.Roles) -> None:
+        """The keys changed, the plan's hours ran out (or came back), who may sign in changed, or the org's roles."""
+        if isinstance(message, p.Roles):
+            self._roles(message.plan)
+            return
         if self.access is None:
             return
         if isinstance(message, p.Visibility):

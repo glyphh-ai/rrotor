@@ -1,5 +1,6 @@
-"""Error pages: what a browser is shown when rrotor refuses it or fails, in the welcome page's look (welcome/error.html,
-everything inlined, under a policy that lets in nothing else). A browser is told by what it asks: a GET or HEAD that
+"""Error pages: what a browser is shown when rrotor refuses it or fails, in the platform's look (welcome/error.html and
+welcome/platform.css: the platform's sign-in card, its tokens and its fonts), everything inlined, under a policy that
+lets in nothing else. A browser is told by what it asks: a GET or HEAD that
 accepts text/html; every other caller (an MCP client, the SDKs, curl, a page's own fetch) keeps the JSON refusal.
 
 Each page keeps the refusal's status, its `Retry-After` (and refreshes itself after it, a minute at most) and its
@@ -17,10 +18,17 @@ from aiohttp import web
 
 SIGN_OUT = '<form method="post" action="/auth/logout"><button type="submit" class="quiet">Sign out</button></form>'
 POLICY = (
-    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'self'; "
-    "frame-ancestors 'none'"
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; "
+    "form-action 'self'; frame-ancestors 'none'"
 )
-AMBER, RED = "#f5a524", "#f43f5e"
+HEADERS = {
+    "Content-Security-Policy": POLICY,
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+}
+AMBER, RED = "var(--amber)", "var(--red)"
 
 # What each status is called, said plainly; a code below says it better where it has its own.
 STATUSES = {
@@ -73,14 +81,41 @@ def wants_page(request: web.Request) -> bool:
 
 
 @lru_cache
-def template() -> str:
+def style() -> str:
+    """The platform's look (its dark-hc tokens, its sign-in card, its buttons) with its two fonts inlined."""
     return (
-        (resources.files("rrotord.api") / "welcome" / "error.html")
+        (resources.files("rrotord.api") / "welcome" / "platform.css")
         .read_text()
+        .replace("__GEIST__", inlined("geist.woff2", "font/woff2"))
+        .replace("__MONO__", inlined("jetbrains-mono.woff2", "font/woff2"))
+    )
+
+
+def styled(name: str) -> str:
+    """One of welcome/'s pages in the platform's look, with rrotor's logo, its mark and Glyphh's logo inlined."""
+    return (
+        (resources.files("rrotord.api") / "welcome" / name)
+        .read_text()
+        .replace("__STYLE__", style())
         .replace("__LOGO__", inlined("rrotor-logo.svg", "image/svg+xml"))
         .replace("__MARK__", inlined("rrotor-mark.svg", "image/svg+xml"))
         .replace("__GLYPHH__", inlined("glyphh-logo.png", "image/png"))
     )
+
+
+@lru_cache
+def template() -> str:
+    return styled("error.html")
+
+
+def signed_out() -> web.Response:
+    """What signing out answers: the same card, and a way back in."""
+    return web.Response(text=signed_out_page(), content_type="text/html", headers=HEADERS)
+
+
+@lru_cache
+def signed_out_page() -> str:
+    return styled("signed-out.html")
 
 
 def named(status: int) -> tuple[str, str]:
@@ -127,14 +162,5 @@ def page(
     """The page for a refusal, answered with its status, its headers (`Retry-After`) and its code in `X-Error`."""
     sent = dict(headers or {})
     text = html(status, code, message, signed_in=signed_in, retry=sent.get("Retry-After"))
-    sent.update(
-        {
-            "X-Error": code,
-            "Content-Security-Policy": POLICY,
-            "Cache-Control": "no-store",
-            "Referrer-Policy": "no-referrer",
-            "X-Content-Type-Options": "nosniff",
-            "X-Frame-Options": "DENY",
-        }
-    )
+    sent.update({"X-Error": code, **HEADERS})
     return web.Response(text=text, status=status, content_type="text/html", headers=sent)

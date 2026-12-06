@@ -94,6 +94,20 @@ async def test_a_programs_connection_is_called_by_rrotor_audited_and_counted(api
     refused = await s.runner.program_connection(plain, {"connection": "crm", "tool": "search"})
     assert (refused["status"], refused["data"]["code"]) == ("failed", "E_CONNECTION_UNDECLARED")
     assert (await _no_connection({}))["data"]["code"] == "E_CONNECTION"  # a worker started with no runner behind it
+    # a run for a person: the connections their roles may use, as the org's access plan says
+    assert s.runner.guard is not None
+    rule = {"id": "sre-crm", "to": "role:sre", "action": "use", "on": {"connection": "crm"}}
+    s.runner.guard.access.set_plan({"uses": {"connection": "deny"}, "grants": [rule]}, "operator")
+    run.acting = {"kind": "person", "name": "user_1", "roles": ["member"]}
+    refused = await s.runner.program_connection(run, {"connection": "crm", "tool": "search"})
+    assert (refused["status"], refused["data"]["code"]) == ("failed", "E_USE_DENIED")
+    run.acting["roles"] = ["sre"]
+    allowed = await s.runner.program_connection(run, {"connection": "crm", "tool": "search"})
+    assert allowed["status"] == "done"
+    # a Glyphh-managed one by its app too, as the org's roles name the org's connections
+    s.runner.guard.access.set_org_plan({"grants": [{**rule, "id": "sre-gmail", "on": {"connection": "gmail"}}]})
+    managed = await s.runner.program_connection(run, {"connection": "mail", "tool": "send"})
+    assert managed["data"]["code"] == "E_LICENSE_REQUIRED"  # let through to the call, refused only for the licence
 
 
 async def test_the_connections_are_listed_tested_and_the_licence_shown_never_a_secret(api, tmp_path):

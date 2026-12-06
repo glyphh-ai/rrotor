@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark-hc">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -8,58 +8,24 @@
 <meta name="robots" content="noindex">
 <title>rrotor · __HOST__</title>
 <link rel="icon" type="image/svg+xml" href="__MARK__">
-<style>
-:root{--bg:#000;--surface:#0a0a0a;--border:#2a2a2a;--text:#fff;--muted:#b4b4b4;--accent:#b066ff;--accent-light:#c68cff;--accent-glow:#b066ff33;--pink:#ec4899;--sans:Geist,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-*{box-sizing:border-box;margin:0;padding:0}
-html,body{height:100%}
-body{background:var(--bg);color:var(--text);font-family:var(--sans);line-height:1.6;overflow-x:clip;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
-.sky{position:fixed;inset:0;pointer-events:none;overflow:hidden}
-.sky::before{content:"";position:absolute;inset:-20%;background:radial-gradient(40% 35% at 50% 42%,#b066ff2e,transparent 70%),radial-gradient(30% 25% at 64% 60%,#ec489914,transparent 70%);animation:breathe 9s ease-in-out infinite alternate}
-.sky::after{content:"";position:absolute;inset:0;background-image:linear-gradient(#ffffff0a 1px,transparent 1px),linear-gradient(90deg,#ffffff0a 1px,transparent 1px);background-size:48px 48px;-webkit-mask-image:radial-gradient(60% 55% at 50% 45%,#000 20%,transparent 75%);mask-image:radial-gradient(60% 55% at 50% 45%,#000 20%,transparent 75%)}
-@keyframes breathe{from{transform:scale(1) translateY(0);opacity:.8}to{transform:scale(1.08) translateY(-2%);opacity:1}}
-main{position:relative;min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:max(48px,env(safe-area-inset-top)) 20px max(40px,env(safe-area-inset-bottom));gap:36px;text-align:center}
-.logo{width:min(320px,74vw);height:auto;filter:drop-shadow(0 18px 50px #b066ff40);animation:rise .9s cubic-bezier(.2,.8,.2,1) both}
-.status{display:inline-flex;align-items:center;gap:10px;font-family:var(--mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);animation:rise .9s .1s cubic-bezier(.2,.8,.2,1) both}
-.dot{width:8px;height:8px;border-radius:50%;background:#3ddc84;box-shadow:0 0 0 0 #3ddc8499;animation:pulse 2.2s infinite}
-@keyframes pulse{0%{box-shadow:0 0 0 0 #3ddc8488}70%{box-shadow:0 0 0 10px #3ddc8400}100%{box-shadow:0 0 0 0 #3ddc8400}}
-h1{font-size:clamp(28px,6vw,46px);line-height:1.1;font-weight:600;letter-spacing:-.03em;max-width:22ch;animation:rise .9s .15s cubic-bezier(.2,.8,.2,1) both}
-h1 em{font-style:normal;white-space:nowrap;background:linear-gradient(90deg,var(--accent-light),var(--accent) 45%,var(--pink));-webkit-background-clip:text;background-clip:text;color:transparent}
-.card{position:relative;width:min(640px,100%);padding:22px;border-radius:20px;background:linear-gradient(180deg,#121014,#0a0a0a);border:1px solid var(--border);box-shadow:0 30px 80px -30px #b066ff55,inset 0 1px 0 #ffffff0d;animation:rise .9s .25s cubic-bezier(.2,.8,.2,1) both}
-.card::before{content:"";position:absolute;inset:-1px;border-radius:21px;padding:1px;background:linear-gradient(135deg,#b066ff99,transparent 35%,transparent 65%,#ec489966);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
-.label{display:flex;justify-content:space-between;align-items:center;font-family:var(--mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin-bottom:12px}
-.label b{font-weight:500;color:var(--accent-light)}
-.row{display:flex;gap:10px;align-items:stretch}
-.url{flex:1;min-width:0;display:flex;align-items:center;padding:14px 16px;border-radius:12px;background:#000;border:1px solid var(--border);font-family:var(--mono);font-size:clamp(13px,3.6vw,16px);color:var(--text);text-align:left;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
-button{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:112px;padding:0 20px;border:0;border-radius:12px;background:var(--accent);color:#000;font:600 15px var(--sans);cursor:pointer;transition:transform .15s,background .2s,box-shadow .2s;box-shadow:0 8px 30px -6px #b066ffaa;-webkit-tap-highlight-color:transparent}
-button:hover{background:var(--accent-light);transform:translateY(-1px)}
-button:active{transform:translateY(1px)}
-button:focus-visible{outline:2px solid #fff;outline-offset:3px}
-button.done{background:#3ddc84;box-shadow:0 8px 30px -6px #3ddc8499}
-button svg{width:16px;height:16px}
-.how{margin-top:16px;font-size:14px;color:var(--muted);text-align:left}
-.how strong{color:var(--text);font-weight:500}
-footer{display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:12px;color:var(--muted);animation:rise .9s .35s cubic-bezier(.2,.8,.2,1) both}
-footer img{height:18px;width:auto;opacity:.9}
-@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
-@media (max-width:520px){.row{flex-direction:column}button{min-height:50px;width:100%}.card{padding:18px}main{gap:30px}}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-</style>
+<style>__STYLE__</style>
 </head>
 <body>
-<div class="sky" aria-hidden="true"></div>
-<main>
+<main class="page">
 <img class="logo" src="__LOGO__" alt="rrotor" width="553" height="223">
+<section class="card wide" aria-label="MCP server">
+<div class="body">
 <div class="status"><span class="dot" aria-hidden="true"></span>__HOST__ is running</div>
-<h1>Connect to <em>this rrotor</em></h1>
-<section class="card" aria-label="MCP server">
-<div class="label"><span>MCP server</span><b>Streamable HTTP</b></div>
+<h1>Connect to this rrotor</h1>
+<div class="label"><span>MCP server</span><span>Streamable HTTP</span></div>
 <div class="row">
 <code class="url" id="mcp">__MCP__</code>
-<button type="button" id="copy" aria-live="polite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>Copy</span></button>
+<button type="button" class="fit" id="copy" aria-live="polite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>Copy</span></button>
 </div>
-<p class="how">Paste this address into any MCP client as a remote server; in Claude, that's <strong>Settings → Connectors → Add custom connector</strong>.</p>
+<p class="hint">Paste this address into any MCP client as a remote server; in Claude, that's <strong>Settings → Connectors → Add custom connector</strong>.</p>
+</div>
+<div class="footer">a rrotor by <img src="__GLYPHH__" alt="Glyphh" width="417" height="130"></div>
 </section>
-<footer>a rrotor by <img src="__GLYPHH__" alt="Glyphh" width="417" height="130"></footer>
 </main>
 <script>__SCRIPT__</script>
 </body>
