@@ -42,6 +42,7 @@ over REST and MCP. Every access to data passes one access plan. It is a research
 | [Parts](concepts/parts.md) | What a program needs beside the base |
 | [Connections](concepts/connections.md) | Outside tool servers a program calls through rrotor: the org's own MCP servers, or Glyphh-managed ones |
 | [The licence](concepts/licence.md) | What is free (everything that runs) and the little a Glyphh licence adds |
+| [Visibility](concepts/visibility.md) | Who may sign in to a hosted or self-hosted rrotor: the org's people (private, the default) or anyone with a Glyphh account |
 
 ## Building with it
 

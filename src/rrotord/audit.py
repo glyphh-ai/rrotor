@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import re
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -38,6 +39,10 @@ from rrotord.errors import BadRequest
 notes = logging.getLogger("rrotor")
 DAY_FILE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.jsonl$")
 PAYLOAD_MAX = 4096
+SYNC_SECONDS = 1.0  # events are synced to disk at most once a second
+REPEAT_SECONDS = 60.0  # the same refusal of the same caller is kept once a minute, with how many came between
+REPEATS_KEPT = 10_000
+CLIENT_HEADER: str | None = None  # set at start from RROTOR_CLIENT_HEADER (rrotord/daemon.py)
 PAYLOADS = ("inputs", "data")  # the fields only the customer's own drain may carry
 BLOCK = 64 * 1024
 LIMIT, LIMIT_MAX = 100, 1000
@@ -107,8 +112,12 @@ def acting(who: Who) -> Iterator[None]:
 
 
 def client_of(request: web.Request) -> str | None:
-    """The caller's address: the last X-Forwarded-For hop (the packages' proxy appends the address it saw), else the
+    """The caller's address: what the proxy in front says it is (`CLIENT_HEADER`, RROTOR_CLIENT_HEADER; on Fly,
+    Fly-Client-IP), else the last X-Forwarded-For hop (the packages' proxy appends the address it saw), else the
     connection's."""
+    said = request.headers.get(CLIENT_HEADER, "").strip() if CLIENT_HEADER else ""
+    if said:
+        return said
     hops = [h.strip() for h in request.headers.get("X-Forwarded-For", "").split(",") if h.strip()]
     return hops[-1] if hops else request.remote
 
@@ -195,6 +204,10 @@ class Audit:
         self.retention_days, self.max_bytes, self.payloads, self.clock = retention_days, max_mb << 20, payloads, clock
         self.size: int | None = None  # the folder's bytes, as of the last prune and what was added since
         self.day: str | None = None  # the day last pruned for
+        self.full = False  # today's file alone is over the size: no more events kept until tomorrow
+        self.dropped = 0  # the events not kept while full
+        self.synced = 0.0  # when the last fsync was (monotonic)
+        self.repeats: dict[tuple[Any, ...], tuple[float, int]] = {}  # `again`: each repeating event's last, skipped
         self.cluster_id: str | None = None  # the cluster this node is in, set by rrotord/cluster/node.py
 
     def emit(
@@ -227,16 +240,37 @@ class Audit:
             return []
         return sorted(names)
 
+    def again(self, key: tuple[Any, ...], window: float = REPEAT_SECONDS) -> int | None:
+        """Whether an event that may come again and again (the same refusal of the same caller) is kept now: None
+        while it came within `window` seconds of the last one kept, else how many were not kept since (0 the first
+        time). A flood of one refusal is one event a window, not one each, so it fills neither the disk nor the
+        event loop."""
+        now = time.monotonic()
+        if len(self.repeats) > REPEATS_KEPT:
+            self.repeats.clear()
+        last, skipped = self.repeats.get(key, (None, 0))
+        if last is not None and now - last < window:
+            self.repeats[key] = (last, skipped + 1)
+            return None
+        self.repeats[key] = (now, 0)
+        return skipped
+
     def _append(self, event: dict[str, Any]) -> None:
         today = self.clock().date().isoformat()
         if self.day != today or self.size is None:
             self.prune()
+        if self.full:  # today's file alone is the store's size: nothing more today, said once
+            self.dropped += 1
+            return
         raw = (json.dumps(event, default=str, separators=(",", ":")) + "\n").encode()
         self.folder.mkdir(parents=True, exist_ok=True)
         fd = os.open(self.folder / f"{today}.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
             os.write(fd, raw)
-            os.fsync(fd)
+            now = time.monotonic()
+            if now - self.synced >= SYNC_SECONDS:  # a burst is synced once a second, not each event on the loop
+                os.fsync(fd)
+                self.synced = now
         finally:
             os.close(fd)
         self.size = (self.size or 0) + len(raw)
@@ -269,6 +303,13 @@ class Audit:
                 extra={"files": gone, "retention_days": self.retention_days, "max_mb": self.max_bytes >> 20},
             )
         self.size = sum(size for n, size in sizes.items() if n not in gone)
+        full = self.size > self.max_bytes  # what is left is today's alone, and it is over the size
+        if full and not self.full:
+            notes.warning("audit full: no more events kept today", extra={"max_mb": self.max_bytes >> 20})
+        if self.full and not full and self.dropped:
+            notes.warning("audit events not kept while it was full", extra={"events": self.dropped})
+            self.dropped = 0
+        self.full = full
         return gone
 
     def read(self, cursor: tuple[str, int] | None, limit: int) -> tuple[list[dict[str, Any]], tuple[str, int] | None]:

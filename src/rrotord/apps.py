@@ -34,13 +34,14 @@ import ipaddress
 import json
 import re
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote
 
 from rrotord import manifest as manifests
+from rrotord.cache import Cache
 from rrotord.catalogue import Catalogue
 from rrotord.errors import BadRequest, RrotorError
 from rrotord.programs import Programs, Version
@@ -48,6 +49,9 @@ from rrotord.store import read_json, write_json
 
 FILES_MAX, BYTES_MAX = 64, 16 * 1024 * 1024
 ROLES_MAX = 50
+# the apps' files served, held in memory by version folder and path (Apps.file): the ones used least go first
+HELD: OrderedDict[tuple[str, str], tuple[bytes, str]] = OrderedDict()
+HELD_FILES, HELD_BYTES = 2000, 64 * 1024 * 1024
 # The CDN hosts Claude Code's artifacts use, and esm.sh for the React shell's packages (the module docstring).
 CDN = (
     "https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://cdn.tailwindcss.com https://code.jquery.com "
@@ -211,11 +215,6 @@ DEFAULT_EXPR = re.compile(r"^export\s+default\s+", re.M)
 EXPORT_DECL = re.compile(r"^export\s+(?=(?:const|let|var|function|async|class|type|interface|enum|declare)\b)", re.M)
 EXPORT_LIST = re.compile(r"^export\s*\{[^}]*\}\s*(?:from\s*['\"][^'\"]*['\"])?\s*;?[ \t]*$", re.M)
 SCRIPT_END = re.compile(r"</(?=script)", re.I)
-REFUSED = (
-    HEAD + "<style>body{{max-width:40rem;margin:4rem auto;padding:0 1rem;font-family:system-ui,sans-serif;"
-    "color:#1a1a1a}}</style></head><body><h1>{title}</h1><p>{message}</p>{action}</body></html>"
-)
-SIGN_OUT = '<form method="post" action="/auth/logout"><button type="submit">Sign out</button></form>'
 
 
 class AppError(RrotorError):
@@ -300,13 +299,16 @@ def manifest_of(data: dict[str, Any], name: str, files: dict[str, bytes]) -> dic
     return manifest
 
 
-def csp(app: manifests.App) -> str:
+def csp(app: manifests.App, origin: str | None = None) -> str:
     """The page's Content-Security-Policy: rrotor's, with the app's own libraries (approved with its version) added
-    where its scripts and styles may load from."""
+    where its scripts and styles may load from. With the rrotor's origin, each 'self' names it too: a page runs
+    sandboxed, its origin opaque, and WebKit (every browser on an iPhone) matches 'self' against that opaque origin,
+    so without the address a page there can reach nothing of its own (its calls, its stream)."""
+    policy = CSP if origin is None else CSP.replace("'self'", f"'self' {origin}")
     if not app.libraries:
-        return CSP
+        return policy
     more = " ".join(app.libraries)
-    return CSP.replace(f"{CDN};", f"{CDN} {more};").replace(f"{CDN} https://fonts", f"{CDN} {more} https://fonts")
+    return policy.replace(f"{CDN};", f"{CDN} {more};").replace(f"{CDN} https://fonts", f"{CDN} {more} https://fonts")
 
 
 DEFAULT_FILE = "default_app.json"
@@ -354,8 +356,22 @@ class Limiter:
         while asked and asked[0] <= at - 60:
             asked.popleft()
         if len(asked) >= self.per_minute:
-            raise RrotorError("Too many requests from this address: try again in a minute.", code="E_RATE", status=429)
+            raise too_many()
         asked.append(at)
+
+    async def take_shared(self, cache: Cache, address: str, now: Callable[[], float] = time.time) -> None:
+        """One ask by this address, counted on every node while the cache is shared (Redis: a fixed minute, a key
+        that ends with it); else on this node (`take`)."""
+        if not cache.shared:
+            return self.take(address)
+        minute = str(int(now() // 60))
+        if await cache.hit(cache.key("rate", self.key(address), minute), 60) > self.per_minute:
+            raise too_many()
+        return None
+
+
+def too_many() -> RrotorError:
+    return RrotorError("Too many requests from this address: try again in a minute.", code="E_RATE", status=429)
 
 
 def content_type(path: str) -> str:
@@ -403,19 +419,6 @@ def shell(title: str, relative: str, data: bytes) -> tuple[bytes, str] | None:
             presets = "jsx,tsx" if suffix == ".tsx" else "jsx"
             page = REACT_SHELL.format(title=title, imports=IMPORT_MAP, presets=presets, body=script_text(mounted(text)))
     return page.encode(), "text/html"
-
-
-def refused_page(err: RrotorError, signed_in: bool) -> str:
-    titles = {
-        "E_APP_FORBIDDEN": "This app is not yours to open",
-        "E_APP_MISSING": "No such app",
-        "E_APP_UNREVIEWED": "Not reviewed yet",
-    }
-    return REFUSED.format(
-        title=html.escape(titles.get(err.code, "Not served")),
-        message=html.escape(err.message),
-        action=SIGN_OUT if signed_in else "",
-    )
 
 
 class Apps:
@@ -509,6 +512,19 @@ class Apps:
         parts = relative.split("/")
         if {".", "..", ""} & set(parts) or parts[-1] in PRIVATE or parts[0] == "files":
             raise AppError("No such file in this app.", code="E_APP_MISSING", status=404)
+        at = (f"{version.src}@{version.deployed_at}", path.strip("/"))  # a version deployed again is another
+        held = HELD.get(at)  # a version's files never change once it is deployed: read once, served from memory
+        if held is not None:
+            HELD.move_to_end(at)
+            return held
+        found = Apps._read(version, app, path, relative, parts)
+        HELD[at] = found
+        while len(HELD) > HELD_FILES or sum(len(d) for d, _ in HELD.values()) > HELD_BYTES:
+            HELD.popitem(last=False)
+        return found
+
+    @staticmethod
+    def _read(version: Version, app: Any, path: str, relative: str, parts: list[str]) -> tuple[bytes, str]:
         target = Path(version.src, *parts)
         try:
             target.resolve().relative_to(version.src.resolve())

@@ -107,15 +107,23 @@ async def prepare(request: web.Request, response: web.StreamResponse) -> None:
 
 def shim(plain: str, passed: str) -> str:
     """The script put at the top of an app's page: what the page asks for at its absolute address without the pass
-    (`plain`, e.g. `/apps/board/`) is asked for under it (`passed`), by fetch, XMLHttpRequest and EventSource."""
+    (`plain`, e.g. `/apps/board/`) is asked for under it (`passed`), by fetch, XMLHttpRequest and EventSource. An
+    answer saying the pass is no good here (401 `E_APP_PASS`: it ran out, or the node's key changed) reopens the
+    page at its door, once, which lets the viewer in again under a new pass: a page left open never asks forever."""
     p, b = json.dumps(plain), json.dumps(passed)
     return (
         '<meta name="referrer" content="no-referrer"><script>(()=>{'
         f"const P={p},B={b},fix=u=>{{try{{const x=new URL(String(u),location.href);"
         "if(x.host===location.host&&x.pathname.startsWith(P)&&!x.pathname.startsWith(B)){"
         "x.pathname=B+x.pathname.slice(P.length);return x.href}}catch(e){}return u};"
-        "const f=window.fetch;window.fetch=(i,o)=>i instanceof Request?f(new Request(fix(i.url),i),o):f(fix(i),o);"
+        "let gone=false;const door=()=>{if(gone)return;gone=true;const w=location.pathname;"
+        "location.replace((w.startsWith(B)?P+w.slice(B.length):P)+location.search)},"
+        "seen=(s,t)=>{if(s!==401)return;try{const j=JSON.parse(t);if(j&&j.error&&j.error.code==='E_APP_PASS')door()}"
+        "catch(e){}};"
+        "const f=window.fetch;window.fetch=(i,o)=>(i instanceof Request?f(new Request(fix(i.url),i),o):f(fix(i),o))"
+        ".then(r=>{if(r.status===401)r.clone().text().then(t=>seen(401,t),()=>{});return r});"
         "const X=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u,...r){"
+        "this.addEventListener('load',()=>{try{seen(this.status,this.responseText)}catch(e){}});"
         "return X.call(this,m,fix(u),...r)};const E=window.EventSource;if(E){window.EventSource="
         "class extends E{constructor(u,o){super(fix(u),o)}}}})();</script>"
     )

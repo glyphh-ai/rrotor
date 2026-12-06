@@ -63,6 +63,162 @@ is named under **Migration** in its version, and the [release notes](docs/releas
   kept when it fails.
 - **The CHN completion spec** ([docs/specs/chn-completion.md](docs/specs/chn-completion.md)).
 
+## [1.6.0] - 2026-12-06
+
+### Added
+
+- Who may use what, by role. A grant of `use` in the access plan opens this rrotor, an app, a program (or one of
+  its functions) or a connection to a person, a role or a key; `uses` closes each kind to all but those granted
+  (open by default, so nothing closes on upgrade), and `sign_in: "required"` opens nothing to a visitor nobody signed
+  in. Checked on every request after the gate (403 `E_USE_DENIED`), at each program call, and at each connection
+  call as the person the run is for; the lists show only what the caller may use; the admin is never held to it
+  ([use](docs/concepts/access-control.md#use)). `access_check` asks `action: "use"`.
+- The org's roles, from Glyphh. The roles an org's admin sets on the platform, or from Claude, come down the link as
+  `roles`, a plan of use kept beside this rrotor's own: a thing is closed when either closes it, and a role's
+  people are matched as `role:<name>`. A Glyphh-managed connection is matched by its app too.
+
+### Changed
+
+- The welcome page, the error pages and the signed-out page look like the platform: its sign-in card, its colours,
+  its buttons and its fonts (Geist, JetBrains Mono), inlined so the pages still load nothing from anywhere else.
+
+## [1.5.0] - 2026-12-06
+
+### Added
+
+- Live programs. A program version's first call starts its worker, locked down with the program imported, and
+  every call after it is a thread in that worker, so a call starts nothing: no sandbox, no interpreter, no import.
+  Each run keeps its own ctx, caller, inputs, state, log and output. A worker idle for `RROTOR_LIVE` seconds (60; 0:
+  off) is stopped, so memory goes only to the programs being called; `RROTOR_LIVE_THREADS` (16) runs share one at
+  once, then another is started, 4 a version at most; a worker is recycled after an hour
+  ([live programs](docs/concepts/sandbox.md#live-programs)).
+- `"reuse": false` in `glyphh.json`: a process for each run, as before.
+- `RROTOR_CLIENT_HEADER`: the header the proxy in front sets to the caller's address; on Fly it is `Fly-Client-IP`
+  by itself, so the audit, the per-address limits and the admission line see each visitor instead of Fly's edge.
+
+### Fixed
+
+- A page left open no longer floods its rrotor once its app pass runs out (after 12 hours). The browser's preflight
+  under a pass is answered, never refused, so the page's call gets a 401 `E_APP_PASS` it can read, and the script
+  rrotor puts in every app page reopens the page at its door then, once, under a new pass. Before, the refused
+  preflight failed every call with nothing readable, a page retried for ever (Nous saw 3,500 a minute), and each
+  refusal was an audit event written and fsynced on the event loop until the volume filled and the runtime hung.
+- The same refusal of the same caller is one `access.denied` event a minute, with `repeated`: how many came between.
+- Audit events are synced to disk once a second at most, not each on the event loop. Once today's file alone is
+  `RROTOR_AUDIT_MAX_MB`, no more events are kept that day (said once in the logs, and how many were not kept once
+  the next day begins), instead of the folder growing without bound and being scanned again at every event.
+
+### Changed
+
+- A run past its seconds, or cancelled, is stopped by an exception in its thread; one blocked in C is answered
+  cancelled after two seconds and its worker retired. A waiting run gives its thread back and starts again on its
+  answer, from its checkpoints.
+
+### Migration
+
+- A program's runs now share its module's globals and its `memory_mb`, and cannot install signal handlers. A
+  program that keeps one call's things in its globals, relies on a fresh process per run, or uses `signal`, says
+  `"reuse": false`; `RROTOR_LIVE=0` turns live workers off for the whole rrotor.
+
+## [1.4.1] - 2026-12-05
+
+### Added
+
+- Error pages. A browser (a GET or HEAD that accepts `text/html`) is shown every refusal and failure, on any path,
+  as a page in the welcome page's look instead of JSON: the status, its name and code, what happened in words, the
+  refusal's message, Try again and Home (Sign out when someone signed in was refused an app). It keeps the status,
+  `Retry-After` (refreshing itself after it) and the code in `X-Error`; every other caller keeps the JSON
+  ([apps](docs/concepts/apps.md#error-pages)).
+
+### Changed
+
+- A public app's visitor is counted against `RROTOR_PUBLIC_CALLS_PER_MINUTE` only for calls that run: the door, the
+  page and its files, published state, the stream and answers from the cache are reads and no longer count, so
+  opening a page a few times no longer answers 429 `E_RATE`.
+
+## [1.4.0] - 2026-12-05
+
+The app server ([docs/specs/app-server.md](docs/specs/app-server.md)): reads are served, writes are run.
+
+### Added
+
+- Redis in the image. rrotord starts and supervises `redis-server` on a unix socket under its run directory (no TCP
+  port, nothing written to disk, `allkeys-lru` within `RROTOR_REDIS_MAXMEMORY`, `64mb`). `RROTOR_REDIS=off` keeps
+  the cache in memory; `RROTOR_REDIS` (or `RROTOR_REDIS_URL`) set to a `redis://` or `unix://` URL shares one Redis
+  between machines. When Redis fails, the same calls are answered from memory until it is back.
+- Cached functions: a function whose manifest says `"cache": {"seconds": N}` (with `stale` and `by`) has an app's
+  calls answered from the cache, one run computing what many wait for, stale answers served while one refreshes
+  (`Rrotor-Cache: hit|stale|miss`, `Age`).
+- Published state: `ctx.publish(key, data, seconds=None)` writes a document an app reads at `state/<key>` with no
+  run, with an `ETag` and 304; a public app's may be held by a CDN.
+- Warm workers: for each program version called in the last ten minutes, `RROTOR_WARM` (2) workers wait in their
+  sandbox, locked down with the program imported, so a run skips the start. Each still serves one run.
+- Live events across nodes: with a shared Redis, every node's events reach the pages following them on every node.
+
+### Changed
+
+- A public app's call past the room now waits its turn instead of being refused at once: addresses take turns, at
+  most `RROTOR_PUBLIC_QUEUE` (200) wait, each for `RROTOR_PUBLIC_WAIT` (20) seconds; past those it is 503 `E_BUSY`.
+- App pages and files answer 304 to a matching `ETag` (pages `private, no-cache`), and app files are held in memory.
+- A public visitor's minute (`RROTOR_PUBLIC_CALLS_PER_MINUTE`) is counted in the shared Redis, on every node.
+- Event ids rise by the clock (microseconds) instead of counting from 1; a page's `Last-Event-ID` works as before.
+
+## [1.3.3] - 2026-12-05
+
+### Fixed
+
+- Reading the runs' history, expiring waiting runs, listing approvals and checking a program before its removal no
+  longer read every run's file each time: the runs are kept in memory without their inputs, state or answer, and a
+  run's file is read again only when it changed. With a few thousand runs, each history read (and the expiry every
+  minute) parsed every `run.json`, answers and all, and kept a small machine too busy to answer its health check.
+
+## [1.3.2] - 2026-12-05
+
+### Fixed
+
+- A public app's visitors can no longer run a rrotor out of memory: at most `RROTOR_PUBLIC_CALLS_AT_ONCE` (6) of
+  their calls run at once, every visitor together, and two for one address; a call past either is refused at once
+  (503 `E_BUSY`, `Retry-After: 5`), never queued. Each call is a run in its own process, and the per-minute limit
+  alone let a page that read in a loop hold a hundred of them open on a 1 GB machine until it stopped answering.
+
+## [1.3.1] - 2026-12-05
+
+### Fixed
+
+- An app's page reaches its own calls and stream on an iPhone: its Content-Security-Policy names the rrotor's origin
+  beside each `'self'`. The page runs sandboxed, its origin opaque, and WebKit (every browser on iOS) matched
+  `'self'` against that opaque origin, so every call and the event stream were refused there ("Load failed").
+
+## [1.3.0] - 2026-12-04
+
+### Added
+
+- **Who may sign in** ([visibility](docs/concepts/visibility.md)): a hosted or self-hosted rrotor is `private`
+  (the org's people only) unless its admin makes it `public` (anyone with a Glyphh account, as a plain caller). The
+  server keeps the setting and sends it down the link (`welcome.visibility`, `visibility`); the admin reads and sets
+  it with `GET`/`PUT /v1/visibility` and the MCP's `visibility`.
+
+### Fixed
+
+- **A sign-in from outside the org is never the admin**: the introspection's `member: false` drops the caller's
+  role and groups, whatever their own org made them.
+
+## [1.2.1] - 2026-12-04
+
+### Added
+
+- **The programs, told to Glyphh** ([link protocol](docs/reference/link-protocol.md)): a linked, licensed rrotor
+  sends the server its whole list of programs (`programs`: each one's version, contract, functions, schedules, who
+  deployed it and its versions; never code, secrets or data) at every welcome and after each deploy, activation,
+  removal and rollback, for the platform's Programs tab. A server that does not know the message yet ignores it.
+
+## [1.2.0] - 2026-12-04
+
+### Added
+
+- **A renamed hosted rrotor's old host redirects** ([hosted machines](docs/operations/hosted-machines.md)): a host
+  the server's `POST /v1/runtime/route` answers with `moved_to` is answered 308 to the same path and query at that
+  host, from any machine, a replayed request too, and only to a host one label under the same domain.
 - **The app at the root** ([apps](docs/concepts/apps.md#the-app-at-the-root)): the admin sets one app a rrotor serves
   at its address alone (`PUT /v1/apps/default`, MCP `app_default`), with its calls, stream and files beside it.
 - **The welcome page** ([apps](docs/concepts/apps.md#the-app-at-the-root)): with no app at the root, a browser there

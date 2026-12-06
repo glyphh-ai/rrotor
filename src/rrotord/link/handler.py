@@ -2,7 +2,9 @@
 opens a run, continue and cancel go to it, deploy, activate and remove change the versions, `app` keeps an app's
 review (an approved version activated). Every run the Cloud called answers its Results up the link; a deploy answers
 `deployed`, or an event `deploy_failed` (the protocol has no refusal of its own). Every other deploy (the API's and
-its MCP's) reports `deployed` through here too.
+its MCP's) reports `deployed` through here too. The whole list of the programs (`programs`: what each is, never its
+code, secrets or data) goes up at every welcome and after each deploy, activation, removal and rollback, while this
+rrotor has a runtime token and a licence.
 
 What the Cloud asks for is done as `server` (rrotord/audit.py): its calls, continues and cancels are audit events
 like any caller's, and its deploys, activations and removals are `program.deploy`, `program.activate`,
@@ -10,6 +12,7 @@ like any caller's, and its deploys, activations and removals are `program.deploy
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -18,7 +21,7 @@ from rrotord.audit import SERVER, Audit, acting
 from rrotord.catalogue import Catalogue
 from rrotord.deploy import Deployer
 from rrotord.errors import RrotorError
-from rrotord.licence import Licence
+from rrotord.licence import Licence, licensed
 from rrotord.link import protocol as p
 from rrotord.link.client import LinkClient
 from rrotord.programs import Programs, Version
@@ -46,6 +49,8 @@ class LinkHandler:
         self.reviews = reviews  # what this rrotor's admin holds back: the catalogue's approval never overrides it
         self.link: LinkClient | None = None
         self.licence: Licence | None = None  # the licence the welcome's key is offered to (rrotord/licence.py)
+        self._due = False  # a `programs` list is about to go up: changes until then go with it
+        self._tasks: set[asyncio.Task[None]] = set()
 
     def _audit(self, kind: str, **detail: Any) -> None:
         if self.audit is not None:
@@ -61,17 +66,46 @@ class LinkHandler:
             self.licence.offer(message.license_key, "welcome")
         if message.keys is not None and self.access is not None:
             self.access.set_keys(message.keys)
+        if message.visibility is not None:
+            self._visible(message.visibility)
+        if message.roles is not None:
+            self._roles(message.roles)
         if message.apps is not None and self.catalogue is not None:
             self.catalogue.set_all([a.model_dump() for a in message.apps], message.reviewers)
             for reviewed in message.apps:
                 if reviewed.state == "approved":
                     self._activate(reviewed.program, reviewed.version)
+        await self.tell_programs()
 
-    async def on_access(self, message: p.Keys | p.Pause | p.Resume) -> None:
-        """The keys changed, or the plan's hours ran out (or came back)."""
+    def _visible(self, value: str) -> None:
+        """Who may sign in, as the Cloud holds it (docs/concepts/visibility.md): kept (a change is audited and, on a
+        cluster's head, replicated: the access's on_change)."""
+        if self.access is not None and self.access.set_visibility(value):
+            log.info("visibility %s", value, extra={"visibility": value})
+
+    def _roles(self, plan: dict[str, Any]) -> None:
+        """The org's roles, as a plan of use, kept beside this rrotor's own plan (rrotord/policy.py, `org_plan`); one
+        that does not hold is logged and the roles kept before stay."""
+        guard = self.runner.guard if self.runner is not None else None
+        if guard is None:
+            return
+        try:
+            kept = guard.access.set_org_plan(plan)
+        except RrotorError as err:
+            log.warning("the org's roles were refused: %s", err.message, extra={"code": err.code})
+            return
+        self._audit("access.roles", grants=len(kept["grants"]), sign_in=kept["sign_in"], uses=kept["uses"])
+
+    async def on_access(self, message: p.Keys | p.Pause | p.Resume | p.Visibility | p.Roles) -> None:
+        """The keys changed, the plan's hours ran out (or came back), who may sign in changed, or the org's roles."""
+        if isinstance(message, p.Roles):
+            self._roles(message.plan)
+            return
         if self.access is None:
             return
-        if isinstance(message, p.Keys):
+        if isinstance(message, p.Visibility):
+            self._visible(message.visibility)
+        elif isinstance(message, p.Keys):
             self.access.set_keys(message.hashes)
         elif isinstance(message, p.Pause):
             self.access.pause(message.reason)
@@ -125,6 +159,87 @@ class LinkHandler:
             lambda _seq: p.deployed(version.program, version.version, version.commit_sha, repo, manifest, by),
             numbered=False,
         )
+        self.changed()  # a version waiting for review is activated by none: the list goes up all the same
+
+    def _by(self, found: Version) -> tuple[str | None, str | None]:
+        """Who deployed a version, from the audit log's `program.deploy`: the Glyphh subject of a person signed in
+        (None for anyone else), and how it came (sign-in, key, server, local, rrotor: a built-in)."""
+        if found.builtin is not None:
+            return None, "rrotor"
+        if self.audit is None:
+            return None, None
+        events = self.audit.query({"kind": "program.deploy", "program": found.program, "limit": 50})["events"]
+        event = next((e for e in events if e.get("commit_sha") == found.commit_sha), None)
+        actor = (event or {}).get("actor") or {}
+        return (actor.get("sub") if actor.get("type") == "sign-in" else None), actor.get("type")
+
+    def summaries(self) -> list[dict[str, Any]]:
+        """Each program here (not a CLI, not an app: the catalogue holds those) as the Cloud lists it: by its active
+        version (else its newest), its versions, and none of its code, secrets, data or a schedule's inputs."""
+        out = []
+        for name in self.programs.names():
+            versions = self.programs.versions(name)
+            active = self.programs.active(name)
+            shown = active or (versions[-1] if versions else None)
+            if shown is None or shown.manifest.kind != "program":
+                continue
+            said, contract = shown.manifest, shown.manifest.contract
+            by, initiator = self._by(shown)
+            out.append(
+                {
+                    "name": name,
+                    "version": active.version if active is not None else None,
+                    "commit_sha": shown.commit_sha,
+                    "kind": said.kind,
+                    "description": said.description,
+                    "contract": (
+                        {
+                            "classifications": list(contract.classifications),
+                            "purpose": contract.purpose,
+                            "side_effects": contract.side_effects,
+                        }
+                        if contract is not None
+                        else None
+                    ),
+                    "functions": [{"name": k, "description": f.description} for k, f in said.functions.items()],
+                    "schedules": [
+                        {"name": s.name or s.function, "function": s.function, "cron": s.cron, "tz": s.tz}
+                        for s in said.schedules
+                    ],
+                    "by": by,
+                    "initiator": initiator,
+                    "builtin": shown.builtin is not None,
+                    "deployed_at": shown.deployed_at,
+                    "versions": [
+                        {"version": v.version, "commit_sha": v.commit_sha, "deployed_at": v.deployed_at}
+                        for v in versions
+                    ],
+                }
+            )
+        return out
+
+    async def tell_programs(self) -> None:
+        """The whole `programs` list up the link (not numbered, kept until acknowledged, replacing one still owed):
+        only while this rrotor has a runtime token and a licence, as the catalogue's apps are."""
+        self._due = False
+        if self.link is None or not self.link.configured or not licensed(self.licence):
+            return
+        entries = self.summaries()
+        await self.link.owe(lambda _seq: p.programs(entries), numbered=False, latest=True)
+
+    def changed(self, *_: Any) -> None:
+        """A program's versions changed (a Programs watcher): the list goes up once the change in hand is done, so a
+        deploy that activates one version and removes another sends one."""
+        if self._due:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return  # no loop (a command line's own change): the next welcome sends the list
+        self._due = True
+        task = loop.create_task(self.tell_programs())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     async def notify(self, run: Run) -> None:
         """A Result of a run the Cloud called goes up the link, numbered, until acknowledged."""

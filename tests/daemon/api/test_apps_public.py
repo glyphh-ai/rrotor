@@ -3,7 +3,9 @@ admin (docs/concepts/apps.md, docs/concepts/reviews.md)."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -11,6 +13,7 @@ from typing import Any
 import pytest
 
 from rrotord import apps, streams
+from rrotord.admission import Admission
 from rrotord.catalogue import Catalogue
 from rrotord.errors import RrotorError
 from tests.daemon.api.conftest import Api
@@ -96,13 +99,91 @@ async def test_the_admin_sets_the_app_served_at_the_root(local: Api):
     assert apps.default_app(local.services.config.data) == "board"
 
 
+async def test_a_function_that_says_cache_is_run_once_and_served_again(local: Api):
+    functions: dict[str, Any] = {"rows": {"cache": {"seconds": 60}}, "ask": {}}
+    status, made = await send(
+        local, "POST", "/v1/apps", json=publish_body(files={"index.html": PAGE}, functions=functions, program=ROWS)
+    )
+    assert status == 201, made
+    await send(local, "PUT", "/v1/apps/default", json={"name": "board"})
+    at = under(await local.client.get("/"))
+    first = await local.client.post(f"{at}call/rows", data=b'{"n": 1}')
+    again = await local.client.post(f"{at}call/rows", data=b'{"n": 1}')
+    other = await local.client.post(f"{at}call/rows", data=b'{"n": 2}')
+    assert (first.headers["Rrotor-Cache"], again.headers["Rrotor-Cache"], other.headers["Rrotor-Cache"]) == (
+        "miss",
+        "hit",
+        "miss",
+    )
+    one, two = await first.json(), await again.json()
+    assert one == two and one["data"]["rows"] == [2] and (await other.json())["data"]["rows"] == [3]
+    ran = [r for r in local.services.runner.records.light() if r.function == "rows"]
+    assert len(ran) == 2  # one run for each distinct inputs
+    plain = await local.client.post(f"{at}call/ask")
+    assert "Rrotor-Cache" not in plain.headers
+
+
+async def test_an_apps_files_are_read_once_and_the_least_used_let_go(local: Api, monkeypatch):
+    monkeypatch.setattr(apps, "HELD", OrderedDict())
+    monkeypatch.setattr(apps, "HELD_FILES", 2)
+    files = {"index.html": PAGE, "a.css": "p{}", "b.css": "q{}"}
+    status, made = await send(local, "POST", "/v1/apps", json=publish_body(files=files, program=ROWS))
+    assert status == 201, made
+    at = under(await local.client.get("/apps/board/"))
+    assert await (await local.client.get(f"{at}a.css")).text() == "p{}"
+    assert await (await local.client.get(f"{at}a.css")).text() == "p{}"  # from memory
+    assert await (await local.client.get(f"{at}b.css")).text() == "q{}"
+    assert len(apps.HELD) == 2 and not any(path == "" for _, path in apps.HELD)  # the page, used least, let go
+
+
+PUBLISH = """
+from rrotor import Result
+
+def show(ctx, inputs):
+    ctx.publish("board", {"rows": [1, 2]}, seconds=30)
+    ctx.publish("bad key!", {})
+    return Result.done({})
+"""
+
+
+async def test_a_page_reads_what_its_program_published_with_no_run(local: Api):
+    body = publish_body(functions={"show": {}}, program=PUBLISH, streams=["nous_heartbeat"])
+    status, made = await send(local, "POST", "/v1/apps", json=body)
+    assert status == 201, made
+    runner = local.services.runner
+    at = under(await local.client.get("/apps/board/"))
+    assert (await local.client.get(f"{at}state/board")).status == 404  # nothing published yet
+    answer = await (await local.client.post(f"{at}call/show")).json()
+    assert answer["status"] == "done", answer
+    lines = [str(line.get("message")) for line in runner.records.lines(answer["run_id"])]
+    assert "published board" in lines and any(m.startswith("A state was not published") for m in lines)
+    assert [e["topic"] for e in runner.streams.recent(["board"])] == ["state"]
+    runs = len(runner.records.light())
+    res = await local.client.get(f"{at}state/board")
+    assert res.status == 200 and await res.json() == {"rows": [1, 2]}
+    assert res.headers["Cache-Control"] == "private, no-cache" and len(runner.records.light()) == runs
+    again = await local.client.get(f"{at}state/board", headers={"If-None-Match": res.headers["ETag"]})
+    assert again.status == 304
+    runner.states.put("nous_heartbeat", "beat", {"n": 1})
+    assert await (await local.client.get(f"{at}state/nous_heartbeat/beat")).json() == {"n": 1}
+    runner.states.put("elsewhere", "beat", {"n": 2})
+    assert (await local.client.get(f"{at}state/elsewhere/beat")).status == 404  # not a program it follows
+    run = runner.get(answer["run_id"])
+    runner.hidden[run.id] = ["s3cret-value"]
+    runner._note(run, {"op": "publish", "key": "said", "data": {"text": "s3cret-value"}, "seconds": None})
+    assert b"s3cret-value" not in (await (await local.client.get(f"{at}state/said")).read())
+    trial = dataclasses.replace(run, trial=True)
+    runner._note(trial, {"op": "publish", "key": "tried", "data": {}, "seconds": None})
+    assert (await local.client.get(f"{at}state/tried")).status == 404
+
+
 async def test_a_page_follows_what_its_program_and_the_ones_it_names_emit(local: Api, monkeypatch):
     monkeypatch.setattr(streams, "PING", 0.05)
     body = publish_body(functions={"tell": {}}, program=TELL, streams=["nous_heartbeat", "board"])
     status, made = await send(local, "POST", "/v1/apps", json=body)
     assert status == 201, made
     runner = local.services.runner
-    runner.streams.emit("nous_heartbeat", "r0", "beat", {"n": 1})
+    beat = runner.streams.emit("nous_heartbeat", "r0", "beat", {"n": 1})
     runner.streams.emit("elsewhere", "r0", "beat", {"n": 2})
     at = under(await local.client.get("/apps/board/"))
     answer = await (await local.client.post(f"{at}call/tell", json={"state": "curious"})).json()
@@ -113,7 +194,7 @@ async def test_a_page_follows_what_its_program_and_the_ones_it_names_emit(local:
     runner.hidden[run.id] = ["s3cret-value"]
     runner._note(run, {"op": "emit", "topic": "said", "data": {"text": "the key is s3cret-value"}})
     assert "s3cret-value" not in json.dumps(runner.streams.recent(["board"]))
-    res = await local.client.get(f"{at}events", headers={"Last-Event-ID": "1"})
+    res = await local.client.get(f"{at}events", headers={"Last-Event-ID": str(beat["id"])})
     assert res.status == 200 and res.content_type == "text/event-stream"
     also = await local.client.get(f"{at}events")  # a second tab from the same address
     assert also.status == 200
@@ -170,11 +251,22 @@ async def test_a_public_app_opens_to_anyone_as_far_as_its_manifest_says(hosted: 
     assert res.status == 403 and (await res.json())["error"]["code"] == "E_APP_FORBIDDEN"
     res = await client.get("/v1/apps")  # a visitor's pass opens the app, never the API
     assert res.status == 401
+    s.runner.states.put("board", "rows", {"rows": [9]})
+    res = await client.get(f"{at}state/rows")  # what a CDN may hold for every visitor
+    assert res.status == 200 and res.headers["Cache-Control"] == "public, max-age=5, stale-while-revalidate=60"
     monkeypatch.setattr(streams, "PER_ADDRESS", 0)  # every stream an address may follow is open already
     res = await client.get(f"{at}events")
     assert res.status == 429 and (await res.json())["error"]["code"] == "E_RATE"
-    statuses = [(await client.get("/apps/board/")).status for _ in range(s.config.public_calls)]
-    assert statuses[-1] == 429 and (await (await client.get("/apps/board/")).json())["error"]["code"] == "E_RATE"
+    monkeypatch.setattr(Admission, "PER_ADDRESS", 0)  # an address may have no call running, nor waiting
+    res = await client.post(f"{at}call/rows", data=b'{"n": 1}')
+    assert res.status == 503 and (await res.json())["error"]["code"] == "E_BUSY" and res.headers["Retry-After"] == "5"
+    loads = [(await client.get("/apps/board/")).status for _ in range(s.config.public_calls + 5)]
+    assert 429 not in loads  # the door, the page and its files are reads: only calls count
+    statuses = [(await client.post(f"{at}call/rows", data=b"{}")).status for _ in range(s.config.public_calls)]
+    res = await client.post(f"{at}call/rows", data=b"{}")
+    assert 429 in statuses and res.status == 429 and (await res.json())["error"]["code"] == "E_RATE"
+    page = await client.get("/apps/board/", headers={"Accept": "text/html"})
+    assert page.status == 200  # still served: the page does not count against the minute
 
 
 async def test_an_app_that_is_not_public_still_asks_a_visitor_to_sign_in(hosted: Hosted):

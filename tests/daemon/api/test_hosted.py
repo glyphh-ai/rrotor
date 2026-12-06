@@ -46,7 +46,7 @@ async def test_a_runtime_key_at_this_machines_address_lets_a_call_in(hosted):
     assert (await code_of(hosted, **hosted.auth()))[0] == 200
     assert (await code_of(hosted, **hosted.auth(Host=f"{MACHINE.upper()}.Glyphh.App:443")))[0] == 200
     res = await hosted.client.get("/v1/health", headers=hosted.auth())
-    assert (await res.json())["access"] == {"keys": 1, "paused": None}
+    assert (await res.json())["access"] == {"keys": 1, "paused": None, "visibility": "private"}
     assert (await code_of(hosted, **hosted.auth(Origin="https://claude.ai")))[
         0
     ] == 200  # no Origin rule: the key is the gate
@@ -247,11 +247,15 @@ class Hosts:
 
     def __init__(self, **machines: str) -> None:
         self.machines = machines
+        self.moves: dict[str, str] = {}  # a host a rrotor was renamed from: the host it is at now
         self.asked: list[str] = []
 
     async def machine(self, host: str) -> str | None:
         self.asked.append(host)
         return self.machines.get(host)
+
+    async def moved(self, host: str) -> str | None:
+        return self.moves.get(host)
 
 
 async def test_a_rrotor_glyphh_hosts_on_fly_replays_another_rrotors_host_to_its_machine(self_hosted):
@@ -281,6 +285,29 @@ async def test_a_rrotor_glyphh_hosts_on_fly_replays_another_rrotors_host_to_its_
             assert res.status == 421 and "fly-replay" not in res.headers, host
         assert hosts.asked[2:] == ["gone.glyphh.app", "acme2.glyphh.app"]
         assert (await client.get("/healthz", headers={"Host": "beta.glyphh.app"})).status == 200
+    finally:
+        await client.close()
+
+
+async def test_a_host_a_rrotor_was_renamed_from_is_redirected_to_where_it_is_now(self_hosted):
+    s = self_hosted.services
+    s.config = dataclasses.replace(s.config, public_host="nous.glyphh.app", machine_id=MACHINE)
+    hosts = Hosts(**{"spike.glyphh.app": MACHINE})
+    hosts.moves["spike.glyphh.app"] = "nous.glyphh.app"
+    s.router = hosts
+    client: TestClient[web.Request, web.Application] = TestClient(TestServer(make(s)))
+    await client.start_server()
+    try:
+        # on any machine Fly's proxy lands it, this one too, and replayed or not: the method, path and query kept
+        for method, headers in (("POST", {}), ("GET", {"fly-replay-src": "instance=x"})):
+            res = await client.request(
+                method, "/mcp?x=1", headers={"Host": "Spike.glyphh.app:443", **headers}, allow_redirects=False
+            )
+            assert res.status == 308 and res.headers["Location"] == "https://nous.glyphh.app/mcp?x=1", method
+            assert "fly-replay" not in res.headers and "fly-replay-cache" not in res.headers
+        assert hosts.asked == []  # the move answers it: no machine asked for
+        own = await client.get("/v1/health", headers=self_hosted.auth(Host="nous.glyphh.app"))
+        assert own.status == 200
     finally:
         await client.close()
 

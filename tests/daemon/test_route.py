@@ -60,6 +60,27 @@ async def test_no_runtime_token_the_cloud_down_or_an_odd_answer_is_none(tmp_path
         assert await Router("https://c", credentials(tmp_path), Cloud([answer]).post).machine("b.glyphh.app") is None
 
 
+async def test_a_renamed_rrotors_old_host_is_moved_only_to_a_host_under_the_same_domain(tmp_path):
+    answers = {
+        "spike.glyphh.app": {"machine_id": "a1b2c3d4e5f6a7", "moved_to": "nous.glyphh.app"},
+        "away.glyphh.app": {"machine_id": "a1b2c3d4e5f6a7", "moved_to": "evil.example.com"},  # another domain
+        "deep.glyphh.app": {"machine_id": "a1b2c3d4e5f6a7", "moved_to": "a.b.glyphh.app"},  # not one label under
+        "loop.glyphh.app": {"machine_id": "a1b2c3d4e5f6a7", "moved_to": "loop.glyphh.app"},  # itself
+        "odd.glyphh.app": {"machine_id": "a1b2c3d4e5f6a7", "moved_to": 7},
+        "lost.glyphh.app": {"moved_to": "nous.glyphh.app"},  # no machine: no answer at all
+    }
+    for host, body in answers.items():
+        r = Router("https://c", credentials(tmp_path), Cloud([(200, body)]).post)
+        found = await r.served(host)
+        moved = found.moved_to
+        assert moved == ("nous.glyphh.app" if host == "spike.glyphh.app" else None), host
+        assert found.machine == (None if host == "lost.glyphh.app" else "a1b2c3d4e5f6a7"), host
+    cloud = Cloud([(200, answers["spike.glyphh.app"])])
+    r = Router("https://c", credentials(tmp_path), cloud.post)
+    assert await r.moved("spike.glyphh.app") == "nous.glyphh.app"
+    assert await r.machine("spike.glyphh.app") == "a1b2c3d4e5f6a7" and len(cloud.calls) == 1  # one answer, kept
+
+
 async def test_past_the_answers_kept_the_oldest_tenth_goes(tmp_path):
     now = [0.0]
     cloud = Cloud([(404, None)] * (KEEP + 1))

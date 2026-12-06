@@ -60,6 +60,7 @@ import logging
 import re
 import shutil
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -92,10 +93,13 @@ from rrotord.programs import Programs, Version
 from rrotord.proxy import EgressProxy
 from rrotord.rules import Rules, observed
 from rrotord.runner.launch import Launcher, Spec
+from rrotord.runner.live import Lane, Live, LiveWorker, Pool
 from rrotord.runner.record import WAITING, Records, Run, new_id, now, owner_of
+from rrotord.runner.warm import Held, Key, Warm
 from rrotord.runner.worker import Worker
 from rrotord.sandbox import bwrap
 from rrotord.sandbox.probe import Layers
+from rrotord.state import States
 from rrotord.streams import Streams
 from rrotord.vault import Vault
 
@@ -127,7 +131,7 @@ LOOPBACK = "localhost,127.0.0.1,::1"  # never through the proxy: a CLI's own lis
 STAND_IN = "rrotor-proxied-key"  # what a CLI's key variable holds: the proxy sets the real key (manifest Key)
 CONCURRENT = 64  # the runs whose workers go at once, on this node; one more is refused E_BUSY
 # what a run may send of each kind over its channel, and in all bytes; past it, what it sends is dropped, noted once
-NOTES_MAX = {"log": 2000, "emit": 1000, "checkpoint": 1000}
+NOTES_MAX = {"log": 2000, "emit": 1000, "checkpoint": 1000, "publish": 1000}
 NOTES_BYTES = 8 * 1024 * 1024
 # the tools a program's agent may be let use when the program says `approve` (ACP's tool kinds): reading and
 # searching what is in its sandbox; editing, running a command, fetching and the rest are declined
@@ -222,9 +226,16 @@ class Runner:
         connections: Connections | None = None,
         concurrent: int = CONCURRENT,
         chain_tokens: int | None = None,
+        warm: int = 0,
+        live: Pool | None = None,
     ) -> None:
         self.call_depth, self.call_runs, self.call_seconds = call_depth, call_runs, call_seconds
         self.chain_tokens = chain_tokens  # the inference tokens one chain's runs may spend together; none: no budget
+        self.warm = Warm(warm)  # the workers started ahead, for the versions called lately (rrotord/runner/warm.py)
+        # the programs kept live, each version's worker serving its calls on threads (rrotord/runner/live.py)
+        self.live = live or Pool(idle=0)
+        self.reaper: asyncio.Task[None] | None = None  # stops the live workers gone idle, while there are any
+        self.warming: set[asyncio.Task[None]] = set()
         self.concurrent = concurrent  # the workers that go at once; a run past it is refused, never queued
         self.notes: dict[str, dict[str, int]] = {}  # each run's messages so far, by kind, and their bytes
         # what a chain spent, a loop kept and a lineage's once keys answered, on /data (rrotord/lineage.py)
@@ -258,7 +269,8 @@ class Runner:
         self.parts, self.audit, self.telemetry = parts, audit, telemetry
         self.notify = notify
         self.streams = Streams()  # what runs emit (ctx.emit), for the pages following them (rrotord/streams.py)
-        self.workers: dict[str, Worker] = {}
+        self.states = States(records.root.parent)  # what runs publish (ctx.publish), read with no run (state.py)
+        self.workers: dict[str, Worker | Lane] = {}
         self.current: dict[str, Run] = {}  # each run with a worker, as the runner holds it now (a continue reloads it)
         self.stopping: dict[str, dict[str, Any]] = {}  # runs stopped from outside, with the Result they end with
         self.cancelling: set[str] = set()  # runs cancelled while running: a worker still starting is told when it is
@@ -303,6 +315,7 @@ class Runner:
         initiator: dict[str, Any] | None = None,
         loop: dict[str, Any] | None = None,
         network: str | None = None,
+        acting: dict[str, Any] | None = None,
     ) -> Run:
         """A run opened and its first Result; the call is an audit event either way (`refused` with its code when it
         never became a run). `folders`: the machine's folders the run is given (rrotord/folders.py); the call is
@@ -332,6 +345,7 @@ class Runner:
                 initiator,
                 loop,
                 network,
+                acting,
             )
         except RrotorError as err:
             asked = {"program": program, "version": version, "function": function, "run_id": run_id}
@@ -357,6 +371,7 @@ class Runner:
         initiator: dict[str, Any] | None = None,
         loop: dict[str, Any] | None = None,
         network: str | None = None,
+        acting: dict[str, Any] | None = None,
     ) -> Run:
         if not self.layers.ready:
             raise Unavailable(
@@ -380,6 +395,7 @@ class Runner:
         run.clearance, run.subject, run.folders = clearance, clis.subject_of(current().actor), given
         run.owner = owner_of(current().actor)
         run.chain, run.by, run.trial, run.loop, run.network = chain, by, trial, loop, network
+        run.acting = acting
         if network is not None:
             self.networks[network].runs.append(run.id)
         run.initiator = initiator or initiator_now()  # a root's, from who asked; else the root's, unchanged
@@ -643,7 +659,7 @@ class Runner:
             }
         if speaks is not None:
             spec["agent"] = {"prompt": run.inputs.get("prompt")}
-        await self._start(run, found, mounts, cli=spec, function=CLI, hosts=sorted(hosts), **paths)
+        await self._start(run, found, mounts, None, None, cli=spec, function=CLI, hosts=sorted(hosts), **paths)
 
     def _meter(self, run: Run) -> Meter:
         """A CLI run's inference, as its proxy meets it: counted to the run, the program that ran the CLI (else the
@@ -842,15 +858,24 @@ class Runner:
         if self.guard is not None and "sqlite" in manifest.databases:  # its database, in the catalog as it is now
             self.guard.sqlite(run.program, self.programs.data(run.program) / "db.sqlite3")
         hosts = frozenset() if run.trial else manifest.egress()  # its hosts, and each MCP connection's
-        socket = await self.proxy.open(run.id, hosts, lambda e: self.records.log(run.id, e)) if hosts else None
         given = tuple((g.path, g.write) for g in shared)
-        mounts = dataclasses.replace(self._mounts(run.program, found, socket), folders=given)
+        lane = None if run.trial or given else await self._take_live(run, found)
+        held = None if run.trial or given or lane is not None else await self._take_warm(run, found)
+        if lane is not None:
+            mounts = lane.live.mounts
+        elif held is not None:
+            mounts = held.mounts
+        else:
+            socket = await self.proxy.open(run.id, hosts, lambda e: self.records.log(run.id, e)) if hosts else None
+            mounts = dataclasses.replace(self._mounts(run.program, found, socket), folders=given)
         if run.trial:  # its files and data read, never written; what else it asks is refused here (`_held`)
             mounts = dataclasses.replace(mounts, readonly=True)
         await self._start(
             run,
             found,
             mounts,
+            held,
+            lane,
             folders=[g.view() for g in shared],
             function=run.function,
             inputs=run.inputs,
@@ -895,6 +920,8 @@ class Runner:
             else:
                 self._held(run, "connection call")
                 self._on_head(run, "A connection call")  # its credential is the head's vault's
+                if run.acting is not None and self.guard is not None:  # the person it is for may use this connection
+                    self._may_connect(run.acting, name, manifest)
                 data = await self._connection_call(run, manifest, name, tool, ask.get("arguments"))
         except RrotorError as err:
             self._audit("connection.call", **about(run), **detail, outcome={"status": "refused", "code": err.code})
@@ -930,6 +957,8 @@ class Runner:
                 return faked if isinstance(faked, dict) and "status" in faked else {"status": "done", "data": faked}
             self._held(run, "remote call")
             self._on_head(run, "A remote call")
+            if run.acting is not None and self.guard is not None:  # the person it is for may use this connection
+                self._may_connect(run.acting, name, manifest)
             held = RunState.from_json(self.current.get(run.id, run).state).calls.get(step)
             if held is not None:
                 remote = held.split(":", 2)[2]
@@ -976,6 +1005,16 @@ class Runner:
         with contextlib.suppress(RrotorError):
             manifest = self.programs.get(run.program, run.version).manifest
             await self._remote_said(run, manifest, name, "program_cancel", {"run_id": remote})
+
+    def _may_connect(self, who: dict[str, Any], name: str, manifest: Manifest) -> None:
+        """The person a run is for may use the connection by its name here, or a Glyphh-managed one by its app (as
+        the org's roles name the org's connections); refused by the name's decision."""
+        assert self.guard is not None  # noqa: S101  (asked only with a guard)
+        principal = Principal(str(who["kind"]), str(who["name"]), roles=frozenset(who.get("roles") or ()))
+        app = getattr(manifest.connections.get(name), "app", None)
+        if app is not None and self.guard.access.decide_use(principal, "connection", app)["allowed"]:
+            return
+        self.guard.access.require_use(principal, "connection", name)
 
     def sent_with(self, run: Run) -> dict[str, str]:
         """The headers a run's MCP connection calls carry (rrotord/federation.py): built here, from the run."""
@@ -1327,6 +1366,7 @@ class Runner:
                 initiator=run.initiator,
                 trial=run.trial,
                 network=run.network,
+                acting=run.acting,  # what the person it is for may use, the child may
             )
         except RrotorError as err:
             if not started:
@@ -1568,6 +1608,7 @@ class Runner:
                     loop=loop,
                     trial=run.trial,
                     network=run.network,
+                    acting=run.acting,  # the person the loop is for, held to what they may use in every iteration
                 )
             except RrotorError as err:
                 log.warning("a loop's next iteration was refused", extra={**about(run), "code": err.code})
@@ -1757,7 +1798,7 @@ class Runner:
                 raise Forbidden(
                     f'{run.program} does not say "history": "read" in glyphh.json.', code="E_HISTORY_UNDECLARED"
                 )
-            found = await asyncio.to_thread(self.records.all)
+            found = await asyncio.to_thread(self.records.light)
             if ask.get("op") == "counts":
                 tokens = self.inference.tokens() if self.inference is not None else None
                 said = histories.counts(found, ask, tokens)
@@ -1905,32 +1946,54 @@ class Runner:
         except RrotorError as err:
             return failed("catalog", err.code, err.message)
 
-    async def _start(self, run: Run, found: Version, mounts: bwrap.Mounts, **start: Any) -> None:
-        """The run's worker started in its sandbox and sent `start`, then its first Result awaited."""
+    async def _start(
+        self,
+        run: Run,
+        found: Version,
+        mounts: bwrap.Mounts,
+        held: Held | None = None,
+        lane: Lane | None = None,
+        **start: Any,
+    ) -> None:
+        """The run's worker started in its sandbox (or one started ahead, `held`, taken, or its program's live worker,
+        `lane`) and sent `start`, then its first Result awaited."""
         manifest = found.manifest
         limits = bwrap.Limits(manifest.limits.memory_mb, self._seconds(run, found) + 5)
         if len(self.workers) >= self.concurrent:
+            if held is not None:
+                await held.worker.stop(grace=0)
+            if lane is not None:
+                lane.live.leave(lane)
             await self.proxy.close(run.id)
             busy = f"{self.concurrent} runs are going on this rrotor now, its most at once: call it again shortly."
             await self._finish(run, failed("sandbox", "E_BUSY", busy))
             return
-        try:
-            with self._span("rrotor.sandbox.start", run):
-                worker = await Worker.start(
-                    self.launcher,
-                    lambda fd: Spec(mounts, limits, fd),
-                    lambda m: self._note(run, m),
-                    lambda ask: self.program_cli(run, ask),
-                    lambda ask: self.program_graph(run, ask),
-                    lambda ask: self.program_ada(run, ask),
-                    lambda ask: self.program_duck(run, ask),
-                    lambda ask: self.program_catalog(run, ask),
-                    lambda ask: self.program_connection(run, ask),
-                )
-        except OSError as err:
-            await self.proxy.close(run.id)
-            await self._finish(run, failed("sandbox", "E_SANDBOX", f"The sandbox did not start: {err}"))
-            return
+        serves = (
+            lambda m: self._note(run, m),
+            lambda ask: self.program_cli(run, ask),
+            lambda ask: self.program_graph(run, ask),
+            lambda ask: self.program_ada(run, ask),
+            lambda ask: self.program_duck(run, ask),
+            lambda ask: self.program_catalog(run, ask),
+            lambda ask: self.program_connection(run, ask),
+        )
+        worker: Worker | Lane
+        if lane is not None:
+            worker = lane
+            lane.bind(*serves)
+        elif held is not None:
+            worker = held.worker
+            worker.bind(*serves)
+            for note in held.notes:  # what it said while it waited (its import's output), the run's now
+                self._note(run, note)
+        else:
+            try:
+                with self._span("rrotor.sandbox.start", run):
+                    worker = await Worker.start(self.launcher, lambda fd: Spec(mounts, limits, fd), *serves)
+            except OSError as err:
+                await self.proxy.close(run.id)
+                await self._finish(run, failed("sandbox", "E_SANDBOX", f"The sandbox did not start: {err}"))
+                return
         self.workers[run.id] = worker
         self.current[run.id] = run
         await worker.send(
@@ -1944,7 +2007,148 @@ class Runner:
             await worker.send("cancel")
         await self._await_result(run, worker, found)
 
-    async def _await_result(self, run: Run, worker: Worker, found: Version) -> None:
+    @staticmethod
+    def _key(found: Version) -> Key:
+        return (found.program, found.version, f"{found.root}@{found.deployed_at}")
+
+    async def _take_warm(self, run: Run, found: Version) -> Held | None:
+        """A worker of this version started ahead, the run's, its proxy with it (none: the run starts its own); more
+        are started behind it."""
+        key = self._key(found)
+        held, gone = self.warm.take(key)
+        for worker in gone:
+            await self._let_go(worker)
+        self._top_up(found)
+        if held is None:
+            return None
+        socket = held.mounts.proxy
+        if dataclasses.replace(self._mounts(run.program, found, socket), folders=()) != held.mounts:
+            await self._let_go(held)  # what the run is given changed since it started (a follower now): not this one
+            return None
+        if socket is not None:
+            self.proxy.adopt(held.slot, run.id, lambda e: self.records.log(run.id, e))
+        for entry in held.proxied:  # what its proxy saw while it waited (its import's requests), the run's now
+            self.records.log(run.id, entry)
+        return held
+
+    def _top_up(self, found: Version) -> None:
+        for _ in range(self.warm.wanted(self._key(found))):
+            task = asyncio.create_task(self._warm_up(found))
+            self.warming.add(task)
+            task.add_done_callback(self.warming.discard)
+
+    async def _warm_up(self, found: Version) -> None:
+        """One worker started ahead for this version: its proxy opened under a slot of its own, its sandbox started,
+        told `warm` (locked down, the program imported), kept until a run takes it."""
+        key, slot, manifest = self._key(found), f"warm-{uuid.uuid4().hex}", found.manifest
+        proxied: list[dict[str, Any]] = []
+        notes: list[dict[str, Any]] = []
+        held = None
+        try:
+            hosts = manifest.egress()
+            socket = await self.proxy.open(slot, hosts, proxied.append) if hosts else None
+            mounts = self._mounts(found.program, found, socket)
+            limits = bwrap.Limits(manifest.limits.memory_mb, manifest.limits.seconds + 5)
+            worker = await Worker.start(self.launcher, lambda fd: Spec(mounts, limits, fd), notes.append)
+            held = Held(worker, mounts, slot, notes, proxied)
+            sent = await worker.send(
+                "warm", sandbox=self.launcher.sandbox(mounts), readonly=mounts.readonly, **self.launcher.paths(mounts)
+            )
+            if not sent:
+                raise OSError("the worker went away")
+        except (OSError, RrotorError):
+            if held is not None:
+                await held.worker.stop(grace=0)
+            await self.proxy.close(slot)
+            held = None
+        spare = self.warm.started(key, held)
+        if spare is not None:  # its version was let go while it started
+            await self._let_go(spare)
+        for quiet in self.warm.idled():
+            await self._let_go(quiet)
+
+    async def _let_go(self, held: Held) -> None:
+        await held.worker.stop(grace=0)
+        await self.proxy.close(held.slot)
+
+    async def drop_warm(self, program: str) -> None:
+        """A removed program's workers started ahead, and its live workers, stopped."""
+        for held in self.warm.drop(program):
+            await self._let_go(held)
+        for live in self.live.drop(program):
+            await self._let_live_go(live)
+
+    async def _take_live(self, run: Run, found: Version) -> Lane | None:
+        """The run's share of its version's live worker, started on its first call (none: the run starts its own
+        process, as for a program that says `"reuse": false`, or past the version's live workers)."""
+        if not self.live.on or not found.manifest.reuse:
+            return None
+        key = self._key(found)
+        async with self.live.lock(key):  # a version's first calls together: one worker started, the rest share it
+            live = self.live.take(key)
+            if live is not None and live.mounts != self._mounts(run.program, found, live.mounts.proxy):
+                live.retiring = True  # what a run is given changed since it started (a follower now): not this one
+                live = None
+            if live is None and self.live.room(key):
+                live = await self._live_up(found)
+            await self._reap()
+            if live is None:
+                return None
+            return live.open(run.id, self.live.clock())
+
+    async def _live_up(self, found: Version) -> Live | None:
+        """A version's live worker: its proxy opened under a slot of its own (what it sees logged to each run it
+        serves then), its sandbox started, told `live` (locked down, the program imported)."""
+        key, slot, manifest = self._key(found), f"live-{uuid.uuid4().hex}", found.manifest
+        serving: list[Live] = []
+
+        def proxied(entry: dict[str, Any]) -> None:
+            for run_id in [run for live in serving for run in live.lanes]:
+                self.records.log(run_id, entry)
+
+        worker = None
+        try:
+            hosts = manifest.egress()
+            socket = await self.proxy.open(slot, hosts, proxied) if hosts else None
+            mounts = self._mounts(found.program, found, socket)
+            # its CPU seconds are its life's: each run is held to its own seconds in the worker
+            limits = bwrap.Limits(manifest.limits.memory_mb, int(self.live.life) + manifest.limits.seconds + 5)
+            worker = await LiveWorker.start(
+                self.launcher, lambda fd: Spec(mounts, limits, fd), lambda note: log.info("live %s: %s", key[0], note)
+            )
+            sent = await worker.send(
+                "live", sandbox=self.launcher.sandbox(mounts), readonly=mounts.readonly, **self.launcher.paths(mounts)
+            )
+            if not sent:
+                raise OSError("the worker went away")
+        except (OSError, RrotorError):
+            if worker is not None:
+                await worker.stop(grace=0)
+            await self.proxy.close(slot)
+            return None
+        at = self.live.clock()
+        live = Live(worker, mounts, slot, at, at)
+        serving.append(live)
+        self.live.add(key, live)
+        if self.reaper is None or self.reaper.done():
+            self.reaper = asyncio.create_task(self._reaping())
+        return live
+
+    async def _reaping(self) -> None:
+        """The live workers gone idle (or retired, with no run left) stopped, while there are any."""
+        while self.live.count():
+            await asyncio.sleep(max(min(self.live.idle / 4, 15.0), 0.05))
+            await self._reap()
+
+    async def _reap(self) -> None:
+        for live in self.live.idled():
+            await self._let_live_go(live)
+
+    async def _let_live_go(self, live: Live) -> None:
+        await live.worker.stop(grace=0)
+        await self.proxy.close(live.slot)
+
+    async def _await_result(self, run: Run, worker: Worker | Lane, found: Version) -> None:
         began = time.monotonic()
         with self._span("rrotor.function", run) as span:
             message = await worker.next(self._left(run, found) + GRACE)
@@ -1976,11 +2180,15 @@ class Runner:
             )
             self.records.save(run)
             self.records.log(run.id, {"event": "waiting", "status": result["status"], "step": result.get("step")})
+            if isinstance(worker, Lane):  # a live worker's thread given back: its answer starts it again
+                await worker.send("release")
+                self.workers.pop(run.id, None)
+                worker.live.leave(worker)
             await self._tell(run)
             return
         await self._end(run, worker, result)
 
-    async def _end(self, run: Run, worker: Worker | None, result: dict[str, Any]) -> None:
+    async def _end(self, run: Run, worker: Worker | Lane | None, result: dict[str, Any]) -> None:
         """`end` runs in the worker (if it is there), the worker goes, and the run has its final Result."""
         if worker is not None and worker.alive and await worker.send("end", reason=result["status"]):
             ended = await worker.next(END_WAIT)
@@ -2148,8 +2356,18 @@ class Runner:
             state.checkpoints[str(message.get("key"))] = message.get("value")
             run.state = state.to_json()
             self.records.save(run)
-        elif message.get("op") == "emit" and run.trial:
-            self.records.log(run.id, {"message": "A test of a version emits nothing.", "detail": {}})
+        elif message.get("op") in ("emit", "publish") and run.trial:
+            self.records.log(run.id, {"message": "A test of a version emits and publishes nothing.", "detail": {}})
+        elif message.get("op") == "publish":  # for the pages reading it with no run (rrotord/state.py)
+            hidden = self.hidden.get(run.id)
+            data = masked(message.get("data"), hidden) if hidden else message.get("data")
+            try:
+                published = self.states.put(run.program, message.get("key"), data, message.get("seconds"))
+                self.streams.emit(run.program, run.id, "state", {"key": message.get("key"), "etag": published.etag})
+            except RrotorError as err:
+                self.records.log(run.id, {"message": f"A state was not published: {err.message}", "detail": {}})
+            else:
+                self.records.log(run.id, {"message": f"published {message.get('key')}", "detail": {}})
         elif message.get("op") == "emit":  # for the pages following the program, its secrets masked (streams.py)
             hidden = self.hidden.get(run.id)
             data = masked(message.get("data"), hidden) if hidden else message.get("data")
@@ -2172,7 +2390,7 @@ class Runner:
         """Waiting runs past 15 minutes end, `expired`; `end` runs."""
         at = at or dt.datetime.now(dt.UTC)
         gone = []
-        for run in self.records.all():
+        for run in self.records.light():
             if (
                 run.status in WAITING
                 and run.waiting_since
@@ -2206,7 +2424,7 @@ class Runner:
                 "prompt": (r.result or {}).get("prompt"),
                 "asked_at": r.waiting_since,
             }
-            for r in self.records.all()
+            for r in self.records.light()
             if r.status == "needs_approval" and r.origin != CALL  # a called run's approval waits on its caller's run
         ]
 
@@ -2233,6 +2451,16 @@ class Runner:
         for worker in list(self.workers.values()):
             await worker.stop(grace=1)
         self.workers.clear()
+        for task in list(self.warming):
+            task.cancel()
+        await asyncio.gather(*self.warming, return_exceptions=True)
+        for held in self.warm.drain():
+            await self._let_go(held)
+        if self.reaper is not None:
+            self.reaper.cancel()
+            await asyncio.gather(self.reaper, return_exceptions=True)
+        for live in self.live.drain():
+            await self._let_live_go(live)
         await self.connections.close()
         if self.graph is not None:
             self.graph.close()

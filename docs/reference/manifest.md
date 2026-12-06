@@ -29,7 +29,8 @@
 | `needs` | The parts it imports from, by name ([parts](../concepts/parts.md)) |
 | `data` | `true` mounts its persistent data folder at `/data` |
 | `databases` | `sqlite`: a SQLite database, `/data/db.sqlite3` in its data folder (mounted, as `data` would), opened as `ctx.db`; it keeps data, so every call runs on a cluster's head. `postgres`, `mongodb`, `neo4j` are parts, not built yet ([parts](../concepts/parts.md)) |
-| `limits` | `seconds` (1 to 3600, default 300) and `memory_mb` (64 to 8192, default 512) per run |
+| `limits` | `seconds` (1 to 3600, default 300) and `memory_mb` (64 to 8192, default 512) per run; run live, `memory_mb` is the version's worker's, shared by the runs it serves |
+| `reuse` | `true` (the default): its calls share its version's live worker, each on a thread of its own, the program imported once; its module's globals are every run's, and it cannot install a signal handler. `false`: a process for each run ([live programs](../concepts/sandbox.md#live-programs)) |
 | `secrets` | The secrets it reads by name, `^[A-Z][A-Z0-9_]{0,63}$` ([secrets](../concepts/secrets.md)) |
 | `optional_secrets` | Of its `secrets`, those a run goes without when they are not set (an optional API key: `ctx.secrets.get` is None); one not in `secrets` is refused |
 | `schedules` | Functions the runtime calls by itself: each `{function, cron, tz?, input?, name?}` ([schedules](../concepts/schedules.md)) |
@@ -89,6 +90,7 @@ A function may also say what it calls, what it runs on, and how a triggered run 
 | `on` | The events it runs on, each exactly one of `{"published": "<dataset>"}`, `{"completed": "<program>.<function>"}`, `{"graph": "<type>"}` or `{"hook": true}` (at most 50) ([triggers](../concepts/runs.md#triggers)) |
 | `retry` | For a triggered run that ends other than `done`: `max` more runs (0 to 20) and `backoff`, an ISO 8601 duration of a day at most (default `PT30S`), doubled before each next one. Then its event is dead letter. Unset: no retry |
 | `recurs` | A loop the function may run as with `ctx.recur` ([loops](../concepts/loops.md)): `max` iterations in all (2 or more), and optionally `seconds` from the first and `tokens` of inference, all iterations together. Unset: it never runs itself again (`E_RECUR_UNDECLARED`) |
+| `cache` | Its answer served again to an app's page instead of a run: `{"seconds": 120, "stale": 600, "by": "inputs"}`. Fresh for `seconds` (1 to 86400); then served for `stale` more seconds while one run computes the next; one answer per distinct inputs (`by: inputs`, the default) or one for everyone (`by: none`). A public visitor's answers are shared by public visitors, anyone else's are their own. Only a `done` answer is kept; the answer says `Rrotor-Cache: hit`, `stale` or `miss` ([the app server](../specs/app-server.md)) |
 
 Activation writes an edge `calls` from the program's node in the graph to each program it calls, with the functions.
 

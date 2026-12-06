@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 import sys
 import uuid
@@ -14,9 +15,12 @@ import rrotor
 from rrotord.access import Access
 from rrotord.catalogue import Catalogue
 from rrotord.deploy import Deployer, Tools
+from rrotord.graph import Graph
+from rrotord.guard import Guard
 from rrotord.licence import Licence
 from rrotord.link import protocol as p
 from rrotord.link.handler import LinkHandler
+from rrotord.policy import Policy, Principal
 from rrotord.programs import Programs
 from rrotord.proxy import EgressProxy
 from rrotord.reviews import Reviews
@@ -359,6 +363,41 @@ async def test_keys_and_the_pause_reach_the_access_store(env, tmp_path):
     assert env.handler.access.paused is None
 
 
+async def test_who_may_sign_in_is_the_clouds_word_from_the_welcome_and_down_the_link(env, tmp_path):
+    await env.handler.on_welcome(p.Welcome(type="welcome", visibility="public"))  # no store: nothing
+    env.handler.access = Access(tmp_path / "access")
+    await env.handler.on_welcome(p.Welcome(type="welcome"))  # an older server, or a local runtime: as it was
+    assert env.handler.access.visibility == "private"
+    await env.handler.on_welcome(p.Welcome(type="welcome", visibility="public"))
+    assert env.handler.access.visibility == "public"
+    await env.handler.on_access(p.Visibility(type="visibility", visibility="public"))  # the same: nothing new
+    await env.handler.on_access(p.Visibility(type="visibility", visibility="private"))
+    assert env.handler.access.visibility == "private"
+
+
+async def test_the_orgs_roles_are_kept_beside_the_rrotors_own_plan(env, tmp_path, caplog):
+    roles = {
+        "sign_in": "required",
+        "uses": {"rrotor": "deny"},
+        "grants": [{"id": "r1-rrotor", "to": "role:sre", "action": "use", "on": {"rrotor": "*"}, "note": "SRE"}],
+    }
+    await env.handler.on_welcome(p.Welcome(type="welcome", roles=roles))  # no guard yet: nothing
+    env.runner.guard = Guard(Policy(Graph(tmp_path / "catalog")))
+    access = env.runner.guard.access
+    await env.handler.on_welcome(p.Welcome(type="welcome", roles=roles))
+    assert access.sign_in_required() and access.org_plan()["grants"][0]["id"] == "r1-rrotor"
+    sre, ops = Principal("person", "u1", roles=frozenset({"sre"})), Principal("person", "u2", roles=frozenset({"ops"}))
+    assert access.decide_use(sre, "rrotor")["allowed"] and not access.decide_use(ops, "rrotor")["allowed"]
+    await env.handler.on_access(p.Roles(type="roles", plan={"grants": [{"id": "x", "action": "read"}]}))
+    assert "the org's roles were refused" in caplog.text and access.sign_in_required()  # the roles before stay
+    await env.handler.on_access(p.Roles(type="roles", plan={"sign_in": "open", "uses": {}, "grants": []}))
+    assert not access.sign_in_required() and access.decide_use(ops, "rrotor")["allowed"]
+    again = Policy(Graph(tmp_path / "catalog"))  # kept across a restart
+    assert again.org_plan()["sign_in"] == "open"
+    env.handler.runner = cast(Runner, None)
+    await env.handler.on_access(p.Roles(type="roles", plan={}))  # no runner: nothing
+
+
 async def test_what_the_cloud_asks_for_is_audited_as_the_servers(env, tmp_path):
     from rrotord.audit import Audit
 
@@ -398,3 +437,98 @@ async def test_a_repo_deploy_from_the_cloud_is_program_deploy(env, tmp_path):
     await env.handler.on_deploy(deploy("deploy", sha, repo="owner/sample"))
     event = audit.read(None, 10)[0][0]
     assert (event["kind"], event["repo"], event["commit_sha"]) == ("program.deploy", "owner/sample", sha)
+
+
+REPORTED = manifest(
+    "report",
+    description="Sends the weekly report.",
+    contract={"classifications": ["ACT"], "purpose": "Send it.", "side_effects": "external", "idempotent": True},
+    functions={"start": {"description": "Send now"}, "draft": {}},
+    schedules=[{"function": "start", "cron": "0 9 * * 1", "input": {"to": "kept here"}}],
+)
+
+
+def licensed(env: Env, tmp_path: Path) -> None:
+    env.handler.licence = Licence(tmp_path / "licence", keys=(keys().public_url,), etc=tmp_path / "none")
+    env.handler.licence.offer(licence_key("team"), "test")
+
+
+def lists(env: Env) -> list[list[dict[str, Any]]]:
+    return [m["programs"] for m in env.link.sent if m["type"] == "programs"]
+
+
+async def test_the_programs_go_up_at_a_welcome_only_with_a_token_and_a_licence(env, tmp_path):
+    install(env.programs, REPORTED, DONE_PROGRAM, sha="1" * 40)
+    install(env.programs, APP, "", sha="2" * 40)  # an app: the catalogue's, not the programs'
+    await env.handler.on_welcome(p.Welcome(type="welcome"))
+    assert lists(env) == []  # no licence
+    licensed(env, tmp_path)
+    env.handler.link = cast(Any, FakeLink(configured=False))
+    await env.handler.on_welcome(p.Welcome(type="welcome"))
+    env.handler.link = None
+    await env.handler.on_welcome(p.Welcome(type="welcome"))
+    env.handler.link = cast(Any, env.link)
+    await env.handler.on_welcome(p.Welcome(type="welcome"))
+    [[sent]] = lists(env)
+    assert sent == {
+        "name": "report",
+        "version": 1,
+        "commit_sha": "1" * 40,
+        "kind": "program",
+        "description": "Sends the weekly report.",
+        "contract": {"classifications": ["ACT"], "purpose": "Send it.", "side_effects": "external"},
+        "functions": [{"name": "start", "description": "Send now"}, {"name": "draft", "description": ""}],
+        "schedules": [{"name": "start", "function": "start", "cron": "0 9 * * 1", "tz": "UTC"}],
+        "by": None,
+        "initiator": None,
+        "builtin": False,
+        "deployed_at": sent["deployed_at"],
+        "versions": [{"version": 1, "commit_sha": "1" * 40, "deployed_at": sent["deployed_at"]}],
+    }
+    assert "kept here" not in str(env.link.sent)  # a schedule's inputs never leave
+    assert env.link.seq == 0  # not numbered
+
+
+async def test_one_list_goes_up_after_the_changes_in_hand(env, tmp_path):
+    licensed(env, tmp_path)
+    env.programs.watchers.append(env.handler.changed)
+    install(env.programs, manifest("sample"), DONE_PROGRAM, sha="1" * 40)
+    older = env.programs.record("sample", 2, "2" * 40, env.programs.versions("sample")[0].manifest)
+    env.programs.activate(older)
+    await asyncio.sleep(0)
+    assert [[(e["name"], e["version"]) for e in sent] for sent in lists(env)] == [[("sample", 2)]]
+    env.programs.remove(older)  # what was active removed: none is, the newest left is shown
+    (env.programs.root / "ghost" / "versions").mkdir(parents=True)  # a folder with no version in it: left out
+    await asyncio.sleep(0)
+    last = lists(env)[-1]
+    assert [(e["name"], e["version"], e["commit_sha"]) for e in last] == [("sample", None, "1" * 40)]
+
+
+def test_a_change_with_no_loop_waits_for_the_next_welcome(env):
+    env.handler.changed("activate", None)
+    assert env.handler._tasks == set() and not env.handler._due
+
+
+async def test_who_deployed_each_program(env, tmp_path):
+    from rrotord.audit import Audit, Who, acting
+
+    licensed(env, tmp_path)
+    mine = install(env.programs, manifest("mine"), DONE_PROGRAM, sha="1" * 40)
+    keyed = install(env.programs, manifest("keyed"), DONE_PROGRAM, sha="2" * 40)
+    image = install(env.programs, manifest("image"), DONE_PROGRAM, sha="3" * 40)
+    (image.src / "builtin.json").write_text('{"vendor": "Glyphh", "title": "Image", "version": "1"}')
+    assert env.handler._by(mine) == (None, None)  # no audit log
+    audit = env.handler.audit = Audit(tmp_path / "audit")
+    with acting(Who({"type": "sign-in", "sub": "user_1"}, None, "rest")):
+        audit.emit("program.deploy", program="mine", version=1, commit_sha="0" * 40)
+        audit.emit("program.deploy", program="mine", version=1, commit_sha="1" * 40)
+    with acting(Who({"type": "key", "key_sha256": "k" * 64}, None, "rest")):
+        audit.emit("program.deploy", program="keyed", version=1, commit_sha="2" * 40)
+    await env.handler.tell_programs()
+    [sent] = lists(env)
+    assert [(e["name"], e["by"], e["initiator"], e["builtin"]) for e in sent] == [
+        ("image", None, "rrotor", True),
+        ("keyed", None, "key", False),
+        ("mine", "user_1", "sign-in", False),
+    ]
+    assert env.handler._by(keyed) == (None, "key")

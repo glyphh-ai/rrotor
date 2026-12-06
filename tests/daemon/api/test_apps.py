@@ -122,11 +122,17 @@ async def test_an_app_is_published_listed_and_served_on_a_local_rrotor(local: Ap
     res = await local.client.get("/apps/board/")  # no token: the person's own machine's browser
     assert res.status == 200 and res.content_type == "text/html" and await text_of(res) == PAGE
     assert (
-        res.headers["Cache-Control"] == "no-store" and "cdnjs.cloudflare.com" in res.headers["Content-Security-Policy"]
+        res.headers["Cache-Control"] == "private, no-cache"
+        and "cdnjs.cloudflare.com" in res.headers["Content-Security-Policy"]
     )
+    same = await local.client.get(under(res), headers={"If-None-Match": res.headers["ETag"]})
+    assert same.status == 304  # asked again: answered from memory, nothing sent
+    assert (await local.client.get(under(res), headers={"If-None-Match": '"other"'})).status == 200
     # opened through its door, under a pass: sandboxed, its own origin, its answers readable by it alone
     assert under(res).startswith("/apps/board/@") and res.history[0].status == 302
     assert res.headers["Content-Security-Policy"].endswith(passes.SANDBOX)
+    # its own address named beside 'self', which WebKit matches against the opaque origin alone
+    assert re.search(r"connect-src 'self' https://\S+;", res.headers["Content-Security-Policy"])
     assert (res.headers["Access-Control-Allow-Origin"], res.headers["Referrer-Policy"]) == ("null", "no-referrer")
     assert (await res.text()).startswith('<meta name="referrer" content="no-referrer"><script>')
     res = await local.client.get("/apps/board/a/b.css")
@@ -411,6 +417,9 @@ async def test_the_pages_calls_run_the_apps_functions_as_the_viewer(local: Api):
     for bad in (at.replace("/apps/board/", "/apps/plain/"), at[:-3] + "xx/"):
         res = await local.client.post(f"{bad}call/rows", data=b"{}")
         assert res.status == 401 and (await res.json())["error"]["code"] == "E_APP_PASS", bad
+        assert res.headers["Access-Control-Allow-Origin"] == "null"  # the page reads it, and reopens its door
+        res = await local.client.options(f"{bad}call/rows", headers={"Origin": "null"})  # its preflight is answered
+        assert res.status == 204 and res.headers["Access-Control-Allow-Origin"] == "null", bad
     res = await local.client.get(at[:-3] + "xx/", allow_redirects=False)  # a page's GET goes back to the door
     assert (res.status, res.headers["Location"]) == (302, "/apps/board/")
 
@@ -661,8 +670,6 @@ def test_what_is_served_and_what_is_not(tmp_path):
         "image/x-icon",
     )
     assert apps.content_type("x.md") == "text/markdown" and apps.content_type("noext") == "application/octet-stream"
-    err = apps.AppError("x", code="E_OTHER", status=400)
-    assert "Not served" in apps.refused_page(err, signed_in=False)
 
 
 async def test_a_follower_sends_a_publish_to_its_head(local: Api, monkeypatch):

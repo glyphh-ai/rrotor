@@ -102,6 +102,17 @@ class Trigger(BaseModel):
         return "" if self.hook else str(getattr(self, self.kind))
 
 
+class Cached(BaseModel):
+    """A function whose answer may be served again (`cache`, docs/specs/app-server.md, 3): fresh for `seconds`,
+    then served for `stale` more while one run computes the next; one answer per distinct inputs (`by: inputs`) or
+    one for everyone (`by: none`). Only a `done` answer is kept."""
+
+    model_config = ConfigDict(extra="forbid")
+    seconds: int = Field(ge=1, le=86400)
+    stale: int = Field(0, ge=0, le=86400)
+    by: Literal["inputs", "none"] = "inputs"
+
+
 class Retry(BaseModel):
     """A triggered run that failed, run again (`retry`): at most `max` more times, `backoff` (an ISO 8601 duration,
     a day at most) before the first, twice as long before each next one; then its event is dead letter."""
@@ -189,6 +200,7 @@ class Function(BaseModel):
     # proved by rrotor (rrotord/contracts.py): a call that breaks `pre` is refused, a run that breaks `post` fails
     pre: Conditions | None = None
     post: Conditions | None = None
+    cache: Cached | None = None  # its answer served again for a time, to everyone who asks (rrotord/served.py)
 
     @field_validator("calls")
     @classmethod
@@ -732,6 +744,9 @@ class Manifest(BaseModel):
     duck: Literal["read", "write"] | None = None
     # its calls may carry folders of this machine (rrotord/folders.py), mounted for the run and told as ctx.folders
     folders: bool = False
+    # its worker is kept live and serves its calls on threads, sharing its module (rrotord/runner/live.py); false: a
+    # process of its own for each run (it keeps one call's things in its globals, or runs what a person gave it)
+    reuse: bool = True
     # it may propose a version of a program (ctx.propose): placed, screened, and waiting for the admin always
     propose: bool = False
     # the runs' history of every program here (ctx.history): what ran and how it ended, never inputs or results

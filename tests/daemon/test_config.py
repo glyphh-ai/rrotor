@@ -214,6 +214,34 @@ def test_the_changes_that_wait_for_the_admin_and_the_admins_keys_are_read():
     assert config.load(SELF | {"RROTOR_REVIEW": "off"}).review == ()
     assert config.load(SELF | {"RROTOR_REVIEW": "ALL"}).review == ("create", "update", "remove", "dependencies")
     assert config.load(SELF | {"RROTOR_PUBLIC_CALLS_PER_MINUTE": "5"}).public_calls == 5
+    assert config.load(SELF).public_at_once == 6
+    assert config.load(SELF | {"RROTOR_PUBLIC_CALLS_AT_ONCE": "2"}).public_at_once == 2
+    assert (config.load(SELF).public_queue, config.load(SELF).public_wait) == (200, 20)
+    queued = config.load(SELF | {"RROTOR_PUBLIC_QUEUE": "50", "RROTOR_PUBLIC_WAIT": "5"})
+    assert (queued.public_queue, queued.public_wait) == (50, 5)
+    assert (config.load(SELF).warm, config.load(SELF | {"RROTOR_WARM": "0"}).warm) == (2, 0)
+    for many in ("17", "-1", "two"):
+        with pytest.raises(RrotorError, match="RROTOR_WARM is a whole number, 0 to 16"):
+            config.load(SELF | {"RROTOR_WARM": many})
+    assert config.load(SELF).client_header is None
+    assert config.load(SELF | {"FLY_APP_NAME": "glyphh-ai-runtime"}).client_header == "Fly-Client-IP"
+    assert config.load(SELF | {"RROTOR_CLIENT_HEADER": " X-Real-IP "}).client_header == "X-Real-IP"
+    assert (config.load(SELF).live, config.load(SELF).live_threads) == (60, 16)
+    assert config.load(SELF | {"RROTOR_LIVE": "0", "RROTOR_LIVE_THREADS": "4"}).live_threads == 4
+    for many in ("3601", "-1", "a minute"):
+        with pytest.raises(RrotorError, match="RROTOR_LIVE is a whole number, 0 to 3600"):
+            config.load(SELF | {"RROTOR_LIVE": many})
+    assert (config.load(SELF).redis, config.load(SELF).redis_maxmemory) == ("bundled", "64mb")
+    assert config.load(SELF | {"RROTOR_REDIS": "OFF"}).redis == "off"
+    shared = {"RROTOR_REDIS": "off", "RROTOR_REDIS_URL": "redis://cache.internal:6379/0"}
+    assert config.load(SELF | shared).redis == "redis://cache.internal:6379/0"
+    assert config.load(SELF | {"RROTOR_REDIS_MAXMEMORY": "1GB"}).redis_maxmemory == "1gb"
+    for wrong in ({"RROTOR_REDIS": "memcached"}, {"RROTOR_REDIS_URL": "http://x"}):
+        with pytest.raises(RrotorError, match="RROTOR_REDIS is bundled, off"):
+            config.load(SELF | wrong)
+    for size in ("lots", "0mb", "64"):
+        with pytest.raises(RrotorError, match="RROTOR_REDIS_MAXMEMORY"):
+            config.load(SELF | {"RROTOR_REDIS_MAXMEMORY": size})
     assert config.load(SELF | {"RROTOR_REVIEW": "create, remove,create"}).review == ("create", "remove")
     keys = config.load(SELF | {"RROTOR_ADMIN_KEYS_SHA256": f"{'A' * 64}, {'b' * 64}"}).admin_keys_sha256
     assert keys == ("a" * 64, "b" * 64)

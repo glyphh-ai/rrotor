@@ -79,6 +79,9 @@ class Config:
     builtin_programs: Path = Path("/usr/local/lib/rrotor-programs")  # Glyphh's programs the image carries (programs/)
     public_domain: str = "glyphh.app"  # hosted and doorman: the runtimes' addresses are <machine>.<domain>
     machine_id: str | None = None  # hosted: this machine's id (Fly's FLY_MACHINE_ID), its own address
+    # RROTOR_CLIENT_HEADER: the header the proxy in front sets to the caller's address, taken over X-Forwarded-For
+    # (on Fly, Fly-Client-IP: the visitor, not the edge's own address); none: X-Forwarded-For's last hop
+    client_header: str | None = None
     keys_sha256: tuple[str, ...] = ()  # hosted: the runtime keys' SHA-256s at first; the Cloud's list after
     public_host: str | None = None  # self (and hosted in development): the one exact Host it answers at
     link: bool = True  # off (RROTOR_LINK=off, or no RROTOR_SERVER): no link, and nothing sent to any server
@@ -99,6 +102,27 @@ class Config:
     review: tuple[str, ...] = ("dependencies",)
     # RROTOR_PUBLIC_CALLS_PER_MINUTE: what one address may ask of the public apps (pages, calls, streams) a minute
     public_calls: int = 30
+    # RROTOR_PUBLIC_CALLS_AT_ONCE: the public apps' calls that run at once, every visitor together
+    # (rrotord/admission.py); one past it waits in line, so a burst of visitors never runs the machine out of memory
+    public_at_once: int = 6
+    # RROTOR_PUBLIC_QUEUE: the public calls that may wait for room, all addresses together (rrotord/admission.py)
+    public_queue: int = 200
+    # RROTOR_PUBLIC_WAIT: the seconds one may wait before it is refused 503 E_BUSY
+    public_wait: int = 20
+    # RROTOR_WARM (docs/specs/app-server.md, 6): the workers started ahead for each program version called in the
+    # last ten minutes, in their sandbox with the program imported (rrotord/runner/warm.py); 0: none
+    warm: int = 2
+    # RROTOR_LIVE: the seconds a program's live worker is kept with no call (rrotord/runner/live.py): started on its
+    # first call, serving its calls on threads, stopped once idle this long; 0: none kept live, a process for each run
+    live: int = 60
+    # RROTOR_LIVE_THREADS: the runs one live worker serves at once; past it another is started
+    live_threads: int = 16
+    # RROTOR_REDIS (docs/specs/app-server.md, 2): `bundled` (the image's redis-server, started and supervised by
+    # rrotord on a unix socket), `off` (the cache in memory, on this node only) or a redis:// or unix:// URL several
+    # machines share; RROTOR_REDIS_URL names the URL too, and wins
+    redis: str = "bundled"
+    # RROTOR_REDIS_MAXMEMORY: what the bundled Redis may hold before it drops what was used least
+    redis_maxmemory: str = "64mb"
     # RROTOR_ADMIN_KEYS_SHA256: the runtime keys that are the admin's; none: every runtime key is (as before reviews)
     admin_keys_sha256: tuple[str, ...] = ()
     otel: tuple[tuple[str, str], ...] = ()  # the OTEL_* variables as set: the drain's endpoint, headers, sampler
@@ -205,6 +229,26 @@ def on_off(env: Mapping[str, str], name: str, default: str = "off") -> bool:
     return value == "on"
 
 
+def warm(env: Mapping[str, str]) -> int:
+    """RROTOR_WARM: a whole number, 0 (none started ahead) to 16."""
+    text = env.get("RROTOR_WARM", "").strip()
+    if not text:
+        return 2
+    if not text.isdigit() or int(text) > 16:
+        raise RrotorError("RROTOR_WARM is a whole number, 0 to 16.", code="E_CONFIG")
+    return int(text)
+
+
+def whole(env: Mapping[str, str], name: str, default: int, least: int, most: int) -> int:
+    """A whole number from `least` to `most`; unset: `default`."""
+    text = env.get(name, "").strip()
+    if not text:
+        return default
+    if not text.isdigit() or not least <= int(text) <= most:
+        raise RrotorError(f"{name} is a whole number, {least} to {most}.", code="E_CONFIG")
+    return int(text)
+
+
 @overload
 def count(env: Mapping[str, str], name: str, default: int) -> int: ...
 @overload
@@ -217,6 +261,21 @@ def count(env: Mapping[str, str], name: str, default: int | None) -> int | None:
     if not text.isdigit() or int(text) < 1:
         raise RrotorError(f"{name} is a whole number, 1 or more.", code="E_CONFIG")
     return int(text)
+
+
+def redis(env: Mapping[str, str]) -> str:
+    """Where the cache is: `bundled`, `off`, or a Redis URL (RROTOR_REDIS_URL, else RROTOR_REDIS)."""
+    value = (env.get("RROTOR_REDIS_URL", "").strip() or env.get("RROTOR_REDIS", "").strip() or "bundled").lower()
+    if value in ("bundled", "off") or re.match(r"^(redis|rediss|unix)://.+", value):
+        return value
+    raise RrotorError("RROTOR_REDIS is bundled, off or a redis://, rediss:// or unix:// URL.", code="E_CONFIG")
+
+
+def redis_maxmemory(env: Mapping[str, str]) -> str:
+    value = env.get("RROTOR_REDIS_MAXMEMORY", "").strip().lower() or "64mb"
+    if not re.fullmatch(r"[1-9][0-9]*(kb|mb|gb)", value):
+        raise RrotorError("RROTOR_REDIS_MAXMEMORY is a size such as 64mb or 1gb.", code="E_CONFIG")
+    return value
 
 
 def share(env: Mapping[str, str], name: str) -> float:
@@ -469,6 +528,8 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         builtin_programs=Path(env.get("RROTOR_BUILTIN_PROGRAMS", "/usr/local/lib/rrotor-programs")),
         public_domain=env.get("RROTOR_PUBLIC_DOMAIN", "glyphh.app").strip().lower().rstrip("."),
         machine_id=machine_id.lower() if machine_id else None,
+        client_header=(env.get("RROTOR_CLIENT_HEADER") or ("Fly-Client-IP" if env.get("FLY_APP_NAME") else "")).strip()
+        or None,
         keys_sha256=keys,
         public_host=public_host,
         link=link,
@@ -485,6 +546,14 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         admin_keys_sha256=digests(env, "RROTOR_ADMIN_KEYS_SHA256"),
         unattended_clearance=share(env, "RROTOR_UNATTENDED_CLEARANCE"),
         public_calls=count(env, "RROTOR_PUBLIC_CALLS_PER_MINUTE", 30),
+        public_at_once=count(env, "RROTOR_PUBLIC_CALLS_AT_ONCE", 6),
+        public_queue=count(env, "RROTOR_PUBLIC_QUEUE", 200),
+        public_wait=count(env, "RROTOR_PUBLIC_WAIT", 20),
+        warm=warm(env),
+        live=whole(env, "RROTOR_LIVE", 60, 0, 3600),
+        live_threads=whole(env, "RROTOR_LIVE_THREADS", 16, 1, 64),
+        redis=redis(env),
+        redis_maxmemory=redis_maxmemory(env),
         call_depth=count(env, "RROTOR_CALL_DEPTH", 4),
         call_runs=count(env, "RROTOR_CALL_RUNS", 32),
         call_seconds=count(env, "RROTOR_CALL_SECONDS", 900),

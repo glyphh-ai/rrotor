@@ -26,7 +26,7 @@ from rrotord import policy as policies
 from rrotord import reason as reasons
 from rrotord import reviews as reviewing
 from rrotord import rules as rulesets
-from rrotord.api import forward
+from rrotord.api import forward, uses
 from rrotord.audit import Who, acting, current, initiator_now, initiator_of
 from rrotord.cluster.transport import ClusterError
 from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, RrotorError, Unavailable
@@ -276,7 +276,9 @@ def carried(s: Services, found: Version) -> bool:
 def unended(s: Services, name: str, version: int | None = None) -> None:
     """Refused while a run of the program (of that version, when one is named) has not ended: running, or waiting
     for an input or an approval."""
-    runs = [r.id for r in s.runner.records.all() if r.program == name and not r.final and version in (None, r.version)]
+    runs = [
+        r.id for r in s.runner.records.light() if r.program == name and not r.final and version in (None, r.version)
+    ]
     if runs:
         raise Conflict(
             f"{name} has {len(runs)} run{'s' if len(runs) > 1 else ''} that {'have' if len(runs) > 1 else 'has'} "
@@ -354,6 +356,8 @@ async def removal(s: Services, name: str, purge: bool = False) -> dict[str, Any]
     if guard is not None:  # its DuckDB database, and its own datasets' entries in the data catalog
         duck = guard.ducks.drop(name) if guard.ducks is not None else 0
         datasets = guard.access.forget_owned(name)
+    s.runner.states.forget(name)  # what it published (ctx.publish)
+    await s.runner.drop_warm(name)  # its workers started ahead
     gone = s.programs.drop(name)
     return {
         "program": name,
@@ -629,7 +633,7 @@ async def programs_list(s: Services, data: dict[str, Any]) -> dict[str, Any]:
         raise BadRequest(f"classification is one of {', '.join(manifests.CLASSIFICATIONS)}.", code="E_INPUTS")
     if "q" in asked and forward.follower(s):
         return await forward.relayed(s, "programs", {"data": asked})
-    found = programs(s)
+    found = [p for p in programs(s) if uses.may(s.runner.guard, s.config, "program", p["name"])]
     for key, side in (("classification", "classifications"), ("consumes", "consumes"), ("produces", "produces")):
         if key in asked:
             found = [p for p in found if p["contract"] is not None and asked[key] in p["contract"][side]]
@@ -729,7 +733,8 @@ async def apps_list(s: Services) -> dict[str, Any]:
     if s.catalogue is None:
         raise Unavailable("This rrotor keeps no apps.", code="E_APPS")
     served = apps.Apps(s.programs, s.catalogue, s.config.address)
-    return {"apps": served.listed(apps.default_app(s.config.data))}
+    listed = served.listed(apps.default_app(s.config.data))
+    return {"apps": [a for a in listed if uses.may(s.runner.guard, s.config, "app", a["name"])]}
 
 
 async def app_default(s: Services, data: dict[str, Any]) -> dict[str, Any]:
@@ -761,6 +766,8 @@ async def call(s: Services, data: dict[str, Any], caller: str = "claude", origin
         or not 0 <= clearance <= 1
     ):
         raise BadRequest("Send {program, function, inputs, version?, clearance? (0 to 1), folders?}.")
+    if caller != "app":  # an app's call of its own function: the app's use, checked at its door, is the grant
+        uses.require(s.runner.guard, s.config, "program", program, function)
     if version is not None and not admin(s):  # a version that waits, or was revoked or replaced, runs for the admin
         active = s.programs.active(program)
         if active is None or active.version != version:
@@ -796,6 +803,7 @@ async def call(s: Services, data: dict[str, Any], caller: str = "claude", origin
         origin=origin,
         clearance=float(clearance),
         folders=data.get("folders"),
+        acting=uses.held(current().actor, s.config),
         **joined,
     )
     await forward.committed(s, term)
@@ -1283,6 +1291,19 @@ async def access_plan(s: Services, op: str, data: dict[str, Any]) -> dict[str, A
         who = policies.asked({**data, "action": "read", "dataset": callee})
         program, function = callee.split(".")
         return access.decide_call(who, program, function, policies.at(data.get("at")))
+    if data.get("action") == policies.USE:  # {principal, action: use, used: rrotor | app:<n> | program:<n>[.<f>] ...}
+        used = data.get("used")
+        what, _, name = used.partition(":") if isinstance(used, str) else ("", "", "")
+        name, _, function = name.partition(".")
+        if what not in policies.USES or (what == "rrotor") != (name == ""):
+            raise BadRequest(
+                "A check of use names what is used: rrotor, app:<name>, program:<name>[.<function>] or "
+                "connection:<name>.",
+                code="E_ACCESS",
+                status=422,
+            )
+        who = policies.asked({**data, "action": "read", "dataset": used})
+        return access.decide_use(who, what, name or "*", function or None, policies.at(data.get("at")))
     who, moment = policies.asked(data), policies.at(data.get("at"))
     return access.decide(who, data["action"], data["dataset"], moment)
 
@@ -1545,7 +1566,14 @@ async def connections_list(s: Services, program: Any = None) -> dict[str, Any]:
         active = s.programs.get(name) if program is not None else s.programs.active(name)
         if active is not None:
             listed += s.runner.connections.view(name, active.manifest)
-    return {"connections": listed}
+    guard = s.runner.guard
+    shown = [  # by its name here, or a managed one by its app, as the org's roles name it
+        c
+        for c in listed
+        if uses.may(guard, s.config, "connection", str(c.get("name")))
+        or (c.get("app") is not None and uses.may(guard, s.config, "connection", str(c["app"])))
+    ]
+    return {"connections": shown}
 
 
 async def connection_test(s: Services, program: Any, name: Any) -> dict[str, Any]:

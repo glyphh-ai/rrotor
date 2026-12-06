@@ -7,6 +7,7 @@ without (its reads run on the node asked). A write that replicates is `Ring.writ
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import sys
 import uuid
@@ -177,6 +178,16 @@ class Ring:
             head = self.daemons[str(body["run_id"]).split("~")[0]]
             more = hashlib.sha256(f"write {held(head) + 1}".encode()).hexdigest()
             head.access.set_keys([*head.access.keys, more])
+        return status, body, headers
+
+    async def write_once_led(self, node_id: str, within: float = 10.0) -> tuple[int, Any, Any]:
+        """A write asked again while it answers 503 E_NO_HEAD, as a client does (it says writes wait for the next
+        head): just after a change of head, a slow machine can see the new one step down and up again first."""
+        for _ in range(int(within / 0.1)):
+            status, body, headers = await self.write(node_id)
+            if status != 503 or body.get("error", {}).get("code") != "E_NO_HEAD":
+                return status, body, headers
+            await asyncio.sleep(0.1)
         return status, body, headers
 
     def headers(self, **more: str) -> dict[str, str]:

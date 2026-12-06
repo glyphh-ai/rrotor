@@ -19,7 +19,20 @@ def test_keys_seed_from_the_environment_then_the_cloud_sets_the_whole_list(tmp_p
     again.set_keys([digest(second), "junk"])
     assert Access(tmp_path, (digest(first),)).keys == [digest(second)]  # saved beats the environment
     assert again.match(second) == digest(second) and again.match(first) is None
-    assert again.view() == {"keys": 1, "paused": None}
+    assert again.view() == {"keys": 1, "paused": None, "visibility": "private"}
+
+
+def test_who_may_sign_in_is_private_until_the_cloud_says_public_and_kept(tmp_path):
+    changes: list[dict[str, Any]] = []
+    access = Access(tmp_path, on_change=changes.append)
+    assert (access.visibility, access.public) == ("private", False)
+    assert access.set_visibility("public") is True and access.public
+    assert access.set_visibility("public") is False  # no change: nothing said
+    assert access.set_visibility("everyone") is False and access.visibility == "public"  # not a visibility: ignored
+    assert Access(tmp_path).visibility == "public"  # kept across a restart
+    assert changes == [{"visibility": "public"}]
+    (tmp_path / "access.json").write_text('{"keys": [], "visibility": "open"}')
+    assert Access(tmp_path).visibility == "private"  # a word it does not know: the default
 
 
 def test_a_pause_is_kept_until_resumed(tmp_path):

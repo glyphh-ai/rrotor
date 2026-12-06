@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from rrotord.link.credentials import Credentials, digest
@@ -26,22 +26,34 @@ KEEP = 1000  # answers kept; past it the oldest tenth goes
 @dataclass(frozen=True, slots=True)
 class Identity:
     """Who a token is, as the Cloud's introspection says: live or not, the subject, their role (`admin` or `member`)
-    and their groups."""
+    and their groups, and whether they are of this runtime's org (`member`; None from a Cloud that does not say). One
+    who is not (a public rrotor's visitor, docs/concepts/visibility.md) has no role and no groups here, whatever the
+    Cloud said: a plain caller, never the admin."""
 
     active: bool
     sub: str | None = None
     role: str | None = None
     groups: tuple[str, ...] = ()
+    member: bool | None = None
+    why: str | None = field(default=None, compare=False)  # an inactive answer's reason, for the log alone
+
+    @property
+    def outsider(self) -> bool:
+        """Someone the Cloud says is not of this runtime's org."""
+        return self.member is False
 
     @property
     def roles(self) -> set[str]:
-        """What an app's `roles` is matched against: the role and the groups, lower-cased."""
-        return {r.lower() for r in (self.role, *self.groups) if r}
+        """What an app's `roles` is matched against: the role and the groups, lower-cased; none for an outsider."""
+        return set() if self.outsider else {r.lower() for r in (self.role, *self.groups) if r}
 
     def actor(self) -> dict[str, Any]:
         """The audit log's actor for this sign-in (rrotord/audit.py): the subject, and the role and groups the Cloud
-        named, when it named any."""
+        named, when it named any; an outsider is `member: false`, with neither."""
         actor: dict[str, Any] = {"type": "sign-in", "sub": self.sub}
+        if self.outsider:
+            actor["member"] = False
+            return actor
         if self.role is not None:
             actor["role"] = self.role
         if self.groups:
@@ -95,20 +107,23 @@ class Introspector:
     async def _ask(self, token: str) -> Identity:
         own = self.credentials.token
         if not own:
-            return NOBODY
+            return Identity(False, why="no runtime token to ask the Cloud with")
         try:
             status, body = await self.post(self.url, {"Authorization": f"Bearer {own}"}, {"token": token})
         except Exception as err:  # noqa: BLE001  (whatever the Cloud or the network did: not signed in, for now)
             log.warning("introspection failed", extra={"error": type(err).__name__})
-            return NOBODY
-        if status != 200 or not isinstance(body, dict) or body.get("active") is not True:
-            return NOBODY
-        sub, role, groups = body.get("sub"), body.get("role"), body.get("groups")
+            return Identity(False, why="the Cloud did not answer")
+        if status != 200 or not isinstance(body, dict):
+            return Identity(False, why=f"the Cloud answered {status}")
+        if body.get("active") is not True:
+            return Identity(False, why="inactive: the Cloud says it is no live sign-in for this runtime")
+        sub, role, groups, member = body.get("sub"), body.get("role"), body.get("groups"), body.get("member")
         return Identity(
             True,
             sub if isinstance(sub, str) else None,
             role if isinstance(role, str) else None,
             tuple(str(g) for g in groups) if isinstance(groups, list) else (),
+            member if isinstance(member, bool) else None,
         )
 
     def forget(self) -> None:

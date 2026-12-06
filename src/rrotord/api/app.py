@@ -18,6 +18,7 @@ from rrotord.api.errors import AUDIT, Handler, errors
 from rrotord.api.gate import gate
 from rrotord.api.once import once
 from rrotord.api.routes import BODY_MAX, Services, setup
+from rrotord.api.uses import uses
 from rrotord.audit import WHO
 from rrotord.cluster.node import Cluster
 from rrotord.errors import Unavailable
@@ -85,11 +86,23 @@ def seqs(cluster: Cluster | None) -> Middleware:
 
 
 def opens_publicly(services: Services, request: web.Request) -> bool:
-    """Whether a request for an app is for a public one (its name in the path, else the one at the root)."""
+    """Whether a request for an app is for a public one (its name in the path, else the one at the root); never while
+    the org's access plan requires a sign-in (rrotord/policy.py)."""
     name = request.match_info.get("name") or apps.default_app(services.config.data)
     if services.catalogue is None or name is None:
         return False
+    guard = services.runner.guard
+    if guard is not None and guard.access.sign_in_required():
+        return False
     return apps.Apps(services.programs, services.catalogue, services.config.address).opens_publicly(name)
+
+
+def app_named(services: Services, request: web.Request) -> str | None:
+    """The app a request is for (routes named `app:`): its name in the path, else the one at the root."""
+    route = request.match_info.route.name or ""
+    if not route.startswith("app:"):
+        return None
+    return request.match_info.get("name") or apps.default_app(services.config.data)
 
 
 def make(services: Services) -> web.Application:
@@ -117,6 +130,7 @@ def make(services: Services) -> web.Application:
                 lambda: apps.default_app(services.config.data),
                 services.passes,
             ),
+            uses(services.config, lambda: services.runner.guard, lambda request: app_named(services, request)),
             once(),
         ],
         client_max_size=BODY_MAX,

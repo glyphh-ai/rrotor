@@ -70,7 +70,8 @@ same deploy, versions, sandbox, vault, hosts, CLIs and audit; its page's calls r
   Content-Security-Policy that lets the page load scripts and styles only from itself (inline too: an artifact is
   one file), the five CDN hosts Claude Code's artifacts use (cdnjs, jsDelivr, the Tailwind and jQuery CDNs, unpkg)
   and esm.sh (the React shell's packages), fonts from Google Fonts, images from itself, `data:` and `blob:`, and
-  `fetch` only its own origin. A refusal is a page too, since a browser is reading, its code in `X-Error`: 404
+  `fetch` only its own origin. A refusal is a page too, since a browser is reading, in the welcome page's look
+  ([error pages](#error-pages)), its code in `X-Error`: 404
   `E_APP_MISSING` (no such app, a program that is not one, a file not there or rrotor's own), 409 `E_APP_UNREVIEWED`
   (nothing approved yet, or rejected), 403 `E_APP_FORBIDDEN` (the viewer's roles do not open it; the page has a
   sign-out form). A **reviewer** (the org's admin, or a member of a reviewer group) opens any app, any version
@@ -140,8 +141,14 @@ An app whose manifest says `"public": true` opens to anyone, signed in or not: t
 session and no bearer in as `public`, on that app's paths alone, and only once the catalogue has approved its active
 version (a draft is never shown to a visitor). A visitor may call only the functions `app.public_functions` names
 (each one of `app.functions`; 403 `E_APP_FUNCTION` for any other), never answers a waiting run (403
-`E_APP_FORBIDDEN`), and each address may ask `RROTOR_PUBLIC_CALLS_PER_MINUTE` (30) things of the public apps a
-minute (429 `E_RATE` past it). A visitor's run has no subject: its functions run as the program, with nobody's CLIs,
+`E_APP_FORBIDDEN`), and each address may make `RROTOR_PUBLIC_CALLS_PER_MINUTE` (30) calls of the public apps a
+minute (429 `E_RATE` past it); an answer from the cache is not counted, nor are the page, its files, published
+state and the stream, which are reads served from memory. At most `RROTOR_PUBLIC_CALLS_AT_ONCE` (6) visitors' calls run at once, every
+visitor together, and two for one address: each is a run in its own process, and a call past either waits in line,
+addresses taking turns. At most `RROTOR_PUBLIC_QUEUE` (200) wait, four for one address, each for
+`RROTOR_PUBLIC_WAIT` (20) seconds; past those a call is refused (503 `E_BUSY`, `Retry-After: 5`), so a burst of
+visitors waits a moment, never runs the machine out of memory. A
+visitor's run has no subject: its functions run as the program, with nobody's CLIs,
 and are on record as any run. Signed-in viewers see a public app as before, by its roles.
 
 ## Streams
@@ -150,9 +157,33 @@ A run tells the pages following its program what is happening with `ctx.emit(top
 most; secrets masked). A page follows `GET /apps/{name}/events` (`GET /events` at the root), server-sent events from
 its own program and the programs `app.streams` names: the last 100 each kept (after `Last-Event-ID`, when the page
 reconnects), then each new one as `id: <n>`, `event: <topic>`, `data: {id, at, program, run_id, topic, data}`; a
-comment every 15 seconds of quiet. In a page: `new EventSource("events")`. Events live in memory on the node that ran
-the run: what should last, a program writes to the graph or its database. A page that falls 500 events behind is
+comment every 15 seconds of quiet. In a page: `new EventSource("events")`. Events live in memory, and with a shared
+Redis every node's events reach every node, so a page on any node follows them all: what should last, a program
+writes to the graph or its database. A page that falls 500 events behind is
 dropped and reconnects.
+
+## Reads that cost no run
+
+Every call is a run, a sandboxed process of its own; a page many people open must not start one each time it reads.
+Two ways ([the app server](../specs/app-server.md)):
+
+- **Published state.** A run publishes a JSON document with `ctx.publish(key, data, seconds=None)` (1 MB at most);
+  the page reads `GET ./state/<key>` (or `./state/<program>/<key>` for a program `app.streams` names) with no run at
+  all, an `ETag` (304 to `If-None-Match`), and for a public app `Cache-Control: public, max-age=<seconds or 5>` so a
+  CDN can hold it. Publishing emits `state` with its key on the program's stream, so a page that follows events reads
+  again only when it changed. Kept under `/data/state/<program>/` until published again or the program is removed.
+- **Cached functions.** A function whose manifest says `cache` ([manifest](../reference/manifest.md)) is run once
+  for everyone within its `seconds`, and the rest are answered from the cache (Redis, bundled in the image).
+
+## Error pages
+
+A browser is never shown a refusal as JSON. Any GET or HEAD that accepts `text/html` and is refused or fails, on any
+path (an app, the API, a file, a page that is not there), is answered with a page in the welcome page's look
+(`rrotord/api/pages.py`, `welcome/error.html`, everything inlined): the status, its name and the code, a heading
+that says what happened in words, the refusal's own message, and **Try again** and **Home** (a **Sign out** form
+when someone signed in was refused an app). It keeps the refusal's status, its `Retry-After` (and refreshes itself
+after it, a minute at most) and its code in `X-Error`; a 5xx is marked red, a 4xx amber. Every other caller (an MCP
+client, the SDKs, curl, a page's own `fetch`) keeps the [JSON refusal](../reference/errors.md).
 
 ## Libraries and packages
 

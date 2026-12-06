@@ -47,6 +47,7 @@ async def test_initialize_discover_ping_and_the_tools_listed(api):
         "apps_list",
         "app_publish",
         "app_default",
+        "visibility",
         "programs_list",
         "program_call",
         "program_test",
@@ -134,7 +135,8 @@ async def test_initialize_discover_ping_and_the_tools_listed(api):
         "license_show",
         "inference_usage",
     ]
-    assert tools[3]["annotations"]["readOnlyHint"] is True and tools[4]["inputSchema"]["required"] == ["program"]
+    assert tools[4]["annotations"]["readOnlyHint"] is True and tools[5]["inputSchema"]["required"] == ["program"]
+    assert tools[3]["inputSchema"]["properties"]["visibility"]["enum"] == ["private", "public"]
     assert tools[1]["inputSchema"]["required"] == ["name", "title", "files"]
 
 

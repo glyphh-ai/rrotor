@@ -47,6 +47,7 @@ ctx.folders                   # the machine's folders this run was given: ({"pat
 rrotor.files.Files(ctx.folders, before=None)   # their files, every path checked: list, read, search, write, move (folders)
 ctx.log(message, **detail)
 ctx.emit(topic, **data)       # an event for the pages following this program, now (apps, streams)
+ctx.publish(key, data, seconds=None)  # a JSON document pages read with no run (GET ./state/<key>); h.published in tests
 ctx.today(), ctx.yesterday()  # UTC dates, YYYY-MM-DD
 ```
 

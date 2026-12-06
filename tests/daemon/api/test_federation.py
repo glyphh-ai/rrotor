@@ -127,6 +127,24 @@ async def test_a_caller_cancelled_cancels_its_waiting_remote_run(pair):
     assert remote.status == "cancelled"
 
 
+async def test_a_remote_call_for_a_person_is_held_to_the_connections_they_may_use(pair):
+    near, _, bridge = pair
+    runner = near.services.runner
+    run = await runner.call(program="caller", function="start", inputs={})
+    assert runner.guard is not None
+    rule = {"id": "sre-far", "to": "role:sre", "action": "use", "on": {"connection": "far"}}
+    runner.guard.access.set_plan({"uses": {"connection": "deny"}, "grants": [rule]}, "operator")
+    sent = len(bridge.sent)
+    ask = {"program": "echo", "function": "start", "inputs": {"x": 1}, "step": "again"}
+    run.acting = {"kind": "person", "name": "user_1", "roles": ["member"]}
+    refused = await runner.program_remote(run, "far", ask)
+    assert (refused["status"], refused["data"]["code"]) == ("failed", "E_USE_DENIED")
+    assert len(bridge.sent) == sent  # nothing reached the other rrotor
+    run.acting = {"kind": "person", "name": "user_2", "roles": ["sre"]}
+    allowed = await runner.program_remote(run, "far", ask)
+    assert allowed["status"] == "done" and allowed["data"] == {"x": 1}
+
+
 async def test_a_remote_call_refused_there_is_the_callers_error(pair):
     near, _, _ = pair
     run = await near.services.runner.call(program="caller", function="start", inputs={"program": "missing"})

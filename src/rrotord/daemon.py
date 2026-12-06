@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import shutil
 import signal
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +18,7 @@ import aiohttp
 from aiohttp import web
 
 from rrotord import VERSION, tail
+from rrotord import audit as audits
 from rrotord import log as logs
 from rrotord.access import Access
 from rrotord.ada import Ada
@@ -27,6 +29,7 @@ from rrotord.api.routes import Services
 from rrotord.audit import SERVER, Audit
 from rrotord.backups import Backups, Http, restore_at_boot
 from rrotord.browser import Browser
+from rrotord.cache import Cache, RedisServer, connect, server_command
 from rrotord.catalogue import Catalogue
 from rrotord.cluster.node import Cluster
 from rrotord.config import Config
@@ -51,11 +54,13 @@ from rrotord.parts import Parts
 from rrotord.policy import Policy
 from rrotord.programs import Programs
 from rrotord.proxy import EgressProxy
+from rrotord.relay import Relay
 from rrotord.reviews import Reviews
 from rrotord.route import Router, routes
 from rrotord.rules import Rules
 from rrotord.runner.engine import Runner
 from rrotord.runner.launch import Launcher, SandboxLauncher
+from rrotord.runner.live import Pool
 from rrotord.runner.record import Records
 from rrotord.sandbox.probe import Layers, container_needs, probe
 from rrotord.scheduler import Scheduler
@@ -66,6 +71,27 @@ from rrotord.vault import Vault
 log = logging.getLogger("rrotor")
 EXPIRE_EVERY = 30.0
 USAGE_EVERY = 60.0
+
+
+def redis_binary() -> str | None:
+    """The image's redis-server, if this machine has one."""
+    return shutil.which("redis-server")
+
+
+def caches(c: Config) -> tuple[Cache, RedisServer | None]:
+    """The cache (docs/specs/app-server.md, 2): on the bundled Redis, on a shared one, or in memory."""
+    namespace = c.runtime_id or c.node_id
+    if c.redis == "off":
+        return Cache(namespace), None
+    if c.redis != "bundled":
+        return Cache(namespace, connect(c.redis)), None
+    binary = redis_binary()
+    if binary is None:
+        log.warning("no redis-server here: the cache is in memory, on this node only")
+        return Cache(namespace), None
+    socket = c.run_dir / "redis.sock"
+    server = RedisServer(server_command(binary, socket, c.redis_maxmemory), socket)
+    return Cache(namespace, connect(server.url)), server
 
 
 @dataclass(slots=True)
@@ -92,6 +118,9 @@ class Daemon:
     reviews: Reviews = field(init=False)
     backups: Backups | None = field(init=False)
     session: aiohttp.ClientSession | None = None
+    cache: Cache = field(init=False)  # what reads are served from (docs/specs/app-server.md): Redis, or memory
+    redis: RedisServer | None = field(init=False)  # the bundled Redis rrotord supervises; None: one elsewhere, or none
+    relay: Relay = field(init=False)  # live events to and from the other nodes (rrotord/relay.py)
 
     def __post_init__(self) -> None:
         c = self.config
@@ -99,9 +128,11 @@ class Daemon:
         if c.mode == "self" and self.layers.checks.get("bubblewrap", {}).get("ok") is False:
             self.layers.needs = container_needs()  # its owner runs the container: say what it lacks
             log.warning("bwrap cannot start: the container lacks", extra={"needs": self.layers.needs})
+        self.cache, self.redis = caches(c)
         programs = Programs(c.data)
         self.deployer = Deployer(programs, c.run_dir / "deploy")
         self.parts = Parts(c.data, public_key(c.release_key) if c.release_key else None)
+        audits.CLIENT_HEADER = c.client_header  # every caller's address, as the proxy in front saw it
         self.audit = Audit(
             c.data / "audit",
             c.node_id,
@@ -183,9 +214,14 @@ class Daemon:
             call_runs=c.call_runs,
             call_seconds=float(c.call_seconds),
             chain_tokens=c.chain_tokens,
+            warm=c.warm,
+            live=Pool(idle=float(c.live), threads=c.live_threads),
         )
         # the inference the keyed hosts answer, metered at the proxy and held to the budgets (rrotord/inference.py)
         self.runner.inference = Inference(c.data, c.inference_daily, c.inference_person_daily, c.inference_run)
+        # what the runs emit, carried to every node through the shared Redis (rrotord/relay.py)
+        self.relay = Relay(self.cache, self.runner.streams, c.node_id)
+        self.runner.streams.relay = self.relay.send
         leading = self._leading
         # the events functions run on, kept on the volume (rrotord/triggers.py); a publication applied is one
         self.triggers = Triggers(
@@ -227,6 +263,7 @@ class Daemon:
         )
         self.cluster.roled = self.link.regate.set
         handler.link = self.link
+        programs.watchers.append(handler.changed)  # the Cloud's list of the programs, after each change
         self.browser = (
             Browser(c.data, c.server, c.address, c.node_id, self._post, self._post_form)
             if c.public and c.link
@@ -271,9 +308,18 @@ class Daemon:
         """This node was the cluster's head and is no longer: its writing runs in flight fail."""
         await self.runner.stop_writing("E_HEAD_LOST", "This node stopped being the cluster's head during the run.")
 
+    async def _tell(self, message: dict[str, Any]) -> bool:
+        """A message up the link, kept until the Cloud acknowledges it; False, and nothing kept, while the link is not
+        online (the admin's `visibility` is refused then: it is kept in Glyphh)."""
+        if self.link.state != "online":
+            return False
+        await self.link.owe(lambda _: message, numbered=False, latest=True)
+        return True
+
     def _keys_changed(self, change: dict[str, Any]) -> None:
-        """The runtime keys' list changed: an audit event, and on a cluster's head a `keys` entry."""
-        self.audit.emit("keys.changed", who=SERVER, **change)
+        """The runtime keys' list, or who may sign in, changed: an audit event (`keys.changed`, or
+        `visibility.changed`), and on a cluster's head a `keys` entry, which carries both."""
+        self.audit.emit("visibility.changed" if "visibility" in change else "keys.changed", who=SERVER, **change)
         self.cluster.replication.keys_changed()
 
     def server_logs(self) -> None:
@@ -374,6 +420,8 @@ class Daemon:
             reviews=self.reviews,
             backups=self.backups,
             router=Router(self.config.server, self.link.credentials, self._post) if routes(self.config) else None,
+            tell=self._tell,
+            cache=self.cache,
         )
 
     def install_builtin(self) -> list[str]:
@@ -485,6 +533,8 @@ class Daemon:
         if self.drain is not None:
             self.drain.start()
         self.server_logs()
+        redis_stop = asyncio.Event()
+        redis = asyncio.create_task(self.redis.run(redis_stop)) if self.redis is not None else None
         for stem in self.install_builtin():
             log.info("built-in part installed", extra={"part": stem})
         for cli in await self.install_builtin_clis():
@@ -506,6 +556,7 @@ class Daemon:
             asyncio.create_task(self._usage()),
             asyncio.create_task(self.scheduler.run()),
             asyncio.create_task(self.triggers.run()),
+            asyncio.create_task(self.relay.run()),
         ]
         if self.drain is not None:
             tasks.append(asyncio.create_task(self.drain.run()))
@@ -526,6 +577,9 @@ class Daemon:
         await self.triggers.stop()
         await self.runner.shutdown()
         await api.cleanup()
+        if redis is not None:  # last: what was still answering read from it
+            redis_stop.set()
+            await redis
         if self.session is not None:
             await self.session.close()
         log.info("rrotor stopped")

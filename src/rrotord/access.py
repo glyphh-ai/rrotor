@@ -1,5 +1,7 @@
-"""Who may call a hosted rrotor, and whether it is paused: the runtime keys' SHA-256s (never the keys) and the pause
-the Cloud set when the plan's hours ran out, both kept in /data/access.json so a restart keeps them. The keys arrive
+"""Who may call a hosted rrotor, and whether it is paused: the runtime keys' SHA-256s (never the keys), the pause
+the Cloud set when the plan's hours ran out, and its visibility (who may sign in through Glyphh: `private`, the
+default, its org's members; `public`, anyone, never as its admin; docs/concepts/visibility.md), all kept in
+/data/access.json so a restart keeps them. The keys arrive
 in the machine's environment at first, then in `welcome` and as `keys` down the link whenever they change (one
 revoked is one gone from the list). Which key let each request in is counted here too, in memory, and reported up the
 link as `usage` once a minute (docs/reference/link-protocol.md). A change to the list is an audit event,
@@ -18,6 +20,8 @@ from typing import Any
 from rrotord.store import read_json, write_json
 
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
+PRIVATE, PUBLIC = "private", "public"
+VISIBILITIES = (PRIVATE, PUBLIC)
 
 
 def digest(token: str) -> str:
@@ -75,12 +79,29 @@ class Access:
         kept = [k for k in saved.get("keys", []) if isinstance(k, str) and HEX64.match(k)]
         self.keys: list[str] = kept or [k for k in keys if HEX64.match(k)]
         self.paused: dict[str, Any] | None = saved.get("paused") if isinstance(saved.get("paused"), dict) else None
+        self.visibility: str = saved["visibility"] if saved.get("visibility") in VISIBILITIES else PRIVATE
         self.usage = Usage()
         if not saved and self.keys:
             self._save()
 
     def _save(self) -> None:
-        write_json(self.path, {"keys": self.keys, "paused": self.paused}, private=True)
+        kept = {"keys": self.keys, "paused": self.paused, "visibility": self.visibility}
+        write_json(self.path, kept, private=True)
+
+    def set_visibility(self, value: str) -> bool:
+        """Who may sign in through Glyphh, as the Cloud holds it: `private` (the org's members) or `public` (anyone
+        with a Glyphh account, never the admin); anything else is left as it was. Answers whether it changed."""
+        if value not in VISIBILITIES or value == self.visibility:
+            return False
+        self.visibility = value
+        self._save()
+        if self.on_change is not None:
+            self.on_change({"visibility": value})
+        return True
+
+    @property
+    def public(self) -> bool:
+        return self.visibility == PUBLIC
 
     def set_keys(self, hashes: list[str]) -> None:
         """The whole list, as the Cloud holds it; a hash that is not one is dropped."""
@@ -110,4 +131,4 @@ class Access:
         self._save()
 
     def view(self) -> dict[str, Any]:
-        return {"keys": len(self.keys), "paused": self.paused}
+        return {"keys": len(self.keys), "paused": self.paused, "visibility": self.visibility}

@@ -56,7 +56,7 @@ from rrotord import reason as reasons
 from rrotord.errors import BadRequest, Forbidden, NotFound, RrotorError
 from rrotord.graph import DATASET, LIMIT_MAX, PROGRAM, PUBLICATION, Graph
 from rrotord.graph import TEXT_MAX as NODE_TEXT_MAX
-from rrotord.manifest import NAME, seconds_of
+from rrotord.manifest import APP_SLUG, NAME, seconds_of
 
 if TYPE_CHECKING:
     from rrotord.programs import Programs, Version
@@ -75,6 +75,10 @@ OWNED = KINDS[:3]  # a program's own stores: the owner is in the dataset's name
 DEFAULTS = {"duck": "deny", "file": "deny", "sqlite": "deny", "graph": "allow", "ada": "allow"}
 ACTIONS = ("read", "write")  # on a dataset; a program's call of another is its own action, CALL
 CALL = "call"
+USE = "use"  # a person's, a role's or a key's use of the rrotor, an app, a program or a connection
+USES = ("rrotor", "app", "program", "connection")
+CONNECTED = f"{NAME}|{APP_SLUG}"  # a connection by its name here, or a managed one by its app's slug
+SIGN_IN = ("open", "required")  # required: no visitor nobody signed in, a public app's included
 GRANTS_MAX, COLUMNS_MAX, TAGS_MAX, TEXT_MAX = 500, 500, 32, 2000
 WHEN = {  # the facts of a moment a grant's `when` may name
     "hour": "int",
@@ -209,8 +213,10 @@ def grant(given: Any, at: int) -> dict[str, Any]:
         raise refused(f"{where}.to is program:, agent:, person:, role: or key: and a name, operator or *.")
     if given.get("action") == CALL:
         return call_grant(given, where, name, to, on)
+    if given.get("action") == USE:
+        return use_grant(given, where, name, to, on)
     if given.get("action") not in ACTIONS:
-        raise refused(f"{where}.action is read, write or call.")
+        raise refused(f"{where}.action is read, write, call or use.")
     if not isinstance(on, dict) or not on or set(on) - {"dataset", "kind", "owner", "tag"}:
         raise refused(f"{where}.on names the datasets: {{dataset}}, or any of {{kind, owner, tag}}.")
     if not all(isinstance(v, str) and v for v in on.values()) or on.get("kind", KINDS[0]) not in KINDS:
@@ -249,6 +255,29 @@ def call_grant(given: dict[str, Any], where: str, name: str, to: str, on: Any) -
     return finished({"id": name, "to": to, "action": CALL, "on": dict(on)}, given, where)
 
 
+def use_grant(given: dict[str, Any], where: str, name: str, to: str, on: Any) -> dict[str, Any]:
+    """A grant of `use` (docs/concepts/access-control.md, use): `to` a person, a role, a key or *, `on` one thing it
+    may use: `{rrotor: "*"}` (the rrotor at all), `{app}`, `{program, function?}` or `{connection}`, each by its name
+    or `*` (any); no columns."""
+    if not to.startswith(("person:", "role:", "key:")) and to != "*":
+        raise refused(f"{where}.to: a use is a person's, a role's or a key's: person:, role:, key: or *.")
+    things = [k for k in USES if k in on] if isinstance(on, dict) else []
+    extra = set(on) - {*USES, "function"} if isinstance(on, dict) else set()
+    if len(things) != 1 or extra or ("function" in on and things != ["program"]):
+        raise refused(
+            f'{where}.on names one thing used: {{rrotor: "*"}}, {{app}}, {{program, function?}} or {{connection}}.'
+        )
+    named = {k: NAME if k != "connection" else CONNECTED for k in on}  # a managed connection by its app's slug too
+    if (
+        not all(isinstance(v, str) and (v == "*" or re.match(named[k], v)) for k, v in on.items())
+        or on.get("rrotor", "*") != "*"
+    ):
+        raise refused(f'{where}.on names it by its name or *; the rrotor is {{rrotor: "*"}}.')
+    if given.get("columns") is not None:
+        raise refused(f"{where}.columns are a read's: a use has none.")
+    return finished({"id": name, "to": to, "action": USE, "on": dict(on)}, given, where)
+
+
 class Policy:
     def __init__(self, store: Graph, now: Callable[[], dt.datetime] | None = None, graph: Graph | None = None) -> None:
         self.store = store  # the access plan's own
@@ -256,6 +285,7 @@ class Policy:
         self.now = now or (lambda: dt.datetime.now(dt.UTC))
         self._lock = threading.Lock()
         self._plan: dict[str, Any] | None = None
+        self._org: dict[str, Any] | None = None  # the org's roles (`org_plan`)
         self._known: dict[str, dict[str, Any]] = {}  # the entries read or written here, by name
         self._touched: dict[str, tuple[str, str]] = {}  # each entry's last access as last written: (minute, by)
         self._programs: Programs | None = None  # the programs it follows (`follow`): what their manifests say
@@ -715,6 +745,12 @@ class Policy:
         defaults = a.get("defaults") or {}
         if not isinstance(defaults, dict) or set(defaults) - set(KINDS) or set(defaults.values()) - {"allow", "deny"}:
             raise refused(f"defaults says allow or deny for a kind: {', '.join(KINDS)}.")
+        uses = a.get("uses") or {}
+        if not isinstance(uses, dict) or set(uses) - set(USES) or set(uses.values()) - {"allow", "deny"}:
+            raise refused(f"uses says allow or deny for what no grant of use names: {', '.join(USES)}.")
+        sign_in = a.get("sign_in", held.get("sign_in", "open"))
+        if sign_in not in SIGN_IN:
+            raise refused("sign_in is open or required.")
         plan = {
             "version": held["version"] + 1,
             "defaults": {**held["defaults"], **defaults},
@@ -722,6 +758,10 @@ class Policy:
             "at": self._stamp(),
             "by": by,
         }
+        if uses or held.get("uses"):
+            plan["uses"] = {**(held.get("uses") or {}), **uses}
+        if sign_in != "open" or "sign_in" in held:
+            plan["sign_in"] = sign_in
         with self._lock:
             keys = ("current", f"v{plan['version']}")
             nodes = [{"type": PLAN, "key": key, "title": f"access plan {key}", "props": plan} for key in keys]
@@ -826,5 +866,90 @@ class Policy:
         raise Forbidden(
             f"{who.id} may not call {program}.{function}: {why}. A call is granted by the access plan.",
             code="E_CALL_DENIED",
+            decision=decided,
+        )
+
+    def org_plan(self) -> dict[str, Any]:
+        """The org's roles as Glyphh sends them down the link (`roles`; docs/concepts/access-control.md, use): its
+        `sign_in`, its `uses` and its grants of use, held beside this rrotor's own plan and read with it."""
+        with self._lock:
+            if self._org is None:
+                try:
+                    self._org = self.store.node(PLAN, "org")["props"]
+                except NotFound:
+                    self._org = {"sign_in": "open", "uses": {}, "grants": []}
+            return self._org
+
+    def set_org_plan(self, said: dict[str, Any]) -> dict[str, Any]:
+        """The org's roles, whole, as Glyphh last said them; a grant here is one of use and nothing else."""
+        given = said.get("grants") or []
+        if not isinstance(given, list) or len(given) > GRANTS_MAX:
+            raise refused(f"grants is a list of at most {GRANTS_MAX} grants.")
+        grants = [grant(g, at) for at, g in enumerate(given)]
+        if any(g["action"] != USE for g in grants):
+            raise refused("The org's roles grant use and nothing else.")
+        uses = said.get("uses") or {}
+        if not isinstance(uses, dict) or set(uses) - set(USES) or set(uses.values()) - {"allow", "deny"}:
+            raise refused(f"uses says allow or deny for what no grant of use names: {', '.join(USES)}.")
+        sign_in = said.get("sign_in") or "open"
+        if sign_in not in SIGN_IN:
+            raise refused("sign_in is open or required.")
+        plan = {"sign_in": sign_in, "uses": dict(uses), "grants": grants, "at": self._stamp()}
+        with self._lock:
+            self.store.upsert(
+                [{"type": PLAN, "key": "org", "title": "the org's roles", "props": plan}], source="rrotor"
+            )
+            self._org = plan
+        return plan
+
+    def sign_in_required(self) -> bool:
+        """Whether the org requires a sign-in for everything here: no visitor nobody signed in, a public app's too."""
+        return "required" in (self.plan().get("sign_in"), self.org_plan().get("sign_in"))
+
+    def closed(self, what: str) -> bool:
+        """Whether what no grant of use names is closed: by this rrotor's plan or by the org's roles."""
+        return "deny" in ((self.plan().get("uses") or {}).get(what), self.org_plan()["uses"].get(what))
+
+    def decide_use(
+        self, who: Principal, what: str, name: str = "*", function: str | None = None, at: dt.datetime | None = None
+    ) -> dict[str, Any]:
+        """Whether `who` (a person, a key) may use the rrotor, the app, the program (its `function`) or the
+        connection `name`: the first grant of use that names them and it, whose `when` is proved, decides; with
+        none, the plan's `uses` for that kind (allow, the default: nothing is closed until the org closes it)."""
+        at = at or self.now()
+        stamp = at.astimezone(dt.UTC).isoformat(timespec="seconds")
+        thing = f"{what}:{name}" + (f".{function}" if function else "")
+        said = {"principal": who.id, "action": USE, "dataset": None, "used": thing, "at": stamp}
+        missed: dict[str, Any] | None = None
+        for one in [*self.plan()["grants"], *self.org_plan()["grants"]]:
+            on = one["on"]
+            if one["action"] != USE or what not in on or not who.named(one["to"]):
+                continue
+            if on[what] not in ("*", name) or on.get("function", function) != function:
+                continue
+            verdict = "proved"
+            if "when" in one:
+                verdict = reasons.check(WHEN, [], moment(at, who.clearance, 0.0), one["when"])["verdict"]
+            if verdict == "proved":
+                return {**said, "allowed": True, "rule": one["id"], "verdict": verdict, "columns": None}
+            missed = {"rule": one["id"], "verdict": verdict}
+        if missed is None and not self.closed(what):
+            return {**said, "allowed": True, "rule": f"default:{what}", "verdict": None, "columns": None}
+        return {**said, "allowed": False, **(missed or {"rule": "default-deny", "verdict": None}), "columns": None}
+
+    def require_use(self, who: Principal, what: str, name: str = "*", function: str | None = None) -> dict[str, Any]:
+        """The decision that lets `who` use it; refused, 403 `E_USE_DENIED` with the rule that decided."""
+        decided = self.decide_use(who, what, name, function)
+        if decided["allowed"]:
+            return decided
+        why = (
+            "no grant of use names it"
+            if decided["rule"] == "default-deny"
+            else f"the grant {decided['rule']} does not hold now"
+        )
+        shown = "this rrotor" if what == "rrotor" else f"the {what} {name}"
+        raise Forbidden(
+            f"{who.id} may not use {shown}: {why}. Who may use what is the org's access plan.",
+            code="E_USE_DENIED",
             decision=decided,
         )

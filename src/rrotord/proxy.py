@@ -253,6 +253,7 @@ class EgressProxy:
     ) -> None:
         self.root, self.resolver, self.connector, self.secure = root, resolver, connector, secure
         self.servers: dict[str, asyncio.Server] = {}
+        self.gates: dict[str, Gate] = {}
 
     async def open(
         self, run_id: str, hosts: frozenset[str], record: Record, keyed: Keyed | None = None, meter: Meter | None = None
@@ -264,11 +265,22 @@ class EgressProxy:
         path.unlink(missing_ok=True)
         gate = Gate(hosts, record, self.resolver, self.connector, keyed, self.secure, meter)
         self.servers[run_id] = await asyncio.start_unix_server(gate.handle, path=str(path))
+        self.gates[run_id] = gate
         path.chmod(0o600)
         return path
 
+    def adopt(self, slot: str, run_id: str, record: Record) -> None:
+        """A worker started ahead's proxy (rrotord/runner/warm.py), the run's from now on: what it said before kept in
+        its slot's record, what it says next in the run's. The socket is renamed, never moved: the sandbox's bind
+        holds the same socket."""
+        self.servers[run_id] = self.servers.pop(slot)
+        self.gates[run_id] = gate = self.gates.pop(slot)
+        gate.record = record
+        (self.root / f"{slot}.sock").rename(self.root / f"{run_id}.sock")
+
     async def close(self, run_id: str) -> None:
         server = self.servers.pop(run_id, None)
+        self.gates.pop(run_id, None)
         if server is not None:
             server.close()
             with contextlib.suppress(Exception):

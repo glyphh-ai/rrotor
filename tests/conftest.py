@@ -13,6 +13,13 @@ import pytest
 from tests.fakes import GitRepo
 
 
+@pytest.fixture(autouse=True)
+def no_bundled_redis(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A daemon in the tests starts no redis-server, whether this machine has one or not: the cache is in memory
+    (tests/daemon/test_cache.py drives Redis itself)."""
+    monkeypatch.setattr("rrotord.daemon.redis_binary", lambda: None)
+
+
 @pytest.fixture
 def short_dir() -> Iterator[Path]:
     """A folder with a short path: a unix socket's path must fit in 104 bytes on macOS."""

@@ -35,7 +35,7 @@ class Handler(Protocol):
     async def on_continue(self, message: p.Continue) -> None: ...
     async def on_cancel(self, message: p.Cancel) -> None: ...
     async def on_deploy(self, message: p.Deploy) -> None: ...
-    async def on_access(self, message: p.Keys | p.Pause | p.Resume) -> None: ...
+    async def on_access(self, message: p.Keys | p.Pause | p.Resume | p.Visibility | p.Roles) -> None: ...
     async def on_app(self, message: p.App) -> None: ...
 
 
@@ -92,9 +92,10 @@ class LinkClient:
         drops whatever was kept). A link that is off has none either."""
         return self.enabled and self.credentials.token is not None
 
-    async def owe(self, make: Callable[[int], dict[str, Any]], numbered: bool = True) -> None:
-        """Keep a message until the Cloud acknowledges it, and send it now if the link is up."""
-        message = self.outbox.add(make, numbered)
+    async def owe(self, make: Callable[[int], dict[str, Any]], numbered: bool = True, latest: bool = False) -> None:
+        """Keep a message until the Cloud acknowledges it, and send it now if the link is up; a `latest` one replaces
+        any of its type still owed."""
+        message = self.outbox.add(make, numbered, latest)
         await self._send(message)
 
     async def _send(self, message: dict[str, Any]) -> bool:
@@ -269,7 +270,7 @@ class LinkClient:
             self._spawn(self.handler.on_cancel(message))
         elif isinstance(message, p.Deploy):
             self._spawn(self.handler.on_deploy(message))
-        elif isinstance(message, p.Keys | p.Pause | p.Resume):
+        elif isinstance(message, p.Keys | p.Pause | p.Resume | p.Visibility | p.Roles):
             self._spawn(self.handler.on_access(message))
         elif isinstance(message, p.App):
             self._spawn(self.handler.on_app(message))

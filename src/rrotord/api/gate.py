@@ -5,12 +5,13 @@ rebinding), an Origin other than its own is refused (no web page may call it), a
 its SHA-256, in constant time.
 
 Hosted: anyone with a runtime key, or signed in to Glyphh for this runtime (a connector's token the Cloud vouches
-for, rrotord/introspect.py), at this machine's own address, `<machine>.<domain>`. A request for another machine's
-address is answered with `fly-replay: instance=<machine>`, and Fly's proxy carries it there (the doorman machine
-answers every request this way); any other Host is 421. A refusal names where to sign in (`WWW-Authenticate`, RFC
-9728), and the resource metadata it points at is open. A paused rrotor (the plan's hours spent) answers 402 to
-everything but its health. Each request served with a runtime key is counted for that key (access.Usage); a Glyphh
-sign-in is no key and is not counted.
+for, rrotord/introspect.py), at this machine's own address, `<machine>.<domain>`; a sign-in of someone outside the
+rrotor's org only while it is public, and never as its admin (docs/concepts/visibility.md). A request for another
+machine's address is answered with `fly-replay: instance=<machine>`, and Fly's proxy carries it there (the doorman
+machine answers every request this way); any other Host is 421. A refusal names where to sign in
+(`WWW-Authenticate`, RFC 9728), and the resource metadata it points at is open. A paused rrotor (the plan's hours
+spent) answers 402 to everything but its health. Each request served with a runtime key is counted for that key
+(access.Usage); a Glyphh sign-in is no key and is not counted.
 
 Self-hosted: the hosted gate at the one exact host it was given (RROTOR_PUBLIC_HOST), never paused (its owner's
 machine has no hosted hours). Nothing is replayed, except by a rrotor Glyphh hosts in its one Fly app
@@ -30,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -45,10 +47,13 @@ from rrotord.audit import WHO, Who, client_of
 from rrotord.browser import Browser
 from rrotord.config import Config
 from rrotord.errors import Forbidden, RrotorError, Unauthorized
-from rrotord.introspect import NOBODY, Introspector
+from rrotord.introspect import NOBODY, Identity, Introspector
 from rrotord.licence import HOW
 from rrotord.passes import Passes
+from rrotord.passes import under as under_pass
 from rrotord.route import Router, under
+
+log = logging.getLogger("rrotor.gate")
 
 OPEN = frozenset({"/healthz", "/readyz"})
 METADATA = "/.well-known/oauth-protected-resource"
@@ -111,17 +116,28 @@ def replay(machine: str, cache: str | None = None) -> web.Response:
     return web.Response(status=200, headers=headers)
 
 
+def moved(request: web.Request, host: str) -> web.Response:
+    """A permanent redirect to the same path and query at the host a renamed rrotor is at now (308: the method and
+    body are kept). Never cached by Fly's proxy: the old host's own answer may change when its days are over."""
+    return web.Response(status=308, headers={"Location": f"https://{host}{request.path_qs}"})
+
+
 async def route_self(request: web.Request, config: Config, router: Router | None) -> web.Response | None:
-    """A self-hosted rrotor: nothing for its own host; for another host under its domain, on Fly, a replay to the
-    machine the Cloud names for it (once: never a request Fly replayed already); 421 for anything else."""
+    """A self-hosted rrotor: nothing for its own host; for another host under its domain, on Fly, a redirect to where
+    the Cloud says a renamed rrotor is now, else a replay to the machine the Cloud names for it (once: never a request
+    Fly replayed already); 421 for anything else."""
     name = request.host.rsplit(":", 1)[0].lower().rstrip(".")
     if name == config.public_host:
         return None
-    host = under(name, config.public_domain) if router is not None and REPLAYED not in request.headers else None
-    machine = await router.machine(host) if router is not None and host is not None else None
-    if machine is None or machine == config.machine_id:
-        raise misdirected(request.host)
-    return replay(machine, host)
+    host = under(name, config.public_domain) if router is not None else None
+    if router is not None and host is not None:
+        now = await router.moved(host)
+        if now is not None:
+            return moved(request, now)
+        machine = await router.machine(host) if REPLAYED not in request.headers else None
+        if machine is not None and machine != config.machine_id:
+            return replay(machine, host)
+    raise misdirected(request.host)
 
 
 def public_url(request: web.Request, exact: str | None = None) -> str:
@@ -179,6 +195,13 @@ def paged(request: web.Request, root: Callable[[], str | None]) -> bool:
     if name is None or not name.startswith("app:"):
         return False
     return not name.startswith("app:root") or root() is not None
+
+
+def preflight(request: web.Request) -> bool:
+    """A browser's ask before a page's call under its pass: it carries no pass worth checking and no credential, and
+    answers only what is allowed (rrotord/api/routes.py, `app_preflight`), so it is let through. Refused, the page's
+    call would fail with no answer it can read, never learning that its pass ran out (and asking again and again)."""
+    return request.method == "OPTIONS" and under_pass(request)
 
 
 def browsing(request: web.Request, root: Callable[[], str | None]) -> bool:
@@ -252,7 +275,7 @@ def gate(
 
     @web.middleware
     async def local(request: web.Request, handler: Handler) -> web.StreamResponse:
-        if request.path in OPEN:
+        if request.path in OPEN or preflight(request):
             return await handler(request)
         if request.host not in hosts:
             raise Forbidden("This API answers only on its loopback address.", code="E_HOST")
@@ -282,15 +305,28 @@ def gate(
         admit(request, {"type": "local"})
         return await handler(request)
 
+    def invited(who: Identity) -> bool:
+        """A sign-in this rrotor takes: one of its org's, or anyone while it is public (docs/concepts/visibility.md).
+        The Cloud refuses an outsider of a private rrotor itself; this holds to the visibility kept here too."""
+        return not who.outsider or access.public
+
+    def refused(request: web.Request, who: Identity, how: str) -> None:
+        """A Glyphh sign-in this rrotor turns away, logged with why (never the token): the Cloud's inactive answer
+        and its reason, or an outsider of the org while this rrotor holds private."""
+        why = (who.why or "inactive") if not who.active else f"outsider of the org while {access.visibility}"
+        log.info("sign-in refused", extra={"reason": why, "sub": who.sub, "how": how, "path": request.path})
+
     async def session_actor(request: web.Request) -> dict[str, Any] | None:
-        """The browser's session, introspected: the sign-in's actor, or None (no session, or not live)."""
+        """The browser's session, introspected: the sign-in's actor, or None (no session, not live, or an outsider of
+        a private rrotor)."""
         if browser is None or introspect is None or not licensed():
             return None
         session = await browser.session(request)
         if session is None:
             return None
         who = await introspect.who(session.access_token)
-        if not who.active:
+        if not (who.active and invited(who)):
+            refused(request, who, "browser")
             browser.drop(session.id)
             return None
         browser.remember(session, who.sub)
@@ -304,7 +340,7 @@ def gate(
 
     @web.middleware
     async def hosted(request: web.Request, handler: Handler) -> web.StreamResponse:
-        if request.path in OPEN:
+        if request.path in OPEN or preflight(request):
             return await handler(request)
         elsewhere = (
             await route_self(request, config, router)
@@ -350,7 +386,9 @@ def gate(
                 code="E_LICENSE_REQUIRED",
             )
         who = await introspect.who(token) if signs_in and introspect is not None else NOBODY
-        if key is None and person is None and not who.active:
+        if key is None and person is None and not (who.active and invited(who)):
+            if signs_in:
+                refused(request, who, "bearer")
             raise challenge(request, True, config.public_host)
         admit(request, {"type": "key", "key_sha256": key} if key is not None else person or who.actor())
         if access.paused is not None and config.mode == "hosted":

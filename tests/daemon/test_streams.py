@@ -20,7 +20,7 @@ def given(event: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def test_an_event_is_checked_numbered_and_kept_for_its_program():
-    hub = Streams()
+    hub = Streams(clock=lambda: 0.0)  # a clock that stands still: ids count from 1
     one = hub.emit("nous", "r1", " mood ", {"state": "curious"})
     hub.emit("other", "r2", "x", None)
     assert (one["id"], one["topic"], one["program"], one["run_id"], one["data"]) == (
@@ -52,7 +52,7 @@ def test_a_bad_event_is_refused(topic, data, why):
 
 
 async def test_a_follower_gets_the_kept_events_then_the_new_ones_of_its_programs_alone():
-    hub = Streams()
+    hub = Streams(clock=lambda: 0.0)  # a clock that stands still: ids count from 1
     hub.emit("nous", "r1", "a", 1)
     hub.emit("nous", "r1", "b", 2)
     seen: list[int] = []
@@ -74,7 +74,7 @@ async def test_a_follower_gets_the_kept_events_then_the_new_ones_of_its_programs
 
 
 async def test_an_event_already_given_from_the_kept_ones_is_not_given_twice():
-    hub = Streams()
+    hub = Streams(clock=lambda: 0.0)  # a clock that stands still: ids count from 1
     hub.emit("nous", "r1", "a", 1)
     follower = hub.follow(["nous"])
     first = given(await anext(follower))
@@ -86,7 +86,7 @@ async def test_an_event_already_given_from_the_kept_ones_is_not_given_twice():
 
 
 async def test_a_quiet_stream_is_pinged():
-    hub = Streams()
+    hub = Streams(clock=lambda: 0.0)  # a clock that stands still: ids count from 1
     async with contextlib.aclosing(hub.follow(["nous"], ping=0.01)) as events:
         assert await anext(events) is None
         hub.emit("nous", "r1", "t", 1)
@@ -95,7 +95,7 @@ async def test_a_quiet_stream_is_pinged():
 
 async def test_a_follower_that_falls_behind_is_dropped(monkeypatch):
     monkeypatch.setattr(streams, "QUEUE", 2)
-    hub = Streams()
+    hub = Streams(clock=lambda: 0.0)  # a clock that stands still: ids count from 1
     follower = hub.follow(["nous"])
 
     async def first() -> dict[str, Any]:
