@@ -14,6 +14,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from rrotord.api import welcome
 from rrotord.api.app import make
+from rrotord.api.pages import inlined
 from rrotord.catalogue import Catalogue
 from tests.daemon.api.conftest import PORT, Api, services
 from tests.daemon.api.test_apps import PAGE, Hosted, catalogue, open_self_hosted, publish_as_person, text_of
@@ -37,8 +38,8 @@ def test_the_page_carries_rrotors_logo_and_glyphhs_as_they_are():
     for name in ("rrotor-logo.svg", "rrotor-mark.svg"):
         assert (FOLDER / name).read_bytes() == (DOCS / name).read_bytes(), name
     page, policy = welcome.template()
-    assert welcome.inlined("glyphh-logo.png", "image/png") in page  # glyphh.ai/glyphh-logo-text-white.png
-    assert welcome.inlined("rrotor-logo.svg", "image/svg+xml") in page
+    assert inlined("glyphh-logo.png", "image/png") in page  # glyphh.ai/glyphh-logo-text-white.png
+    assert inlined("rrotor-logo.svg", "image/svg+xml") in page
     assert not any(f"__{word}__" in page for word in ("LOGO", "MARK", "GLYPHH", "SCRIPT")) and "__MCP__" in page
     script = (FOLDER / "copy.js").read_text()
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()

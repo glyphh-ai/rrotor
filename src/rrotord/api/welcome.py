@@ -18,12 +18,8 @@ from importlib import resources
 from aiohttp import web
 
 from rrotord.api.gate import public_url
+from rrotord.api.pages import inlined
 from rrotord.config import Config
-
-
-def inlined(name: str, kind: str) -> str:
-    data = (resources.files("rrotord.api") / "welcome" / name).read_bytes()
-    return f"data:{kind};base64,{base64.b64encode(data).decode()}"
 
 
 @lru_cache

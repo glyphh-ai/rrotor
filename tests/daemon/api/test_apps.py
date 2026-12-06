@@ -667,8 +667,6 @@ def test_what_is_served_and_what_is_not(tmp_path):
         "image/x-icon",
     )
     assert apps.content_type("x.md") == "text/markdown" and apps.content_type("noext") == "application/octet-stream"
-    err = apps.AppError("x", code="E_OTHER", status=400)
-    assert "Not served" in apps.refused_page(err, signed_in=False)
 
 
 async def test_a_follower_sends_a_publish_to_its_head(local: Api, monkeypatch):

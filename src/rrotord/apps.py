@@ -215,11 +215,6 @@ DEFAULT_EXPR = re.compile(r"^export\s+default\s+", re.M)
 EXPORT_DECL = re.compile(r"^export\s+(?=(?:const|let|var|function|async|class|type|interface|enum|declare)\b)", re.M)
 EXPORT_LIST = re.compile(r"^export\s*\{[^}]*\}\s*(?:from\s*['\"][^'\"]*['\"])?\s*;?[ \t]*$", re.M)
 SCRIPT_END = re.compile(r"</(?=script)", re.I)
-REFUSED = (
-    HEAD + "<style>body{{max-width:40rem;margin:4rem auto;padding:0 1rem;font-family:system-ui,sans-serif;"
-    "color:#1a1a1a}}</style></head><body><h1>{title}</h1><p>{message}</p>{action}</body></html>"
-)
-SIGN_OUT = '<form method="post" action="/auth/logout"><button type="submit">Sign out</button></form>'
 
 
 class AppError(RrotorError):
@@ -424,19 +419,6 @@ def shell(title: str, relative: str, data: bytes) -> tuple[bytes, str] | None:
             presets = "jsx,tsx" if suffix == ".tsx" else "jsx"
             page = REACT_SHELL.format(title=title, imports=IMPORT_MAP, presets=presets, body=script_text(mounted(text)))
     return page.encode(), "text/html"
-
-
-def refused_page(err: RrotorError, signed_in: bool) -> str:
-    titles = {
-        "E_APP_FORBIDDEN": "This app is not yours to open",
-        "E_APP_MISSING": "No such app",
-        "E_APP_UNREVIEWED": "Not reviewed yet",
-    }
-    return REFUSED.format(
-        title=html.escape(titles.get(err.code, "Not served")),
-        message=html.escape(err.message),
-        action=SIGN_OUT if signed_in else "",
-    )
 
 
 class Apps:

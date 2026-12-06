@@ -10,6 +10,22 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-05
+
+### Added
+
+- Error pages. A browser (a GET or HEAD that accepts `text/html`) is shown every refusal and failure, on any path,
+  as a page in the welcome page's look instead of JSON: the status, its name and code, what happened in words, the
+  refusal's message, Try again and Home (Sign out when someone signed in was refused an app). It keeps the status,
+  `Retry-After` (refreshing itself after it) and the code in `X-Error`; every other caller keeps the JSON
+  ([apps](docs/concepts/apps.md#error-pages)).
+
+### Changed
+
+- A public app's visitor is counted against `RROTOR_PUBLIC_CALLS_PER_MINUTE` only for calls that run: the door, the
+  page and its files, published state, the stream and answers from the cache are reads and no longer count, so
+  opening a page a few times no longer answers 429 `E_RATE`.
+
 ## [1.4.0] - 2026-12-05
 
 The app server ([docs/specs/app-server.md](docs/specs/app-server.md)): reads are served, writes are run.
