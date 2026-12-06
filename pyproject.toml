@@ -17,6 +17,7 @@ dependencies = [
     "z3-solver>=4.13",
     "glyphh-kernel",
     "duckdb==2.0.1",
+    "redis>=5.2",
 ]
 
 [project.scripts]
@@ -32,6 +33,7 @@ dev = [
     "types-jsonschema>=4.23",
     "numpy>=1.24",
     "glyphh==5.0.0",
+    "fakeredis>=2.26",
 ]
 
 [build-system]

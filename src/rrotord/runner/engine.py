@@ -92,6 +92,7 @@ from rrotord.runner.record import WAITING, Records, Run, new_id, now, owner_of
 from rrotord.runner.worker import Worker
 from rrotord.sandbox import bwrap
 from rrotord.sandbox.probe import Layers
+from rrotord.state import States
 from rrotord.streams import Streams
 from rrotord.vault import Vault
 
@@ -121,7 +122,7 @@ LOOPBACK = "localhost,127.0.0.1,::1"  # never through the proxy: a CLI's own lis
 STAND_IN = "rrotor-proxied-key"  # what a CLI's key variable holds: the proxy sets the real key (manifest Key)
 CONCURRENT = 64  # the runs whose workers go at once, on this node; one more is refused E_BUSY
 # what a run may send of each kind over its channel, and in all bytes; past it, what it sends is dropped, noted once
-NOTES_MAX = {"log": 2000, "emit": 1000, "checkpoint": 1000}
+NOTES_MAX = {"log": 2000, "emit": 1000, "checkpoint": 1000, "publish": 1000}
 NOTES_BYTES = 8 * 1024 * 1024
 # the tools a program's agent may be let use when the program says `approve` (ACP's tool kinds): reading and
 # searching what is in its sandbox; editing, running a command, fetching and the rest are declined
@@ -234,6 +235,7 @@ class Runner:
         self.parts, self.audit, self.telemetry = parts, audit, telemetry
         self.notify = notify
         self.streams = Streams()  # what runs emit (ctx.emit), for the pages following them (rrotord/streams.py)
+        self.states = States(records.root.parent)  # what runs publish (ctx.publish), read with no run (state.py)
         self.workers: dict[str, Worker] = {}
         self.current: dict[str, Run] = {}  # each run with a worker, as the runner holds it now (a continue reloads it)
         self.stopping: dict[str, dict[str, Any]] = {}  # runs stopped from outside, with the Result they end with
@@ -1501,8 +1503,18 @@ class Runner:
             state.checkpoints[str(message.get("key"))] = message.get("value")
             run.state = state.to_json()
             self.records.save(run)
-        elif message.get("op") == "emit" and run.trial:
-            self.records.log(run.id, {"message": "A test of a version emits nothing.", "detail": {}})
+        elif message.get("op") in ("emit", "publish") and run.trial:
+            self.records.log(run.id, {"message": "A test of a version emits and publishes nothing.", "detail": {}})
+        elif message.get("op") == "publish":  # for the pages reading it with no run (rrotord/state.py)
+            hidden = self.hidden.get(run.id)
+            data = masked(message.get("data"), hidden) if hidden else message.get("data")
+            try:
+                published = self.states.put(run.program, message.get("key"), data, message.get("seconds"))
+                self.streams.emit(run.program, run.id, "state", {"key": message.get("key"), "etag": published.etag})
+            except RrotorError as err:
+                self.records.log(run.id, {"message": f"A state was not published: {err.message}", "detail": {}})
+            else:
+                self.records.log(run.id, {"message": f"published {message.get('key')}", "detail": {}})
         elif message.get("op") == "emit":  # for the pages following the program, its secrets masked (streams.py)
             hidden = self.hidden.get(run.id)
             data = masked(message.get("data"), hidden) if hidden else message.get("data")

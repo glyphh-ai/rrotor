@@ -72,7 +72,9 @@ async def test_a_test_of_a_version_is_held_tight(env):
     assert said["graph"] == said["duck"] == said["call"] == "E_TRIAL"
     assert isinstance(said["read"], int) and said["secret"] != "the-real-key-value"  # it reads; no secret reaches it
     assert env.runner.streams.recent(["tried"]) == []  # nothing emitted
-    assert "A test of a version emits nothing." in [line.get("message") for line in env.records.lines(run.id)]
+    assert "A test of a version emits and publishes nothing." in [
+        line.get("message") for line in env.records.lines(run.id)
+    ]
     assert kinds(env.runner) == ["run.end", "run.test"]
     with pytest.raises(Forbidden) as refused:
         await env.runner.call(program="tried", function="start", inputs={}, trial=True, folders=[{"path": "/x"}])

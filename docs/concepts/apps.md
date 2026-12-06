@@ -157,6 +157,19 @@ comment every 15 seconds of quiet. In a page: `new EventSource("events")`. Event
 the run: what should last, a program writes to the graph or its database. A page that falls 500 events behind is
 dropped and reconnects.
 
+## Reads that cost no run
+
+Every call is a run, a sandboxed process of its own; a page many people open must not start one each time it reads.
+Two ways ([the app server](../specs/app-server.md)):
+
+- **Published state.** A run publishes a JSON document with `ctx.publish(key, data, seconds=None)` (1 MB at most);
+  the page reads `GET ./state/<key>` (or `./state/<program>/<key>` for a program `app.streams` names) with no run at
+  all, an `ETag` (304 to `If-None-Match`), and for a public app `Cache-Control: public, max-age=<seconds or 5>` so a
+  CDN can hold it. Publishing emits `state` with its key on the program's stream, so a page that follows events reads
+  again only when it changed. Kept under `/data/state/<program>/` until published again or the program is removed.
+- **Cached functions.** A function whose manifest says `cache` ([manifest](../reference/manifest.md)) is run once
+  for everyone within its `seconds`, and the rest are answered from the cache (Redis, bundled in the image).
+
 ## Libraries and packages
 
 A page loads scripts and styles from rrotor's CDNs (above) and from the https origins `app.libraries` names, which

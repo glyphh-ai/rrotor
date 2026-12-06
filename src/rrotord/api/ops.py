@@ -355,6 +355,7 @@ async def removal(s: Services, name: str, purge: bool = False) -> dict[str, Any]
     if guard is not None:  # its DuckDB database, and its own datasets' entries in the data catalog
         duck = guard.ducks.drop(name) if guard.ducks is not None else 0
         datasets = guard.access.forget_owned(name)
+    s.runner.states.forget(name)  # what it published (ctx.publish)
     gone = s.programs.drop(name)
     return {
         "program": name,

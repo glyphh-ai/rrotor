@@ -30,6 +30,7 @@ from rrotord.api import visibility as visible
 from rrotord.api.gate import METADATA, SCOPE, public_url, viewer_roles
 from rrotord.audit import Audit, client_of, current
 from rrotord.browser import Browser
+from rrotord.cache import Cache
 from rrotord.catalogue import Catalogue
 from rrotord.cluster.node import Cluster
 from rrotord.config import Config
@@ -45,8 +46,11 @@ from rrotord.programs import Programs, Version
 from rrotord.reviews import Reviews
 from rrotord.route import Router
 from rrotord.runner.engine import Runner
+from rrotord.runner.record import owner_of
 from rrotord.sandbox.probe import Layers
 from rrotord.scheduler import Scheduler
+from rrotord.served import Served
+from rrotord.served import key as served_key
 
 BODY_MAX = 96 * 1024 * 1024  # a bundle in base64, with room
 # Ada's API (docs/concepts/ada.md): every answer says the contract it keeps and the Ada version here
@@ -105,6 +109,7 @@ class Services:
     passes: Passes | None = None  # what lets an app's page, and it alone, reach its app (rrotord/passes.py)
     router: Router | None = None  # hosted by Glyphh on Fly: another rrotor's host replayed (rrotord/route.py)
     tell: Tell | None = None  # what goes up the link while it is online (the admin's `visibility`); False: it is not
+    cache: Cache | None = None  # what reads are served from (rrotord/cache.py); none: a memory cache of its own
 
 
 async def body(request: web.Request) -> dict[str, Any]:
@@ -511,6 +516,8 @@ def setup(app: web.Application, s: Services) -> None:
 
     limiter = apps.Limiter(s.config.public_calls)
     running = apps.Running(s.config.public_at_once)  # the visitors' calls running now
+    cache = s.cache if s.cache is not None else Cache(s.config.runtime_id or s.config.node_id)
+    kept = Served(cache)  # the answers of functions that say `cache`, served again (rrotord/served.py)
     following: dict[str, int] = {}  # the streams a visitor's address holds open
 
     def visiting(request: web.Request) -> bool:
@@ -607,10 +614,40 @@ def setup(app: web.Application, s: Services) -> None:
         apps.Apps.check_call(version, function, public)
         inputs = apps.Apps.inputs_of(await request.read())
         data = {"program": name, "function": function, "inputs": inputs, "version": version.version}
-        if not public:
-            return web.json_response(await ops.call(s, data, caller="app", origin="app"))
-        with running.one(client_of(request) or "unknown"):
-            return web.json_response(await ops.call(s, data, caller="app", origin="app"))
+
+        async def run() -> dict[str, Any]:
+            if not public:
+                return await ops.call(s, data, caller="app", origin="app")
+            with running.one(client_of(request) or "unknown"):
+                return await ops.call(s, data, caller="app", origin="app")
+
+        found = version.manifest.functions.get(function)
+        policy = found.cache if found is not None else None
+        if policy is None:
+            return web.json_response(await run())
+        viewer = "public" if public else owner_of(current().actor)
+        at = served_key(cache, name, version.version, function, viewer, inputs, policy)
+        wait = min(30.0, float(version.manifest.limits.seconds))
+        answer, state, age = await kept.answer(at, policy, run, wait)
+        return web.json_response(answer, headers={"Rrotor-Cache": state, "Age": str(int(age))})
+
+    async def app_state(request: web.Request) -> web.Response:
+        """A document the app's program, or one its `streams` names, published (ctx.publish): with no run, an ETag,
+        and for a public app a time a CDN may hold it (rrotord/state.py)."""
+        public = visiting(request)
+        version = served().serving(app_of(request), viewer_roles(current().actor), passed(request), public)
+        program = request.match_info.get("program") or version.program
+        published = (
+            s.runner.states.get(program, request.match_info["key"]) if program in apps.Apps.followed(version) else None
+        )
+        if published is None:
+            raise RrotorError("Nothing is published under that key.", code="E_STATE_MISSING", status=404)
+        seconds = published.seconds if published.seconds is not None else 5
+        cache = f"public, max-age={seconds}, stale-while-revalidate=60" if public else "private, no-cache"
+        headers = {"ETag": published.etag, "Cache-Control": cache, "X-Content-Type-Options": "nosniff"}
+        if published.etag in request.headers.get("If-None-Match", ""):
+            return web.Response(status=304, headers=headers)
+        return web.Response(body=published.body, content_type="application/json", headers=headers)
 
     async def app_events(request: web.Request) -> web.StreamResponse:
         """What the app's program and the programs its `streams` names emit, as server-sent events: the last ones
@@ -769,6 +806,8 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_post(under + "/call/{function}", app_call, name="app:call")
     app.router.add_post(under + "/runs/{run_id}/continue", app_continue, name="app:answer")
     app.router.add_get(under + "/events", app_events, name="app:events")
+    app.router.add_get(under + "/state/{key}", app_state, name="app:state")
+    app.router.add_get(under + "/state/{program}/{key}", app_state, name="app:state-of")
     app.router.add_route("OPTIONS", under + "/{path:.*}", app_preflight, name="app:preflight")
     app.router.add_get(under + "/", app_page, name="app:page")
     app.router.add_get(under + "/{path:.+}", app_page, name="app:file")
@@ -803,6 +842,8 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_post("/@{token}/call/{function}", app_call, name="app:root-call")
     app.router.add_post("/@{token}/runs/{run_id}/continue", app_continue, name="app:root-answer")
     app.router.add_get("/@{token}/events", app_events, name="app:root-events")
+    app.router.add_get("/@{token}/state/{key}", app_state, name="app:root-state")
+    app.router.add_get("/@{token}/state/{program}/{key}", app_state, name="app:root-state-of")
     app.router.add_route("OPTIONS", "/@{token}/{path:.*}", app_preflight, name="app:root-preflight")
     app.router.add_get("/@{token}/", app_page, name="app:root-page")
     app.router.add_get("/@{token}/{path:.+}", app_page, name="app:root-file")

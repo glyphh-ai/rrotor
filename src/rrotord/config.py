@@ -102,6 +102,12 @@ class Config:
     # RROTOR_PUBLIC_CALLS_AT_ONCE: the public apps' calls that run at once, every visitor together (rrotord/apps.py
     # Running); one past it is refused 503 E_BUSY, so a burst of visitors never runs the machine out of memory
     public_at_once: int = 6
+    # RROTOR_REDIS (docs/specs/app-server.md, 2): `bundled` (the image's redis-server, started and supervised by
+    # rrotord on a unix socket), `off` (the cache in memory, on this node only) or a redis:// or unix:// URL several
+    # machines share; RROTOR_REDIS_URL names the URL too, and wins
+    redis: str = "bundled"
+    # RROTOR_REDIS_MAXMEMORY: what the bundled Redis may hold before it drops what was used least
+    redis_maxmemory: str = "64mb"
     # RROTOR_ADMIN_KEYS_SHA256: the runtime keys that are the admin's; none: every runtime key is (as before reviews)
     admin_keys_sha256: tuple[str, ...] = ()
     otel: tuple[tuple[str, str], ...] = ()  # the OTEL_* variables as set: the drain's endpoint, headers, sampler
@@ -211,6 +217,21 @@ def count(env: Mapping[str, str], name: str, default: int | None) -> int | None:
     if not text.isdigit() or int(text) < 1:
         raise RrotorError(f"{name} is a whole number, 1 or more.", code="E_CONFIG")
     return int(text)
+
+
+def redis(env: Mapping[str, str]) -> str:
+    """Where the cache is: `bundled`, `off`, or a Redis URL (RROTOR_REDIS_URL, else RROTOR_REDIS)."""
+    value = (env.get("RROTOR_REDIS_URL", "").strip() or env.get("RROTOR_REDIS", "").strip() or "bundled").lower()
+    if value in ("bundled", "off") or re.match(r"^(redis|rediss|unix)://.+", value):
+        return value
+    raise RrotorError("RROTOR_REDIS is bundled, off or a redis://, rediss:// or unix:// URL.", code="E_CONFIG")
+
+
+def redis_maxmemory(env: Mapping[str, str]) -> str:
+    value = env.get("RROTOR_REDIS_MAXMEMORY", "").strip().lower() or "64mb"
+    if not re.fullmatch(r"[1-9][0-9]*(kb|mb|gb)", value):
+        raise RrotorError("RROTOR_REDIS_MAXMEMORY is a size such as 64mb or 1gb.", code="E_CONFIG")
+    return value
 
 
 def share(env: Mapping[str, str], name: str) -> float:
@@ -480,6 +501,8 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         unattended_clearance=share(env, "RROTOR_UNATTENDED_CLEARANCE"),
         public_calls=count(env, "RROTOR_PUBLIC_CALLS_PER_MINUTE", 30),
         public_at_once=count(env, "RROTOR_PUBLIC_CALLS_AT_ONCE", 6),
+        redis=redis(env),
+        redis_maxmemory=redis_maxmemory(env),
         call_depth=count(env, "RROTOR_CALL_DEPTH", 4),
         call_runs=count(env, "RROTOR_CALL_RUNS", 32),
         call_seconds=count(env, "RROTOR_CALL_SECONDS", 900),

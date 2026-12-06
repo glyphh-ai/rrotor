@@ -413,6 +413,12 @@ class Ctx:
         and JSON data, 16 KiB at most. Only the last 100 are kept, in memory: what should last, write down."""
         self._sink("emit", {"topic": str(topic), "data": _json_value(data, "An event's data")})
 
+    def publish(self, key: str, data: Any, seconds: int | None = None) -> None:
+        """A JSON document an app's page reads with no run at all (`GET .../state/<key>`): kept until published again,
+        1 MB at most; `seconds`, how long a CDN may hold it. Pages following this program hear `state` with its key.
+        For what many read and few change: publish it from a scheduled run, and the page reads it, not a function."""
+        self._sink("publish", {"key": str(key), "data": _json_value(data, "A state's data"), "seconds": seconds})
+
     def today(self) -> str:
         """Today's date (UTC), as YYYY-MM-DD."""
         return self._today().isoformat()
