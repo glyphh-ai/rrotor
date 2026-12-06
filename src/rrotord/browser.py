@@ -24,6 +24,7 @@ from urllib.parse import urlencode
 
 from aiohttp import web
 
+from rrotord.api.pages import signed_out
 from rrotord.errors import BadRequest, Forbidden, Unavailable
 from rrotord.store import read_json, write_json
 
@@ -319,9 +320,6 @@ class Browser:
         session_id = request.cookies.get(SESSION_COOKIE, "")
         if session_id and all(c.isalnum() or c in "-_" for c in session_id):
             self.drop(session_id)
-        gone = web.Response(
-            text="<!doctype html><title>Signed out</title><p>You are signed out of this runtime.</p>",
-            content_type="text/html",
-        )
+        gone = signed_out()
         gone.del_cookie(SESSION_COOKIE, path="/")
         return gone

@@ -288,6 +288,7 @@ class Runner:
         chain: dict[str, Any] | None = None,
         by: str | None = None,
         trial: bool = False,
+        acting: dict[str, Any] | None = None,
     ) -> Run:
         """A run opened and its first Result; the call is an audit event either way (`refused` with its code when it
         never became a run). `folders`: the machine's folders the run is given (rrotord/folders.py); the call is
@@ -302,7 +303,7 @@ class Runner:
             if trial and folders:
                 raise Forbidden("A test of a version is given no folders.", code="E_TRIAL")
             run = await self._call(
-                program, function, inputs, version, caller, origin, run_id, clearance, folders, chain, by, trial
+                program, function, inputs, version, caller, origin, run_id, clearance, folders, chain, by, trial, acting
             )
         except RrotorError as err:
             asked = {"program": program, "version": version, "function": function, "run_id": run_id}
@@ -325,6 +326,7 @@ class Runner:
         chain: dict[str, Any] | None = None,
         by: str | None = None,
         trial: bool = False,
+        acting: dict[str, Any] | None = None,
     ) -> Run:
         if not self.layers.ready:
             raise Unavailable(
@@ -343,7 +345,7 @@ class Runner:
         )
         run.clearance, run.subject, run.folders = clearance, clis.subject_of(current().actor), given
         run.owner = owner_of(current().actor)
-        run.chain, run.by, run.trial = chain, by, trial
+        run.chain, run.by, run.trial, run.acting = chain, by, trial, acting
         self.records.save(run)
         self.records.log(run.id, {"event": "called", "function": function, "caller": caller, "version": found.version})
         with logs.bind(**about(run)):
@@ -848,6 +850,8 @@ class Runner:
             manifest = self.programs.get(run.program, run.version).manifest
             self._held(run, "connection call")
             self._on_head(run, "A connection call")  # its credential is the head's vault's
+            if run.acting is not None and self.guard is not None:  # the person it is for may use this connection
+                self._may_connect(run.acting, name, manifest)
             data = await self._connection_call(run, manifest, name, tool, ask.get("arguments"))
         except RrotorError as err:
             self._audit("connection.call", **about(run), **detail, outcome={"status": "refused", "code": err.code})
@@ -857,6 +861,16 @@ class Runner:
         self._audit("connection.call", **about(run), **detail, outcome={"status": status, "code": None})
         self.records.log(run.id, {"event": "connection", **detail, "is_error": data["isError"]})
         return {"status": "done", "data": data}
+
+    def _may_connect(self, who: dict[str, Any], name: str, manifest: Manifest) -> None:
+        """The person a run is for may use the connection by its name here, or a Glyphh-managed one by its app (as
+        the org's roles name the org's connections); refused by the name's decision."""
+        assert self.guard is not None  # noqa: S101  (asked only with a guard)
+        principal = Principal(str(who["kind"]), str(who["name"]), roles=frozenset(who.get("roles") or ()))
+        app = getattr(manifest.connections.get(name), "app", None)
+        if app is not None and self.guard.access.decide_use(principal, "connection", app)["allowed"]:
+            return
+        self.guard.access.require_use(principal, "connection", name)
 
     async def _connection_call(self, run: Run, manifest: Manifest, name: str, tool: Any, arguments: Any) -> Any:
         """The call itself, kept as the run's while in flight, so a cancel or the run's end stops it: refused
@@ -1137,6 +1151,7 @@ class Runner:
                 clearance=run.clearance,
                 chain=chain,
                 by=run.id,
+                acting=run.acting,  # what the person it is for may use, the child may
             )
         except RrotorError as err:
             if not started:

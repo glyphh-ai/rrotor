@@ -98,14 +98,14 @@ async def test_a_browser_is_shown_every_refusal_as_a_page():
     )
     assert "Slow down a <em>moment</em>" in text and "Too many &lt;requests&gt;." in text
     assert '<meta http-equiv="refresh" content="60">' in text and "in 60 seconds" in text
-    assert "429 · Too many requests · E_RATE" in text and "#f5a524" in text and "Sign out" not in text
+    assert "429 · Too many requests · E_RATE" in text and "--tone:var(--amber)" in text and "Sign out" not in text
     assert "__" not in text  # every blank filled
 
     async def broken(_):
         raise ValueError("secret detail")
 
     status, text, headers = await browse(broken)
-    assert status == 500 and headers["X-Error"] == "E_INTERNAL" and "secret" not in text and "#f43f5e" in text
+    assert status == 500 and headers["X-Error"] == "E_INTERNAL" and "secret" not in text and "--tone:var(--red)" in text
     assert "Something went <em>wrong</em>" in text and "refresh" not in text
 
     status, text, _ = await browse(broken, "/nope")

@@ -10,6 +10,25 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-06
+
+### Added
+
+- Who may use what, by role. A grant of `use` in the access plan opens this rrotor, an app, a program (or one of
+  its functions) or a connection to a person, a role or a key; `uses` closes each kind to all but those granted
+  (open by default, so nothing closes on upgrade), and `sign_in: "required"` opens nothing to a visitor nobody signed
+  in. Checked on every request after the gate (403 `E_USE_DENIED`), at each program call, and at each connection
+  call as the person the run is for; the lists show only what the caller may use; the admin is never held to it
+  ([use](docs/concepts/access-control.md#use)). `access_check` asks `action: "use"`.
+- The org's roles, from Glyphh. The roles an org's admin sets on the platform, or from Claude, come down the link as
+  `roles`, a plan of use kept beside this rrotor's own: a thing is closed when either closes it, and a role's
+  people are matched as `role:<name>`. A Glyphh-managed connection is matched by its app too.
+
+### Changed
+
+- The welcome page, the error pages and the signed-out page look like the platform: its sign-in card, its colours,
+  its buttons and its fonts (Geist, JetBrains Mono), inlined so the pages still load nothing from anywhere else.
+
 ## [1.5.0] - 2026-12-06
 
 ### Added

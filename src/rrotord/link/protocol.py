@@ -61,6 +61,7 @@ class Welcome(Message):
     reviewers: list[str] | None = None  # the groups that review the org's apps, beside its admin
     license_key: str | None = None  # the org's newest live licence key (rrotord/licence.py); None: none
     visibility: Literal["private", "public"] | None = None  # who may sign in (None: a local runtime, an older server)
+    roles: dict[str, Any] | None = None  # the org's roles as a plan of use (None: an older server)
 
 
 class App(Reviewed, Message):
@@ -94,6 +95,14 @@ class Visibility(Message):
 
     type: Literal["visibility"]
     visibility: Literal["private", "public"]
+
+
+class Roles(Message):
+    """The org's roles changed (docs/concepts/access-control.md, use): who may use this rrotor, its apps, its programs
+    and the org's connections, as a plan of use, `{sign_in, uses, grants}`, whole."""
+
+    type: Literal["roles"]
+    plan: dict[str, Any]
 
 
 class Call(Message):
@@ -143,7 +152,7 @@ class Ack(Message):
 
 
 Down = Annotated[
-    Welcome | Call | Continue | Cancel | Deploy | Keys | Pause | Resume | Visibility | App | Ping | Pong | Ack,
+    Welcome | Call | Continue | Cancel | Deploy | Keys | Pause | Resume | Visibility | Roles | App | Ping | Pong | Ack,
     Field(discriminator="type"),
 ]
 DOWN: TypeAdapter[Down] = TypeAdapter(Down)
