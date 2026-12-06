@@ -74,7 +74,7 @@ async def test_a_listener_whose_redis_fails_listens_again():
             self.tries += 1
             if self.tries == 1:
                 raise ConnectionError("gone")
-            yield b"back"
+            yield b"back" if self.tries == 2 else b"again"  # then it ends, as a closed subscription does
 
     slept: list[float] = []
 
@@ -84,6 +84,7 @@ async def test_a_listener_whose_redis_fails_listens_again():
     cache = Cache("rr1", Flaky())
     heard = cache.listen("events", sleep=sleep)
     assert await anext(heard) == b"back" and slept == [5.0]
+    assert await anext(heard) == b"again" and slept == [5.0, 5.0]  # an end, too, is listened to again
     await heard.aclose()
 
 
