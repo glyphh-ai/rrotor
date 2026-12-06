@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import shutil
 import sys
 import uuid
@@ -532,3 +533,49 @@ async def test_who_deployed_each_program(env, tmp_path):
         ("mine", "user_1", "sign-in", False),
     ]
     assert env.handler._by(keyed) == (None, "key")
+
+
+async def test_the_audit_log_is_read_once_then_only_what_was_added(env, tmp_path, monkeypatch):
+    from rrotord import audit as audits
+    from rrotord.audit import Audit, Who, acting
+
+    licensed(env, tmp_path)
+    for at, name in enumerate(("one", "two", "three")):
+        install(env.programs, manifest(name), DONE_PROGRAM, sha=str(at + 1) * 40)
+    audit = env.handler.audit = Audit(tmp_path / "audit", clock=lambda: dt.datetime(2026, 12, 5, tzinfo=dt.UTC))
+    with acting(Who({"type": "key", "key_sha256": "k" * 64}, None, "rest")):
+        audit.emit("program.deploy", program="one", version=1, commit_sha="1" * 40)
+        for _ in range(200):
+            audit.emit("run.call", program="one", note="program.deploy")  # names the kind, is not one
+    (audit.folder / "2026-12-04.jsonl").write_bytes(b'not json "program.deploy"\n')
+    read: list[bytes] = []
+    decoded = audits.decoded
+
+    def counted(line: bytes) -> dict[str, Any] | None:
+        read.append(line)
+        return decoded(line)
+
+    monkeypatch.setattr(audits, "decoded", counted)
+    monkeypatch.setattr(audit, "query", None)  # never a look through everything, once a program
+    await env.handler.tell_programs()
+    assert [(e["name"], e["initiator"]) for e in lists(env)[-1]] == [("one", "key"), ("three", None), ("two", None)]
+    assert len(read) == 202  # the lines that name the kind, each once: a list of three programs read no more
+    audit.clock = lambda: dt.datetime(2026, 12, 6, tzinfo=dt.UTC)
+    with acting(Who({"type": "sign-in", "sub": "user_2"}, None, "rest")):
+        audit.emit("program.deploy", program="two", version=1, commit_sha="2" * 40)
+    with (audit.folder / "2026-12-06.jsonl").open("ab") as f:
+        f.write(b'{"kind": "program.deploy", "program": "three", "commit_sha": "' + b"3" * 40)  # still being written
+    await env.handler.tell_programs()
+    assert [(e["name"], e["by"]) for e in lists(env)[-1]] == [("one", None), ("three", None), ("two", "user_2")]
+    assert len(read) == 203  # only the new day's one line
+    (audit.folder / "2026-12-05.jsonl").unlink()
+    (audit.folder / "2026-12-06.jsonl").unlink()  # retention took the days read: nothing later, nothing lost
+    await env.handler.tell_programs()
+    assert len(read) == 203 and env.handler._by(env.programs.active("two")) == ("user_2", "sign-in")
+    env.handler._read = ("2026-12-01.jsonl", 9)  # a cursor in a day retention deleted moves to the next kept
+    await env.handler.tell_programs()
+    assert len(read) == 204 and env.handler._read == ("2026-12-04.jsonl", 26)
+    shutil.rmtree(audit.folder)
+    env.handler._read = None
+    await env.handler.tell_programs()  # no day kept at all
+    assert env.handler._read is None

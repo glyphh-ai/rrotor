@@ -349,6 +349,35 @@ class Audit:
                 return events, (name, offset)
             name, offset = later[0], 0
 
+    def of_kind(self, kind: str, cursor: tuple[str, int] | None) -> tuple[list[dict[str, Any]], tuple[str, int] | None]:
+        """Every kept event of one kind after the cursor, oldest first, and the cursor after the last line read. A
+        line is decoded only when it names the kind, so a day of hundreds of megabytes is read once and little of
+        it parsed: how a rare kind (a deploy) is followed without a look through everything each time."""
+        files = self.days()
+        if not files:
+            return [], cursor
+        name, offset = cursor or (files[0], 0)
+        if name not in files:
+            later = [f for f in files if f > name]
+            if not later:
+                return [], cursor
+            name, offset = later[0], 0
+        needle, events = json.dumps(kind).encode(), []
+        while True:
+            with (self.folder / name).open("rb") as f:
+                f.seek(offset)
+                for line in f:
+                    if not line.endswith(b"\n"):
+                        break  # a line still being written
+                    offset += len(line)
+                    event = decoded(line) if needle in line else None
+                    if event is not None and event.get("kind") == kind:
+                        events.append(event)
+            later = [f for f in files if f > name]
+            if not later:
+                return events, (name, offset)
+            name, offset = later[0], 0
+
     def query(self, given: dict[str, Any]) -> dict[str, Any]:
         """`GET /v1/audit`: events newest first, filtered by since, until, kind, actor, program and run_id, `limit` at
         a time (100, at most 1000), and the cursor for the next page (None at the end)."""
