@@ -10,6 +10,8 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-06
+
 ### Added
 
 - **Declared loops** ([loops](docs/concepts/loops.md)): a function that says `"recurs": {"max", "seconds",
@@ -66,6 +68,8 @@ is named under **Migration** in its version, and the [release notes](docs/releas
   rrotor Glyphh hosts, its page is served on a host of its own, `<slug>--<app>.glyphh.app`, unsandboxed with
   `Permissions-Policy: microphone=(self)`, so voice input works; that host answers the app's pass paths alone
   (docs/concepts/apps.md, passes).
+- `RROTOR_PUBLIC_CALLS_PER_ADDRESS` and `RROTOR_PUBLIC_STREAMS_PER_ADDRESS`: the public apps' calls and streams one
+  address may hold, as settings; and the scale bar's load test and app (benchmarks/scale).
 
 ## [1.6.0] - 2026-12-06
 
