@@ -109,6 +109,11 @@ class Config:
     public_queue: int = 200
     # RROTOR_PUBLIC_WAIT: the seconds one may wait before it is refused 503 E_BUSY
     public_wait: int = 20
+    # RROTOR_PUBLIC_CALLS_PER_ADDRESS and RROTOR_PUBLIC_STREAMS_PER_ADDRESS: one address's calls running at once (twice
+    # that waiting) and streams open; none: 2 and 4. Raised where many visitors share an address (a load test, an
+    # office behind one gateway)
+    public_calls_per_address: int | None = None
+    public_streams_per_address: int | None = None
     # RROTOR_WARM (docs/specs/app-server.md, 6): the workers started ahead for each program version called in the
     # last ten minutes, in their sandbox with the program imported (rrotord/runner/warm.py); 0: none
     warm: int = 2
@@ -541,6 +546,8 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         public_queue=count(env, "RROTOR_PUBLIC_QUEUE", 200),
         public_wait=count(env, "RROTOR_PUBLIC_WAIT", 20),
         warm=warm(env),
+        public_calls_per_address=count(env, "RROTOR_PUBLIC_CALLS_PER_ADDRESS", None),
+        public_streams_per_address=count(env, "RROTOR_PUBLIC_STREAMS_PER_ADDRESS", None),
         live=whole(env, "RROTOR_LIVE", 60, 0, 3600),
         live_threads=whole(env, "RROTOR_LIVE_THREADS", 16, 1, 64),
         redis=redis(env),
