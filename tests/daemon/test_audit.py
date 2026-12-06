@@ -73,6 +73,13 @@ def test_the_client_is_the_last_forwarded_hop_else_the_connection():
     assert client_of(make_mocked_request("GET", "/", headers={"X-Forwarded-For": " , "})) is None  # no transport
 
 
+def test_the_client_is_what_the_proxy_in_front_says_when_it_is_named(monkeypatch):
+    monkeypatch.setattr("rrotord.audit.CLIENT_HEADER", "Fly-Client-IP")
+    sent = {"Fly-Client-IP": "203.0.113.9", "X-Forwarded-For": "66.241.125.58"}
+    assert client_of(make_mocked_request("GET", "/", headers=sent)) == "203.0.113.9"
+    assert client_of(make_mocked_request("GET", "/", headers={"X-Forwarded-For": "1.2.3.4"})) == "1.2.3.4"
+
+
 def test_retention_deletes_old_days_then_the_oldest_past_the_size_never_today(tmp_path, caplog):
     folder = tmp_path / "audit"
     folder.mkdir()
@@ -106,6 +113,50 @@ def test_today_is_never_deleted_even_alone_over_the_size(tmp_path):
     a.emit("one")
     (tmp_path / "audit" / "2026-10-19.jsonl").write_text("x" * (2 * 1024 * 1024))
     assert a.prune() == [] and a.days() == ["2026-10-19.jsonl"]
+
+
+def test_today_alone_over_the_size_keeps_nothing_more_until_tomorrow(tmp_path, caplog):
+    clock = Clock()
+    a = store(tmp_path, clock, max_mb=1)
+    a.emit("one")
+    today = tmp_path / "audit" / "2026-10-19.jsonl"
+    today.write_text("x" * (1024 * 1024))
+    a.size = 1024 * 1024  # as if it had grown
+    with caplog.at_level(logging.WARNING, logger="rrotor"):
+        a.emit("two")  # over: today's alone is the size now
+        size = today.stat().st_size
+        a.emit("three")
+        assert a.full and a.dropped == 1 and today.stat().st_size == size
+        clock.at += dt.timedelta(days=1)
+        a.emit("four")  # a new day: yesterday's goes, and events are kept again
+    assert not a.full and a.dropped == 0 and a.days() == ["2026-10-20.jsonl"]
+    said = [r.getMessage() for r in caplog.records]
+    assert "audit full: no more events kept today" in said and "audit events not kept while it was full" in said
+
+
+def test_a_burst_is_synced_once_a_second(tmp_path, monkeypatch):
+    synced: list[int] = []
+    monkeypatch.setattr("rrotord.audit.os.fsync", synced.append)
+    a = store(tmp_path)
+    for n in range(5):
+        a.emit("burst", n=n)
+    assert len(synced) == 1 and len(lines(tmp_path / "audit" / "2026-10-19.jsonl")) == 5
+    a.synced -= 2  # a second on
+    a.emit("later")
+    assert len(synced) == 2
+
+
+def test_the_same_event_again_is_kept_once_a_window_with_how_many_came_between(tmp_path, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr("rrotord.audit.time.monotonic", lambda: now[0])
+    a = store(tmp_path)
+    assert a.again(("x",)) == 0
+    assert a.again(("x",)) is None and a.again(("x",)) is None and a.again(("y",)) == 0
+    now[0] += 61
+    assert a.again(("x",)) == 2
+    monkeypatch.setattr("rrotord.audit.REPEATS_KEPT", 1)
+    a.again(("z",))
+    assert list(a.repeats) == [("z",)]  # past the most kept, the old ones are forgotten
 
 
 def test_a_drain_reads_forward_from_its_cursor_across_days(tmp_path):

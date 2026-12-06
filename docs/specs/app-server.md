@@ -67,14 +67,21 @@ address cannot fill it), at most `RROTOR_PUBLIC_QUEUE` waiting (default 200) and
 rate (`RROTOR_PUBLIC_CALLS_PER_MINUTE`) and the in-flight caps count in Redis, so they hold across nodes. Runner
 concurrency (`CONCURRENT`, 64) becomes `RROTOR_RUNS_AT_ONCE`.
 
-## 6. Warm workers
+## 6. Live workers
 
-Starting the sandbox and the interpreter, and importing the SDK and the program, is the cost of a run. rrotord keeps
-`RROTOR_WARM` (default 2) workers started ahead per program version that was called in the last ten minutes: in
-their sandbox, the program imported, waiting for `start`. A run takes one and another is started behind it. A
-worker still serves one run and is discarded after it (isolation between runs is unchanged); only the wait for it
-leaves the request's path. A function may say `"reuse": true` to keep its worker for more runs of the same version
-and the same subject, for up to `RROTOR_REUSE_RUNS` runs (default 100): the program is imported once.
+Starting the sandbox and the interpreter, and importing the SDK and the program, is the cost of a run. A program
+version's first call starts its live worker (`rrotord/runner/live.py`, `rrotor/_worker/live.py`): in its sandbox,
+locked down, the program imported once. Every call of that version after it is a thread in that worker: its run,
+caller, inputs and state its own, its output and what it asks routed by its run's id. A worker with no call for
+`RROTOR_LIVE` seconds (default 60) is stopped, so memory goes only to the programs being called. A worker takes
+`RROTOR_LIVE_THREADS` runs at once (16); past it another is started, 4 a version at most, and past those a run
+starts a process of its own. A worker is recycled after an hour.
+
+A run past its seconds or cancelled is stopped by an exception raised in its thread; one blocked in C is answered
+cancelled after two seconds and its worker retired (stopped once its other runs end). A run that waits gives its
+thread back and starts again on its answer. A program that says `"reuse": false` has a process for each run, as do
+trials and runs given folders; those still take one of the `RROTOR_WARM` (default 2) workers started ahead per
+version called in the last ten minutes.
 
 ## 7. Across nodes
 
@@ -99,7 +106,8 @@ files at `/_v/<version>/<path>` (`immutable`), state with `max-age`. Pages, call
 5. Done: the admission queue (`rrotord/admission.py`): a line, addresses taking turns, `RROTOR_PUBLIC_QUEUE` and
    `RROTOR_PUBLIC_WAIT`. The minute's limit is shared (step 7); the line itself is each node's.
 6. Done: warm workers (`rrotord/runner/warm.py`, `RROTOR_WARM`): locked down and the program imported before the
-   run, its proxy adopted by the run. Still to do: `"reuse": true`.
+   run, its proxy adopted by the run. Done: live workers (`rrotord/runner/live.py`, `RROTOR_LIVE`), the program
+   imported once and its calls served on threads, `"reuse": false` to opt out.
 7. Done: events across nodes (`rrotord/relay.py`, one channel `rrotor:<id>:events`, ids by the clock) and the
    per-address minute counted in the shared Redis (`Limiter.take_shared`).
 

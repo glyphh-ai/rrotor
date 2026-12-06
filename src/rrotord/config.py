@@ -79,6 +79,9 @@ class Config:
     builtin_programs: Path = Path("/usr/local/lib/rrotor-programs")  # Glyphh's programs the image carries (programs/)
     public_domain: str = "glyphh.app"  # hosted and doorman: the runtimes' addresses are <machine>.<domain>
     machine_id: str | None = None  # hosted: this machine's id (Fly's FLY_MACHINE_ID), its own address
+    # RROTOR_CLIENT_HEADER: the header the proxy in front sets to the caller's address, taken over X-Forwarded-For
+    # (on Fly, Fly-Client-IP: the visitor, not the edge's own address); none: X-Forwarded-For's last hop
+    client_header: str | None = None
     keys_sha256: tuple[str, ...] = ()  # hosted: the runtime keys' SHA-256s at first; the Cloud's list after
     public_host: str | None = None  # self (and hosted in development): the one exact Host it answers at
     link: bool = True  # off (RROTOR_LINK=off, or no RROTOR_SERVER): no link, and nothing sent to any server
@@ -109,6 +112,11 @@ class Config:
     # RROTOR_WARM (docs/specs/app-server.md, 6): the workers started ahead for each program version called in the
     # last ten minutes, in their sandbox with the program imported (rrotord/runner/warm.py); 0: none
     warm: int = 2
+    # RROTOR_LIVE: the seconds a program's live worker is kept with no call (rrotord/runner/live.py): started on its
+    # first call, serving its calls on threads, stopped once idle this long; 0: none kept live, a process for each run
+    live: int = 60
+    # RROTOR_LIVE_THREADS: the runs one live worker serves at once; past it another is started
+    live_threads: int = 16
     # RROTOR_REDIS (docs/specs/app-server.md, 2): `bundled` (the image's redis-server, started and supervised by
     # rrotord on a unix socket), `off` (the cache in memory, on this node only) or a redis:// or unix:// URL several
     # machines share; RROTOR_REDIS_URL names the URL too, and wins
@@ -219,6 +227,16 @@ def warm(env: Mapping[str, str]) -> int:
         return 2
     if not text.isdigit() or int(text) > 16:
         raise RrotorError("RROTOR_WARM is a whole number, 0 to 16.", code="E_CONFIG")
+    return int(text)
+
+
+def whole(env: Mapping[str, str], name: str, default: int, least: int, most: int) -> int:
+    """A whole number from `least` to `most`; unset: `default`."""
+    text = env.get(name, "").strip()
+    if not text:
+        return default
+    if not text.isdigit() or not least <= int(text) <= most:
+        raise RrotorError(f"{name} is a whole number, {least} to {most}.", code="E_CONFIG")
     return int(text)
 
 
@@ -501,6 +519,8 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         builtin_programs=Path(env.get("RROTOR_BUILTIN_PROGRAMS", "/usr/local/lib/rrotor-programs")),
         public_domain=env.get("RROTOR_PUBLIC_DOMAIN", "glyphh.app").strip().lower().rstrip("."),
         machine_id=machine_id.lower() if machine_id else None,
+        client_header=(env.get("RROTOR_CLIENT_HEADER") or ("Fly-Client-IP" if env.get("FLY_APP_NAME") else "")).strip()
+        or None,
         keys_sha256=keys,
         public_host=public_host,
         link=link,
@@ -521,6 +541,8 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         public_queue=count(env, "RROTOR_PUBLIC_QUEUE", 200),
         public_wait=count(env, "RROTOR_PUBLIC_WAIT", 20),
         warm=warm(env),
+        live=whole(env, "RROTOR_LIVE", 60, 0, 3600),
+        live_threads=whole(env, "RROTOR_LIVE_THREADS", 16, 1, 64),
         redis=redis(env),
         redis_maxmemory=redis_maxmemory(env),
         call_depth=count(env, "RROTOR_CALL_DEPTH", 4),

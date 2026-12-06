@@ -44,6 +44,7 @@ SDKS = ("/usr/local/lib/rrotor-sdk",)  # image/sdk.lock: importable by every pro
 # rrotor's answers to what a program asked it for: ctx.cli, ctx.graph, ctx.ada, ctx.duck, ctx.catalog, ctx.connection
 REPLIES = ("cli_result", "graph_result", "ada_result", "duck_result", "catalog_result", "connection_result")
 _DONE = Result.done()
+END_SECONDS = 30.0  # what a program's `end` may take
 
 
 class Stop(BaseException):
@@ -69,6 +70,90 @@ def import_program(folder: str) -> ModuleType:
     sys.modules["program"] = module
     spec.loader.exec_module(module)
     return module
+
+
+Ask = Callable[[str, dict[str, Any], str], dict[str, Any]]  # rrotor asked for something (op, ask, failure's code)
+ASKS = {"cli": "E_CLI", "graph": "E_GRAPH", "ada": "E_ADA", "duck": "E_DUCK", "catalog": "E_ACCESS"}
+ASKS["connection"] = "E_CONNECTION"
+
+
+def context(start: dict[str, Any], sink: Callable[[str, dict[str, Any]], None], asked: Ask) -> Ctx:
+    """A run's ctx from its `start`: what it was called with, and what it asks rrotor for, through `asked`."""
+    box = start.get("sandbox") or {}
+    secrets = start.pop("secrets", None) or {}  # {declared, values}: the values kept in ctx alone
+
+    def asking(op: str) -> Callable[[dict[str, Any]], dict[str, Any]]:
+        return lambda ask: asked(op, ask, ASKS[op])
+
+    return Ctx(
+        inputs=dict(start.get("inputs") or {}),
+        approvals=frozenset(start.get("approvals") or ()),
+        state=RunState.from_json(start.get("state")),
+        files=Path(start.get("files", "/files")),
+        http=Http(frozenset(start.get("hosts") or ()), PROXY_URL if box.get("proxy_socket") else None),
+        answer=start.get("answer"),
+        sink=sink,
+        data=Path(start["data"]) if start.get("data") else None,
+        home=Path(start.get("program", "/program")),
+        clearance=float(start.get("clearance", 1.0)),
+        caller=str(start.get("caller", "claude")),
+        readonly=bool(start.get("readonly")),
+        secrets=Secrets(secrets.get("declared") or (), secrets.get("values") or {}),
+        database=Path(start["data"]) / DATABASE if start.get("sqlite") and start.get("data") else None,
+        clis=start.get("clis"),
+        request=asking("cli"),
+        graph=Graph(start.get("graph"), asking("graph")),
+        ada=Ada(start.get("ada"), asking("ada")),
+        duck=Duck(start.get("duck"), asking("duck")),
+        catalog=Catalog(asking("catalog")),
+        connections=Connections(start.get("connections"), asking("connection")),
+        folders=start.get("folders") or (),
+    )
+
+
+def call(program: ModuleType, function: str, ctx: Ctx) -> Outcome:
+    fn = getattr(program, function, None)
+    if function.startswith("_") or function in ("load", "end") or not callable(fn):
+        return Outcome(failure(function, "E_FUNCTION_MISSING", f"program.py has no function {function}."))
+    return invoke(function, fn, ctx, ctx.inputs)
+
+
+def load(program: ModuleType, ctx: Ctx) -> Outcome:
+    return Outcome(lifecycle("load", getattr(program, "load", None), ctx) or _DONE)
+
+
+def ending(program: ModuleType, ctx: Ctx) -> Outcome:
+    return Outcome(lifecycle("end", getattr(program, "end", None), ctx) or _DONE)
+
+
+def imported(folder: str) -> ModuleType | BaseException:
+    """The program imported, or why it did not import (a failed run)."""
+    for sdk in SDKS:  # the SDKs the image carries (glyphh), after the program's own venv
+        if os.path.isdir(sdk) and sdk not in sys.path:
+            sys.path.append(sdk)
+    try:
+        return import_program(folder)
+    except BaseException as err:  # noqa: BLE001  (a program that cannot import is a failed run)
+        return err
+
+
+def lock_down(start: dict[str, Any], landlock: Landlock | None) -> None:
+    """The worker held to its sandbox's rules (Landlock) and its egress sent through its proxy, before any program."""
+    box = start.get("sandbox") or {}
+    if box.get("landlock"):
+        assert landlock is not None  # noqa: S101  (main() always passes one)
+        rules = box["landlock"]
+        landlock.restrict(
+            Rules(
+                tuple(rules["read"]),
+                tuple(rules["write"]),
+                tuple(rules.get("tcp_ports", ())),
+                bool(rules.get("exec_writes", True)),
+                bool(rules.get("net", True)),
+            )
+        )
+    if box.get("proxy_socket"):
+        Forwarder(box["proxy_socket"]).start()
 
 
 class Worker:
@@ -111,49 +196,11 @@ class Worker:
                 return result
         return {"status": "failed", "data": {"code": code, "reason": "rrotor went away during the call."}}
 
-    def _cli(self, ask: dict[str, Any]) -> dict[str, Any]:
-        """A CLI's command a program asked for (ctx.cli), run by rrotor in that CLI's sandbox: its Result."""
-        return self._asked("cli", ask, "E_CLI")
-
-    def _graph(self, ask: dict[str, Any]) -> dict[str, Any]:
-        """A call of the rrotor's graph a program made (ctx.graph), done by rrotor: its Result."""
-        return self._asked("graph", ask, "E_GRAPH")
-
-    def _ada(self, ask: dict[str, Any]) -> dict[str, Any]:
-        """A call of the rrotor's Ada models a program made (ctx.ada), done by rrotor: its Result."""
-        return self._asked("ada", ask, "E_ADA")
-
-    def _duck(self, ask: dict[str, Any]) -> dict[str, Any]:
-        """A call of the program's DuckDB database a program made (ctx.duck), done by rrotor: its Result."""
-        return self._asked("duck", ask, "E_DUCK")
-
-    def _catalog(self, ask: dict[str, Any]) -> dict[str, Any]:
-        """A read of the rrotor's data catalog a program made (ctx.catalog), done by rrotor: its Result."""
-        return self._asked("catalog", ask, "E_ACCESS")
-
-    def _connection(self, ask: dict[str, Any]) -> dict[str, Any]:
-        """A tool of a connection a program called (ctx.connection), called by rrotor: its Result."""
-        return self._asked("connection", ask, "E_CONNECTION")
-
     def _sink(self, op: str, data: dict[str, Any]) -> None:
         self.channel.send(op, **data)
 
     def _lock_down(self, start: dict[str, Any]) -> None:
-        box = start.get("sandbox") or {}
-        if box.get("landlock"):
-            assert self.landlock is not None  # noqa: S101  (main() always passes one)
-            rules = box["landlock"]
-            self.landlock.restrict(
-                Rules(
-                    tuple(rules["read"]),
-                    tuple(rules["write"]),
-                    tuple(rules.get("tcp_ports", ())),
-                    bool(rules.get("exec_writes", True)),
-                    bool(rules.get("net", True)),
-                )
-            )
-        if box.get("proxy_socket"):
-            Forwarder(box["proxy_socket"]).start()
+        lock_down(start, self.landlock)
 
     def _timed(self, seconds: float, fn: Callable[[], Outcome], step: str) -> Outcome:
         signal.setitimer(signal.ITIMER_REAL, max(seconds, 0.001))
@@ -183,16 +230,14 @@ class Worker:
 
     @staticmethod
     def _import(folder: str) -> ModuleType | BaseException:
-        for sdk in SDKS:  # the SDKs the image carries (glyphh), after the program's own venv
-            if os.path.isdir(sdk) and sdk not in sys.path:
-                sys.path.append(sdk)
-        try:
-            return import_program(folder)
-        except BaseException as err:  # noqa: BLE001  (a program that cannot import is a failed run)
-            return err
+        return imported(folder)
 
     def run(self) -> int:
         start = self.channel.receive()
+        if start is not None and start.get("op") == "live":  # a program kept live: many runs, each on a thread
+            from rrotor._worker.live import Live  # here: live imports this module
+
+            return Live(self.channel, self.landlock).serve(start)
         signal.signal(signal.SIGALRM, _on_alarm)
         signal.signal(signal.SIGUSR1, _on_cancel)
         imported: ModuleType | BaseException | None = None
@@ -222,33 +267,7 @@ class Worker:
             self.inbox.get()  # `end`, or the runner gone
             return self._finish(None, None)
         function = str(start["function"])
-        state = RunState.from_json(start.get("state"))
-        box = start.get("sandbox") or {}
-        secrets = start.pop("secrets", None) or {}  # {declared, values}: the values kept in ctx alone
-        ctx = Ctx(
-            inputs=dict(start.get("inputs") or {}),
-            approvals=frozenset(start.get("approvals") or ()),
-            state=state,
-            files=Path(start.get("files", "/files")),
-            http=Http(frozenset(start.get("hosts") or ()), PROXY_URL if box.get("proxy_socket") else None),
-            answer=start.get("answer"),
-            sink=self._sink,
-            data=Path(start["data"]) if start.get("data") else None,
-            home=Path(start.get("program", "/program")),
-            clearance=float(start.get("clearance", 1.0)),
-            caller=str(start.get("caller", "claude")),
-            readonly=bool(start.get("readonly")),
-            secrets=Secrets(secrets.get("declared") or (), secrets.get("values") or {}),
-            database=Path(start["data"]) / DATABASE if start.get("sqlite") and start.get("data") else None,
-            clis=start.get("clis"),
-            request=self._cli,
-            graph=Graph(start.get("graph"), self._graph),
-            ada=Ada(start.get("ada"), self._ada),
-            duck=Duck(start.get("duck"), self._duck),
-            catalog=Catalog(self._catalog),
-            connections=Connections(start.get("connections"), self._connection),
-            folders=start.get("folders") or (),
-        )
+        ctx = context(start, self._sink, self._asked)
         found = imported if imported is not None else self._import(str(start.get("program", "/program")))
         if not isinstance(found, ModuleType):
             self.channel.send("result", result=crash("load", found).to_json(), pending=None)
@@ -314,22 +333,18 @@ class Worker:
 
     @staticmethod
     def _load(program: ModuleType, ctx: Ctx) -> Outcome:
-        return Outcome(lifecycle("load", getattr(program, "load", None), ctx) or _DONE)
+        return load(program, ctx)
 
     @staticmethod
     def _call(program: ModuleType, function: str, ctx: Ctx) -> Outcome:
-        fn = getattr(program, function, None)
-        if function.startswith("_") or function in ("load", "end") or not callable(fn):
-            return Outcome(failure(function, "E_FUNCTION_MISSING", f"program.py has no function {function}."))
-        return invoke(function, fn, ctx, ctx.inputs)
+        return call(program, function, ctx)
 
     def _finish(self, program: ModuleType | None, ctx: Ctx | None) -> int:
         """`end` always runs (when there is a program to end), then `ended`."""
         result = None
         self.cancelling.clear()  # a cancel that came while the run waited (or once it ended) is no cancel of `end`
         if program is not None and ctx is not None:
-            ending = getattr(program, "end", None)
-            outcome = self._timed(30.0, lambda: Outcome(lifecycle("end", ending, ctx) or _DONE), "end")
+            outcome = self._timed(END_SECONDS, lambda: ending(program, ctx), "end")
             result = outcome.result.to_json() if outcome.result.status != "done" else None
         if ctx is not None:
             ctx.close()

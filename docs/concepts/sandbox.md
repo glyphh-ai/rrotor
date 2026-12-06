@@ -2,8 +2,10 @@
 
 [Docs](../README.md) › Concepts
 
-Every run of a program, and every command of a CLI, is one worker process in a sandbox of its own. The run's only
-network is the egress proxy, which lets through the hosts its manifest declares.
+Every program version, and every command of a CLI, runs in a worker process in a sandbox of its own. A program's
+calls share its version's live worker, each on a thread of its own, until it has been idle for `RROTOR_LIVE`
+seconds ([live programs](#live-programs)); a program that says `"reuse": false` has a process for each run. The
+only network is the egress proxy, which lets through the hosts the manifest declares.
 
 **The sandbox.** Each run is one worker process started with `bwrap`:
 
@@ -34,3 +36,26 @@ network is the egress proxy, which lets through the hosts its manifest declares.
   `--hash=sha256:`), `E_DEPS` naming the line otherwise: no option of pip's (an index, `--find-links`, `-r`, `-c`,
   `-e`), no URL or path, which uv would fetch or read before any hash; uv installs it with `--no-config` from PyPI
   alone, binary wheels, hashes required, and a failure says uv's first line, no path of the machine in it.
+
+## Live programs
+
+A program's first call starts its version's worker: in its sandbox, locked down, the program imported. It stays
+live and takes every call of that version after it, each run on a thread of its own, so a call starts nothing. It
+is stopped once no call has come for `RROTOR_LIVE` seconds (60; 0: none kept live, a process for each run), so
+memory goes only to the programs being called.
+
+- **Many runs at once.** A worker takes `RROTOR_LIVE_THREADS` runs at once (16); past that another is started, four
+  a version at most; past those a run starts a process of its own. A worker is recycled after an hour: it takes no
+  new run and stops once its runs are done.
+- **What runs share.** The runs of one version share its process: its module's globals, its memory limit
+  (`memory_mb` is the worker's, not each run's), its `/tmp`. Each run keeps its own ctx, inputs, caller, state,
+  log and output. Different programs, and different versions, never share a process.
+- **Stopping a run.** A run past its seconds, or cancelled, is stopped where it is by an exception raised in its
+  thread, between Python's instructions. A call blocked in C (a `time.sleep`, a socket read) finishes first: a
+  cancel is answered after two seconds all the same, and a run that does not stop retires its worker (stopped once
+  its other runs are done).
+- **Waiting.** A run waiting for an approval or an answer gives its thread back; its answer starts it again,
+  from its checkpoints, in whichever worker is live then.
+- **Signals** are the main thread's: a program run live cannot install a signal handler.
+- **`"reuse": false`** in `glyphh.json` gives every run a process of its own, as before: for a program that keeps a
+  call's things in its globals, or runs what a person gave it.
