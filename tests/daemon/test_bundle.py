@@ -182,6 +182,31 @@ def test_what_does_not_read_as_a_bundle(tmp_path, monkeypatch):
     assert said["compression"] == "gzip"
 
 
+class FakeZstd:
+    """compression.zstd as Python 3.14 has it, on any Python: its frame's magic, then gzip underneath."""
+
+    HEAD = b"\x28\xb5\x2f\xfd"
+
+    @classmethod
+    def ZstdFile(cls, target: Any, mode: str) -> Any:
+        if "w" in mode:
+            target.write(cls.HEAD)
+            return gzip.GzipFile(fileobj=target, mode="wb")
+        return gzip.GzipFile(fileobj=io.BytesIO(Path(target).read_bytes()[len(cls.HEAD) :]), mode="rb")
+
+
+def test_a_zstd_bundle_is_written_and_read_back_whatever_the_python(tmp_path, monkeypatch):
+    monkeypatch.setattr(bundle, "zstd", lambda: FakeZstd)
+    root = tmp_path / "data"
+    filled(root)
+    path, said = made(root, tmp_path)
+    assert said["compression"] == "zstd" and path.read_bytes().startswith(FakeZstd.HEAD)
+    assert "graph/graph.sqlite3" in bundle.unpacked(path, tmp_path / "read")["files"]
+    monkeypatch.setattr(bundle, "zstd", lambda: None)
+    with pytest.raises(BadRequest, match="cannot read"):
+        bundle.unpacked(path, tmp_path / "again")
+
+
 def test_a_linked_member_is_refused(tmp_path):
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w") as tar:
