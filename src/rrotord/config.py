@@ -99,9 +99,13 @@ class Config:
     review: tuple[str, ...] = ("dependencies",)
     # RROTOR_PUBLIC_CALLS_PER_MINUTE: what one address may ask of the public apps (pages, calls, streams) a minute
     public_calls: int = 30
-    # RROTOR_PUBLIC_CALLS_AT_ONCE: the public apps' calls that run at once, every visitor together (rrotord/apps.py
-    # Running); one past it is refused 503 E_BUSY, so a burst of visitors never runs the machine out of memory
+    # RROTOR_PUBLIC_CALLS_AT_ONCE: the public apps' calls that run at once, every visitor together
+    # (rrotord/admission.py); one past it waits in line, so a burst of visitors never runs the machine out of memory
     public_at_once: int = 6
+    # RROTOR_PUBLIC_QUEUE: the public calls that may wait for room, all addresses together (rrotord/admission.py)
+    public_queue: int = 200
+    # RROTOR_PUBLIC_WAIT: the seconds one may wait before it is refused 503 E_BUSY
+    public_wait: int = 20
     # RROTOR_REDIS (docs/specs/app-server.md, 2): `bundled` (the image's redis-server, started and supervised by
     # rrotord on a unix socket), `off` (the cache in memory, on this node only) or a redis:// or unix:// URL several
     # machines share; RROTOR_REDIS_URL names the URL too, and wins
@@ -501,6 +505,8 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         unattended_clearance=share(env, "RROTOR_UNATTENDED_CLEARANCE"),
         public_calls=count(env, "RROTOR_PUBLIC_CALLS_PER_MINUTE", 30),
         public_at_once=count(env, "RROTOR_PUBLIC_CALLS_AT_ONCE", 6),
+        public_queue=count(env, "RROTOR_PUBLIC_QUEUE", 200),
+        public_wait=count(env, "RROTOR_PUBLIC_WAIT", 20),
         redis=redis(env),
         redis_maxmemory=redis_maxmemory(env),
         call_depth=count(env, "RROTOR_CALL_DEPTH", 4),

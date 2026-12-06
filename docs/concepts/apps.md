@@ -142,8 +142,10 @@ version (a draft is never shown to a visitor). A visitor may call only the funct
 (each one of `app.functions`; 403 `E_APP_FUNCTION` for any other), never answers a waiting run (403
 `E_APP_FORBIDDEN`), and each address may ask `RROTOR_PUBLIC_CALLS_PER_MINUTE` (30) things of the public apps a
 minute (429 `E_RATE` past it). At most `RROTOR_PUBLIC_CALLS_AT_ONCE` (6) visitors' calls run at once, every
-visitor together, and two for one address: each is a run in its own process, and a call past either is refused at
-once (503 `E_BUSY`, `Retry-After: 5`), so a burst of visitors costs refusals, never the machine's memory. A
+visitor together, and two for one address: each is a run in its own process, and a call past either waits in line,
+addresses taking turns. At most `RROTOR_PUBLIC_QUEUE` (200) wait, four for one address, each for
+`RROTOR_PUBLIC_WAIT` (20) seconds; past those a call is refused (503 `E_BUSY`, `Retry-After: 5`), so a burst of
+visitors waits a moment, never runs the machine out of memory. A
 visitor's run has no subject: its functions run as the program, with nobody's CLIs,
 and are on record as any run. Signed-in viewers see a public app as before, by its roles.
 

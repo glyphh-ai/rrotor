@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ from typing import Any
 import pytest
 
 from rrotord import apps, streams
+from rrotord.admission import Admission
 from rrotord.catalogue import Catalogue
 from rrotord.errors import RrotorError
 from tests.daemon.api.conftest import Api
@@ -119,6 +121,19 @@ async def test_a_function_that_says_cache_is_run_once_and_served_again(local: Ap
     assert len(ran) == 2  # one run for each distinct inputs
     plain = await local.client.post(f"{at}call/ask")
     assert "Rrotor-Cache" not in plain.headers
+
+
+async def test_an_apps_files_are_read_once_and_the_least_used_let_go(local: Api, monkeypatch):
+    monkeypatch.setattr(apps, "HELD", OrderedDict())
+    monkeypatch.setattr(apps, "HELD_FILES", 2)
+    files = {"index.html": PAGE, "a.css": "p{}", "b.css": "q{}"}
+    status, made = await send(local, "POST", "/v1/apps", json=publish_body(files=files, program=ROWS))
+    assert status == 201, made
+    at = under(await local.client.get("/apps/board/"))
+    assert await (await local.client.get(f"{at}a.css")).text() == "p{}"
+    assert await (await local.client.get(f"{at}a.css")).text() == "p{}"  # from memory
+    assert await (await local.client.get(f"{at}b.css")).text() == "q{}"
+    assert len(apps.HELD) == 2 and not any(path == "" for _, path in apps.HELD)  # the page, used least, let go
 
 
 PUBLISH = """
@@ -242,7 +257,7 @@ async def test_a_public_app_opens_to_anyone_as_far_as_its_manifest_says(hosted: 
     monkeypatch.setattr(streams, "PER_ADDRESS", 0)  # every stream an address may follow is open already
     res = await client.get(f"{at}events")
     assert res.status == 429 and (await res.json())["error"]["code"] == "E_RATE"
-    monkeypatch.setattr(apps.Running, "PER_ADDRESS", 0)  # every call an address may have running is running already
+    monkeypatch.setattr(Admission, "PER_ADDRESS", 0)  # an address may have no call running, nor waiting
     res = await client.post(f"{at}call/rows", data=b'{"n": 1}')
     assert res.status == 503 and (await res.json())["error"]["code"] == "E_BUSY" and res.headers["Retry-After"] == "5"
     statuses = [(await client.get("/apps/board/")).status for _ in range(s.config.public_calls)]
@@ -311,21 +326,6 @@ def test_an_address_asks_its_share_a_minute_and_a_quiet_one_is_forgotten():
     at[0] = 121.5  # the first of b's asks is a minute old: it no longer counts
     limiter.take("b")
     assert list(limiter.seen["b"]) == [100.0, 121.5]
-
-
-def test_the_calls_running_at_once_are_capped_for_everyone_and_for_one_address():
-    running = apps.Running(3)
-    with running.one("a"), running.one("a"):
-        with pytest.raises(RrotorError, match="busy") as one_too_many, running.one("a"):
-            pass
-        assert one_too_many.value.code == "E_BUSY" and one_too_many.value.status == 503
-        with running.one("b"), pytest.raises(RrotorError, match="busy"), running.one("c"):  # three running: all wait
-            pass
-        assert running.by == {"a": 2}
-    assert running.by == {} and running.total == 0
-    with pytest.raises(ValueError, match="failed"), running.one("a"):  # a call that fails still gives its place back
-        raise ValueError("failed")
-    assert running.total == 0
 
 
 def test_an_ipv6_visitor_is_counted_by_their_64_and_a_mapped_one_by_their_ipv4():

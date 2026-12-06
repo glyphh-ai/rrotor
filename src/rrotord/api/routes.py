@@ -12,6 +12,7 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import hashlib
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ from rrotord import VERSION, apps, jobs, passes, streams
 from rrotord import ada as adas
 from rrotord import drain as drains
 from rrotord.access import Access
+from rrotord.admission import Admission
 from rrotord.aggregate import ClusterAudit
 from rrotord.api import mcp, ops, welcome, work
 from rrotord.api import visibility as visible
@@ -515,7 +517,10 @@ def setup(app: web.Application, s: Services) -> None:
         return apps.Apps(s.programs, s.catalogue, s.config.address)
 
     limiter = apps.Limiter(s.config.public_calls)
-    running = apps.Running(s.config.public_at_once)  # the visitors' calls running now
+    # the visitors' calls running now, and those waiting their turn (rrotord/admission.py)
+    running = Admission(
+        s.config.public_at_once, waiting=s.config.public_queue, wait=s.config.public_wait, key=apps.Limiter.key
+    )
     cache = s.cache if s.cache is not None else Cache(s.config.runtime_id or s.config.node_id)
     kept = Served(cache)  # the answers of functions that say `cache`, served again (rrotord/served.py)
     following: dict[str, int] = {}  # the streams a visitor's address holds open
@@ -593,12 +598,16 @@ def setup(app: web.Application, s: Services) -> None:
             data = passes.marked(data, plain, f"{plain}@{request.match_info['token']}/")
         headers = {
             "Content-Security-Policy": f"{apps.csp(app, public_url(request, s.config.public_host))}; {passes.SANDBOX}",
-            "Cache-Control": "no-store",
+            # asked again each time, answered 304 from memory when it is the same (its ETag)
+            "Cache-Control": "private, no-cache",
+            "ETag": '"' + hashlib.sha256(data).hexdigest()[:32] + '"',
             "X-Content-Type-Options": "nosniff",
             "Cross-Origin-Opener-Policy": "same-origin",
         }
         if kind in apps.INLINE:  # a PDF or an SVG opened as it is: the browser's own viewer, never a download
             headers["Content-Disposition"] = "inline"
+        if headers["ETag"] in request.headers.get("If-None-Match", ""):
+            return web.Response(status=304, headers=headers)
         return web.Response(body=data, content_type=kind, headers=headers)
 
     async def app_preflight(request: web.Request) -> web.Response:
@@ -618,7 +627,7 @@ def setup(app: web.Application, s: Services) -> None:
         async def run() -> dict[str, Any]:
             if not public:
                 return await ops.call(s, data, caller="app", origin="app")
-            with running.one(client_of(request) or "unknown"):
+            async with running.one(client_of(request) or "unknown"):
                 return await ops.call(s, data, caller="app", origin="app")
 
         found = version.manifest.functions.get(function)

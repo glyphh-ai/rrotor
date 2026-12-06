@@ -94,8 +94,10 @@ files at `/_v/<version>/<path>` (`immutable`), state with `max-age`. Pages, call
 2. Done: cached functions (section 3, `rrotord/served.py`), single flight and stale-while-revalidate, for apps'
    calls.
 3. Done: published state (section 4, `rrotord/state.py`) and `ctx.publish` in the SDK and its test harness.
-4. App files held in memory, `ETag`, public paths for a CDN (section 8).
-5. The admission queue and shared limits (section 5).
+4. Done: app files held in memory (`rrotord/apps.py`, `HELD`) and `ETag` with 304 on pages, files and state. Still
+   to do: public paths for a CDN (section 8).
+5. Done: the admission queue (`rrotord/admission.py`): a line, addresses taking turns, `RROTOR_PUBLIC_QUEUE` and
+   `RROTOR_PUBLIC_WAIT`. Still to do: limits shared across nodes, with step 7.
 6. Warm workers (section 6).
 7. Events across nodes (section 7).
 

@@ -216,6 +216,9 @@ def test_the_changes_that_wait_for_the_admin_and_the_admins_keys_are_read():
     assert config.load(SELF | {"RROTOR_PUBLIC_CALLS_PER_MINUTE": "5"}).public_calls == 5
     assert config.load(SELF).public_at_once == 6
     assert config.load(SELF | {"RROTOR_PUBLIC_CALLS_AT_ONCE": "2"}).public_at_once == 2
+    assert (config.load(SELF).public_queue, config.load(SELF).public_wait) == (200, 20)
+    queued = config.load(SELF | {"RROTOR_PUBLIC_QUEUE": "50", "RROTOR_PUBLIC_WAIT": "5"})
+    assert (queued.public_queue, queued.public_wait) == (50, 5)
     assert (config.load(SELF).redis, config.load(SELF).redis_maxmemory) == ("bundled", "64mb")
     assert config.load(SELF | {"RROTOR_REDIS": "OFF"}).redis == "off"
     shared = {"RROTOR_REDIS": "off", "RROTOR_REDIS_URL": "redis://cache.internal:6379/0"}

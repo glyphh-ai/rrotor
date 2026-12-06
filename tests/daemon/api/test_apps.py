@@ -122,8 +122,12 @@ async def test_an_app_is_published_listed_and_served_on_a_local_rrotor(local: Ap
     res = await local.client.get("/apps/board/")  # no token: the person's own machine's browser
     assert res.status == 200 and res.content_type == "text/html" and await text_of(res) == PAGE
     assert (
-        res.headers["Cache-Control"] == "no-store" and "cdnjs.cloudflare.com" in res.headers["Content-Security-Policy"]
+        res.headers["Cache-Control"] == "private, no-cache"
+        and "cdnjs.cloudflare.com" in res.headers["Content-Security-Policy"]
     )
+    same = await local.client.get(under(res), headers={"If-None-Match": res.headers["ETag"]})
+    assert same.status == 304  # asked again: answered from memory, nothing sent
+    assert (await local.client.get(under(res), headers={"If-None-Match": '"other"'})).status == 200
     # opened through its door, under a pass: sandboxed, its own origin, its answers readable by it alone
     assert under(res).startswith("/apps/board/@") and res.history[0].status == 302
     assert res.headers["Content-Security-Policy"].endswith(passes.SANDBOX)

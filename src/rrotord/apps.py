@@ -29,14 +29,13 @@ from __future__ import annotations
 
 import base64
 import binascii
-import contextlib
 import html
 import ipaddress
 import json
 import re
 import time
-from collections import deque
-from collections.abc import Callable, Iterator
+from collections import OrderedDict, deque
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote
@@ -49,6 +48,9 @@ from rrotord.store import read_json, write_json
 
 FILES_MAX, BYTES_MAX = 64, 16 * 1024 * 1024
 ROLES_MAX = 50
+# the apps' files served, held in memory by version folder and path (Apps.file): the ones used least go first
+HELD: OrderedDict[tuple[str, str], tuple[bytes, str]] = OrderedDict()
+HELD_FILES, HELD_BYTES = 2000, 64 * 1024 * 1024
 # The CDN hosts Claude Code's artifacts use, and esm.sh for the React shell's packages (the module docstring).
 CDN = (
     "https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://cdn.tailwindcss.com https://code.jquery.com "
@@ -362,38 +364,6 @@ class Limiter:
         asked.append(at)
 
 
-class Running:
-    """The public apps' calls running now (RROTOR_PUBLIC_CALLS_AT_ONCE): each is a run, its own process, so at most
-    `at_once` run at once for every visitor together and `PER_ADDRESS` for one address. A call past either is
-    refused at once (503 E_BUSY, try again shortly), never queued: a burst of visitors costs refusals, not the
-    machine's memory."""
-
-    PER_ADDRESS = 2
-
-    def __init__(self, at_once: int) -> None:
-        self.at_once = at_once
-        self.by: dict[str, int] = {}
-
-    @property
-    def total(self) -> int:
-        return sum(self.by.values())
-
-    @contextlib.contextmanager
-    def one(self, address: str) -> Iterator[None]:
-        address = Limiter.key(address)
-        if self.total >= self.at_once or self.by.get(address, 0) >= self.PER_ADDRESS:
-            raise RrotorError(
-                "This app is busy: try again in a few seconds.", code="E_BUSY", status=503, headers={"Retry-After": "5"}
-            )
-        self.by[address] = self.by.get(address, 0) + 1
-        try:
-            yield
-        finally:
-            self.by[address] -= 1
-            if not self.by[address]:
-                del self.by[address]
-
-
 def content_type(path: str) -> str:
     return TYPES.get(PurePosixPath(path).suffix.lower(), DEFAULT_TYPE)
 
@@ -545,6 +515,19 @@ class Apps:
         parts = relative.split("/")
         if {".", "..", ""} & set(parts) or parts[-1] in PRIVATE or parts[0] == "files":
             raise AppError("No such file in this app.", code="E_APP_MISSING", status=404)
+        at = (f"{version.src}@{version.deployed_at}", path.strip("/"))  # a version deployed again is another
+        held = HELD.get(at)  # a version's files never change once it is deployed: read once, served from memory
+        if held is not None:
+            HELD.move_to_end(at)
+            return held
+        found = Apps._read(version, app, path, relative, parts)
+        HELD[at] = found
+        while len(HELD) > HELD_FILES or sum(len(d) for d, _ in HELD.values()) > HELD_BYTES:
+            HELD.popitem(last=False)
+        return found
+
+    @staticmethod
+    def _read(version: Version, app: Any, path: str, relative: str, parts: list[str]) -> tuple[bytes, str]:
         target = Path(version.src, *parts)
         try:
             target.resolve().relative_to(version.src.resolve())
