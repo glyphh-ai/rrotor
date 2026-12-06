@@ -260,8 +260,13 @@ async def test_a_public_app_opens_to_anyone_as_far_as_its_manifest_says(hosted: 
     monkeypatch.setattr(Admission, "PER_ADDRESS", 0)  # an address may have no call running, nor waiting
     res = await client.post(f"{at}call/rows", data=b'{"n": 1}')
     assert res.status == 503 and (await res.json())["error"]["code"] == "E_BUSY" and res.headers["Retry-After"] == "5"
-    statuses = [(await client.get("/apps/board/")).status for _ in range(s.config.public_calls)]
-    assert statuses[-1] == 429 and (await (await client.get("/apps/board/")).json())["error"]["code"] == "E_RATE"
+    loads = [(await client.get("/apps/board/")).status for _ in range(s.config.public_calls + 5)]
+    assert 429 not in loads  # the door, the page and its files are reads: only calls count
+    statuses = [(await client.post(f"{at}call/rows", data=b"{}")).status for _ in range(s.config.public_calls)]
+    res = await client.post(f"{at}call/rows", data=b"{}")
+    assert 429 in statuses and res.status == 429 and (await res.json())["error"]["code"] == "E_RATE"
+    page = await client.get("/apps/board/", headers={"Accept": "text/html"})
+    assert page.status == 200  # still served: the page does not count against the minute
 
 
 async def test_an_app_that_is_not_public_still_asks_a_visitor_to_sign_in(hosted: Hosted):
