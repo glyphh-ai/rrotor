@@ -519,7 +519,11 @@ def setup(app: web.Application, s: Services) -> None:
     limiter = apps.Limiter(s.config.public_calls)
     # the visitors' calls running now, and those waiting their turn (rrotord/admission.py)
     running = Admission(
-        s.config.public_at_once, waiting=s.config.public_queue, wait=s.config.public_wait, key=apps.Limiter.key
+        s.config.public_at_once,
+        s.config.public_calls_per_address,
+        waiting=s.config.public_queue,
+        wait=s.config.public_wait,
+        key=apps.Limiter.key,
     )
     cache = s.cache if s.cache is not None else Cache(s.config.runtime_id or s.config.node_id)
     kept = Served(cache)  # the answers of functions that say `cache`, served again (rrotord/served.py)
@@ -665,7 +669,7 @@ def setup(app: web.Application, s: Services) -> None:
         public = await visiting(request)
         version = served().serving(app_of(request), viewer_roles(current().actor), passed(request), public)
         address = apps.Limiter.key(client_of(request) or "unknown")
-        if public and following.get(address, 0) >= streams.PER_ADDRESS:
+        if public and following.get(address, 0) >= (s.config.public_streams_per_address or streams.PER_ADDRESS):
             raise RrotorError("Too many streams open from this address.", code="E_RATE", status=429)
         last = request.headers.get("Last-Event-ID", "")
         response = web.StreamResponse(

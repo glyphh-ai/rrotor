@@ -220,6 +220,9 @@ def test_the_changes_that_wait_for_the_admin_and_the_admins_keys_are_read():
     queued = config.load(SELF | {"RROTOR_PUBLIC_QUEUE": "50", "RROTOR_PUBLIC_WAIT": "5"})
     assert (queued.public_queue, queued.public_wait) == (50, 5)
     assert (config.load(SELF).warm, config.load(SELF | {"RROTOR_WARM": "0"}).warm) == (2, 0)
+    assert (config.load(SELF).public_calls_per_address, config.load(SELF).public_streams_per_address) == (None, None)
+    office = config.load(SELF | {"RROTOR_PUBLIC_CALLS_PER_ADDRESS": "50", "RROTOR_PUBLIC_STREAMS_PER_ADDRESS": "9"})
+    assert (office.public_calls_per_address, office.public_streams_per_address) == (50, 9)
     for many in ("17", "-1", "two"):
         with pytest.raises(RrotorError, match="RROTOR_WARM is a whole number, 0 to 16"):
             config.load(SELF | {"RROTOR_WARM": many})
