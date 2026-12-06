@@ -71,6 +71,9 @@ def test_a_clis_install_and_a_pages_libraries_are_brought_in(tmp_path):
     page = {"kind": "app", "app": {"title": "Nous", "libraries": ["https://cdn.example.com"]}}
     made = placed(programs, {"name": "nous", **page}, "b" * 40)
     assert reviews.dependencies(None, made) == {"libraries": ["https://cdn.example.com"]}
+    mic = {"title": "Nous", "libraries": ["https://cdn.example.com"], "permissions": ["microphone"]}
+    asks = placed(programs, {"name": "nous", "kind": "app", "app": mic}, "c" * 40)
+    assert reviews.dependencies(made, asks) == {"permissions": ["microphone"]}  # the microphone waits for the admin
 
 
 @pytest.mark.parametrize(

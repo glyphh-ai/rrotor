@@ -117,6 +117,14 @@ A page is code someone else wrote, shown to a signed-in person. So it never runs
   is the pass's viewer, at the pass's version, with that app's functions alone (401 `E_APP_PASS` for a bad one).
 - **The API takes no cookie.** The session cookie is read on the doors and `/auth/` alone, never on `/v1` or `/mcp`:
   a page, or any other site, that sends it there is a caller with nothing.
+- **A host of its own, for the microphone.** No browser lets a page with an opaque origin use the microphone. An
+  app whose manifest says `"permissions": ["microphone"]` (a dependency: adding it waits for the admin) is, on a
+  rrotor at one label under its public domain (`<slug>.glyphh.app`), sent by its door to
+  `https://<slug>--<name, _ as ->.glyphh.app/apps/<name>/@<pass>/` instead. There the page is served unsandboxed,
+  with the same CSP otherwise and `Permissions-Policy: microphone=(self)`, so its origin is that host: the session
+  cookie is the rrotor host's alone (no `Domain`) and never sent there, and that host answers this app's paths under
+  its pass and nothing else (421), its door sending the viewer back to the rrotor's host. Anywhere else (a local
+  rrotor, one at a host of its own) the page stays sandboxed and has no microphone.
 
 ## The app at the root
 

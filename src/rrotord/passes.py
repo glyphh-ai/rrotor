@@ -15,7 +15,15 @@ the rrotor is a cross-origin request that carries no cookie. What it fetches und
 `Access-Control-Allow-Origin: null`, so the page reads its own answers; no other path answers it. A page's own
 relative addresses stay under its pass; a script rrotor puts in the page sends its absolute ones (`/apps/<name>/…`,
 `/…` at the root) there too, and `Referrer-Policy: no-referrer` keeps the pass from the hosts it loads libraries
-from."""
+from.
+
+**Own hosts.** No browser lets a page whose origin is opaque use the microphone, so an app whose manifest asks for
+it (`app.permissions`) is served on a host of its own instead, when the rrotor's host is one label under its public
+domain (a rrotor Glyphh hosts, `<slug>.glyphh.app`): `<slug>--<app, its _ as ->.<domain>`, one label, so the
+domain's wildcard certificate covers it. Its door, at the rrotor's host, sends the viewer there under a pass; there
+the page runs unsandboxed with `Permissions-Policy: microphone=(self)`, and its origin is still its own: the session
+cookie is the rrotor host's alone (no Domain), and the gate answers nothing on that host but this app's paths under
+its pass (a door asked for there is sent back to the rrotor's host)."""
 
 from __future__ import annotations
 
@@ -44,6 +52,33 @@ OPEN = {
     "Access-Control-Max-Age": "600",
     "Referrer-Policy": "no-referrer",
 }
+APART = "--"  # between a rrotor's slug and its app's name, in an app's own host
+ALLOWED = {"microphone": "microphone=(self)"}  # each permission an app may ask for, as its Permissions-Policy says
+
+
+def bare(host: str) -> str:
+    """A Host as compared: lower-cased, without a port or a trailing dot."""
+    return host.rsplit(":", 1)[0].lower().rstrip(".")
+
+
+def own_host(public_host: str | None, domain: str, app: str) -> str | None:
+    """The host an app is served on alone (`<slug>--<app>.<domain>`), when this rrotor's host is one label under
+    its public domain; None anywhere else (a local rrotor, a self-hosted one at its own host): there no page has one."""
+    if public_host is None:
+        return None
+    slug, dot, rest = bare(public_host).partition(".")
+    label = f"{slug}{APART}{app.replace('_', '-')}"
+    if not dot or rest != domain or APART in slug or len(label) > 63:
+        return None
+    return f"{label}.{domain}"
+
+
+def rrotor_of(host: str, domain: str) -> str | None:
+    """The rrotor's host an app's own host is under (`<slug>--<app>.<domain>` → `<slug>.<domain>`); None for any
+    other host."""
+    label, dot, rest = bare(host).partition(".")
+    slug, apart, app = label.partition(APART)
+    return f"{slug}.{domain}" if dot and rest == domain and apart and slug and app else None
 
 
 def _b64(raw: bytes) -> str:

@@ -11,9 +11,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
 
-from rrotord import apps, streams
+from rrotord import apps, passes, streams
 from rrotord.admission import Admission
+from rrotord.api.app import make
 from rrotord.catalogue import Catalogue
 from rrotord.errors import RrotorError
 from tests.daemon.api.conftest import Api
@@ -349,3 +352,65 @@ def test_the_root_app_kept_on_the_node(tmp_path):
     assert apps.default_app(tmp_path) is None
     apps.set_default_app(tmp_path, "nous")
     assert apps.default_app(tmp_path) == "nous"
+
+
+async def test_a_page_that_asks_for_the_microphone_is_served_on_its_own_host(tmp_path: Path, short_dir: Path):
+    h = await open_self_hosted(tmp_path, short_dir, role="member", groups=("SRE",))
+    s = h.api.services
+    await h.api.client.close()
+    s.config = dataclasses.replace(s.config, public_host="acme.glyphh.app")  # a rrotor Glyphh hosts
+    client: TestClient[web.Request, web.Application] = TestClient(TestServer(make(s)))
+    await client.start_server()
+    h.api.client = client
+    main, apart = {"Host": "acme.glyphh.app"}, {"Host": "acme--board.glyphh.app"}
+    try:
+        res = await client.post(
+            "/v1/apps",
+            json=publish_body(public=True, permissions=["microphone"]),
+            headers={"Authorization": f"Bearer {h.signed_in}", **main},
+        )
+        made = await res.json()
+        assert made["review"]["dependencies"] == {"permissions": ["microphone"], "public": ["page"]}, made
+        res = await client.post(
+            f"/v1/reviews/{made['review']['id']}/approve", json={}, headers={**h.api.auth(), **main}
+        )
+        assert res.status == 200, await res.text()
+        catalogue(h.api).set_one("board", 1, "approved", [])
+        res = await client.get("/apps/board/x?y=1", headers=main, allow_redirects=False)
+        where = res.headers["Location"]
+        assert res.status == 302 and where.startswith("https://acme--board.glyphh.app/apps/board/@"), where
+        assert where.endswith("/x?y=1")
+        at = where.removeprefix("https://acme--board.glyphh.app").removesuffix("x?y=1")
+        res = await client.get(at, headers=apart)
+        policy = res.headers["Content-Security-Policy"]
+        assert res.status == 200 and await text_of(res) == PAGE
+        assert res.headers["Permissions-Policy"] == "microphone=(self)"
+        assert "sandbox" not in policy and "connect-src 'self';" in policy, policy
+        res = await client.post(f"{at}call/nope", data=b"{}", headers=apart)  # its calls: under its pass, its host
+        assert res.status == 403 and (await res.json())["error"]["code"] == "E_APP_FUNCTION"
+        assert (await client.options(f"{at}call/nope", headers=apart)).status == 204  # a preflight, were one sent
+        # nothing else on its host: no API, no other app, no session; its door is the rrotor's host's
+        assert (await client.get("/v1/apps", headers={**h.api.auth(), **apart})).status == 421
+        assert (await client.get("/apps/other/", headers=apart, allow_redirects=False)).status == 421
+        assert (await client.head("/apps/board/", headers=apart, allow_redirects=False)).status == 421
+        res = await client.get("/apps/board/", headers=apart, allow_redirects=False)
+        assert res.status == 302 and res.headers["Location"] == "https://acme.glyphh.app/apps/board/"
+        res = await client.get(at.replace("@", "@x"), headers=apart, allow_redirects=False)  # a pass no good here
+        assert res.status == 302 and res.headers["Location"] == "/apps/board/"  # its door, which sends it back
+        res = await client.get(at, headers={"Host": "acme--other.glyphh.app"}, allow_redirects=False)
+        assert res.status == 421  # another app's host
+        res = await client.get(at, headers=main)  # under its pass at the rrotor's own host: sandboxed, as ever
+        assert res.status == 200 and "sandbox" in res.headers["Content-Security-Policy"]
+        assert "Permissions-Policy" not in res.headers
+    finally:
+        await s.runner.shutdown()
+        await client.close()
+
+
+def test_an_apps_own_host_is_one_label_under_the_domain():
+    assert passes.own_host("Nous.glyphh.app", "glyphh.app", "nous_app") == "nous--nous-app.glyphh.app"
+    assert passes.rrotor_of("nous--nous-app.glyphh.app:443", "glyphh.app") == "nous.glyphh.app"
+    for public_host in (None, "rrotor.acme.com", "a.b.glyphh.app", "x--y.glyphh.app", "x" * 60 + ".glyphh.app"):
+        assert passes.own_host(public_host, "glyphh.app", "nous_app") is None, public_host
+    for host in ("nous.glyphh.app", "--x.glyphh.app", "nous--.glyphh.app", "nous--x.other.app"):
+        assert passes.rrotor_of(host, "glyphh.app") is None, host
