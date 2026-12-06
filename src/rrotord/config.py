@@ -106,6 +106,9 @@ class Config:
     public_queue: int = 200
     # RROTOR_PUBLIC_WAIT: the seconds one may wait before it is refused 503 E_BUSY
     public_wait: int = 20
+    # RROTOR_WARM (docs/specs/app-server.md, 6): the workers started ahead for each program version called in the
+    # last ten minutes, in their sandbox with the program imported (rrotord/runner/warm.py); 0: none
+    warm: int = 2
     # RROTOR_REDIS (docs/specs/app-server.md, 2): `bundled` (the image's redis-server, started and supervised by
     # rrotord on a unix socket), `off` (the cache in memory, on this node only) or a redis:// or unix:// URL several
     # machines share; RROTOR_REDIS_URL names the URL too, and wins
@@ -207,6 +210,16 @@ def on_off(env: Mapping[str, str], name: str, default: str = "off") -> bool:
     if value not in ("on", "off"):
         raise RrotorError(f"{name} is on or off.", code="E_CONFIG")
     return value == "on"
+
+
+def warm(env: Mapping[str, str]) -> int:
+    """RROTOR_WARM: a whole number, 0 (none started ahead) to 16."""
+    text = env.get("RROTOR_WARM", "").strip()
+    if not text:
+        return 2
+    if not text.isdigit() or int(text) > 16:
+        raise RrotorError("RROTOR_WARM is a whole number, 0 to 16.", code="E_CONFIG")
+    return int(text)
 
 
 @overload
@@ -507,6 +520,7 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         public_at_once=count(env, "RROTOR_PUBLIC_CALLS_AT_ONCE", 6),
         public_queue=count(env, "RROTOR_PUBLIC_QUEUE", 200),
         public_wait=count(env, "RROTOR_PUBLIC_WAIT", 20),
+        warm=warm(env),
         redis=redis(env),
         redis_maxmemory=redis_maxmemory(env),
         call_depth=count(env, "RROTOR_CALL_DEPTH", 4),

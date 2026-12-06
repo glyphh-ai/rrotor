@@ -59,6 +59,7 @@ import json
 import logging
 import shutil
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -89,6 +90,7 @@ from rrotord.proxy import EgressProxy
 from rrotord.rules import Rules, observed
 from rrotord.runner.launch import Launcher, Spec
 from rrotord.runner.record import WAITING, Records, Run, new_id, now, owner_of
+from rrotord.runner.warm import Held, Key, Warm
 from rrotord.runner.worker import Worker
 from rrotord.sandbox import bwrap
 from rrotord.sandbox.probe import Layers
@@ -206,8 +208,11 @@ class Runner:
         call_seconds: float = CALL_SECONDS,
         connections: Connections | None = None,
         concurrent: int = CONCURRENT,
+        warm: int = 0,
     ) -> None:
         self.call_depth, self.call_runs, self.call_seconds = call_depth, call_runs, call_seconds
+        self.warm = Warm(warm)  # the workers started ahead, for the versions called lately (rrotord/runner/warm.py)
+        self.warming: set[asyncio.Task[None]] = set()
         self.concurrent = concurrent  # the workers that go at once; a run past it is refused, never queued
         self.notes: dict[str, dict[str, int]] = {}  # each run's messages so far, by kind, and their bytes
         self.spent: dict[str, int] = {}  # each chain's children so far, by the chain's id (its budget of runs)
@@ -594,7 +599,7 @@ class Runner:
             }
         if speaks is not None:
             spec["agent"] = {"prompt": run.inputs.get("prompt")}
-        await self._start(run, found, mounts, cli=spec, function=CLI, hosts=sorted(hosts), **paths)
+        await self._start(run, found, mounts, None, cli=spec, function=CLI, hosts=sorted(hosts), **paths)
 
     def _meter(self, run: Run) -> Meter:
         """A CLI run's inference, as its proxy meets it: counted to the run, the program that ran the CLI (else the
@@ -789,15 +794,20 @@ class Runner:
         if self.guard is not None and "sqlite" in manifest.databases:  # its database, in the catalog as it is now
             self.guard.sqlite(run.program, self.programs.data(run.program) / "db.sqlite3")
         hosts = frozenset() if run.trial else manifest.egress()  # its hosts, and each MCP connection's
-        socket = await self.proxy.open(run.id, hosts, lambda e: self.records.log(run.id, e)) if hosts else None
         given = tuple((g.path, g.write) for g in shared)
-        mounts = dataclasses.replace(self._mounts(run.program, found, socket), folders=given)
+        held = None if run.trial or given else await self._take_warm(run, found)
+        if held is not None:
+            mounts = held.mounts
+        else:
+            socket = await self.proxy.open(run.id, hosts, lambda e: self.records.log(run.id, e)) if hosts else None
+            mounts = dataclasses.replace(self._mounts(run.program, found, socket), folders=given)
         if run.trial:  # its files and data read, never written; what else it asks is refused here (`_held`)
             mounts = dataclasses.replace(mounts, readonly=True)
         await self._start(
             run,
             found,
             mounts,
+            held,
             folders=[g.view() for g in shared],
             function=run.function,
             inputs=run.inputs,
@@ -1304,32 +1314,42 @@ class Runner:
         except RrotorError as err:
             return failed("catalog", err.code, err.message)
 
-    async def _start(self, run: Run, found: Version, mounts: bwrap.Mounts, **start: Any) -> None:
-        """The run's worker started in its sandbox and sent `start`, then its first Result awaited."""
+    async def _start(
+        self, run: Run, found: Version, mounts: bwrap.Mounts, held: Held | None = None, **start: Any
+    ) -> None:
+        """The run's worker started in its sandbox (or one started ahead, `held`, taken) and sent `start`, then its
+        first Result awaited."""
         manifest = found.manifest
         limits = bwrap.Limits(manifest.limits.memory_mb, self._seconds(run, found) + 5)
         if len(self.workers) >= self.concurrent:
+            if held is not None:
+                await held.worker.stop(grace=0)
             await self.proxy.close(run.id)
             busy = f"{self.concurrent} runs are going on this rrotor now, its most at once: call it again shortly."
             await self._finish(run, failed("sandbox", "E_BUSY", busy))
             return
-        try:
-            with self._span("rrotor.sandbox.start", run):
-                worker = await Worker.start(
-                    self.launcher,
-                    lambda fd: Spec(mounts, limits, fd),
-                    lambda m: self._note(run, m),
-                    lambda ask: self.program_cli(run, ask),
-                    lambda ask: self.program_graph(run, ask),
-                    lambda ask: self.program_ada(run, ask),
-                    lambda ask: self.program_duck(run, ask),
-                    lambda ask: self.program_catalog(run, ask),
-                    lambda ask: self.program_connection(run, ask),
-                )
-        except OSError as err:
-            await self.proxy.close(run.id)
-            await self._finish(run, failed("sandbox", "E_SANDBOX", f"The sandbox did not start: {err}"))
-            return
+        serves = (
+            lambda m: self._note(run, m),
+            lambda ask: self.program_cli(run, ask),
+            lambda ask: self.program_graph(run, ask),
+            lambda ask: self.program_ada(run, ask),
+            lambda ask: self.program_duck(run, ask),
+            lambda ask: self.program_catalog(run, ask),
+            lambda ask: self.program_connection(run, ask),
+        )
+        if held is not None:
+            worker = held.worker
+            worker.bind(*serves)
+            for note in held.notes:  # what it said while it waited (its import's output), the run's now
+                self._note(run, note)
+        else:
+            try:
+                with self._span("rrotor.sandbox.start", run):
+                    worker = await Worker.start(self.launcher, lambda fd: Spec(mounts, limits, fd), *serves)
+            except OSError as err:
+                await self.proxy.close(run.id)
+                await self._finish(run, failed("sandbox", "E_SANDBOX", f"The sandbox did not start: {err}"))
+                return
         self.workers[run.id] = worker
         self.current[run.id] = run
         await worker.send(
@@ -1342,6 +1362,75 @@ class Runner:
         if run.id in self.cancelling:  # cancelled while its worker started: the worker keeps it, and stops at once
             await worker.send("cancel")
         await self._await_result(run, worker, found)
+
+    @staticmethod
+    def _key(found: Version) -> Key:
+        return (found.program, found.version, f"{found.root}@{found.deployed_at}")
+
+    async def _take_warm(self, run: Run, found: Version) -> Held | None:
+        """A worker of this version started ahead, the run's, its proxy with it (none: the run starts its own); more
+        are started behind it."""
+        key = self._key(found)
+        held, gone = self.warm.take(key)
+        for worker in gone:
+            await self._let_go(worker)
+        self._top_up(found)
+        if held is None:
+            return None
+        socket = held.mounts.proxy
+        if dataclasses.replace(self._mounts(run.program, found, socket), folders=()) != held.mounts:
+            await self._let_go(held)  # what the run is given changed since it started (a follower now): not this one
+            return None
+        if socket is not None:
+            self.proxy.adopt(held.slot, run.id, lambda e: self.records.log(run.id, e))
+        for entry in held.proxied:  # what its proxy saw while it waited (its import's requests), the run's now
+            self.records.log(run.id, entry)
+        return held
+
+    def _top_up(self, found: Version) -> None:
+        for _ in range(self.warm.wanted(self._key(found))):
+            task = asyncio.create_task(self._warm_up(found))
+            self.warming.add(task)
+            task.add_done_callback(self.warming.discard)
+
+    async def _warm_up(self, found: Version) -> None:
+        """One worker started ahead for this version: its proxy opened under a slot of its own, its sandbox started,
+        told `warm` (locked down, the program imported), kept until a run takes it."""
+        key, slot, manifest = self._key(found), f"warm-{uuid.uuid4().hex}", found.manifest
+        proxied: list[dict[str, Any]] = []
+        notes: list[dict[str, Any]] = []
+        held = None
+        try:
+            hosts = manifest.egress()
+            socket = await self.proxy.open(slot, hosts, proxied.append) if hosts else None
+            mounts = self._mounts(found.program, found, socket)
+            limits = bwrap.Limits(manifest.limits.memory_mb, manifest.limits.seconds + 5)
+            worker = await Worker.start(self.launcher, lambda fd: Spec(mounts, limits, fd), notes.append)
+            held = Held(worker, mounts, slot, notes, proxied)
+            sent = await worker.send(
+                "warm", sandbox=self.launcher.sandbox(mounts), readonly=mounts.readonly, **self.launcher.paths(mounts)
+            )
+            if not sent:
+                raise OSError("the worker went away")
+        except (OSError, RrotorError):
+            if held is not None:
+                await held.worker.stop(grace=0)
+            await self.proxy.close(slot)
+            held = None
+        spare = self.warm.started(key, held)
+        if spare is not None:  # its version was let go while it started
+            await self._let_go(spare)
+        for quiet in self.warm.idled():
+            await self._let_go(quiet)
+
+    async def _let_go(self, held: Held) -> None:
+        await held.worker.stop(grace=0)
+        await self.proxy.close(held.slot)
+
+    async def drop_warm(self, program: str) -> None:
+        """A removed program's workers started ahead, stopped."""
+        for held in self.warm.drop(program):
+            await self._let_go(held)
 
     async def _await_result(self, run: Run, worker: Worker, found: Version) -> None:
         began = time.monotonic()
@@ -1596,6 +1685,11 @@ class Runner:
         for worker in list(self.workers.values()):
             await worker.stop(grace=1)
         self.workers.clear()
+        for task in list(self.warming):
+            task.cancel()
+        await asyncio.gather(*self.warming, return_exceptions=True)
+        for held in self.warm.drain():
+            await self._let_go(held)
         await self.connections.close()
         if self.graph is not None:
             self.graph.close()

@@ -219,6 +219,10 @@ def test_the_changes_that_wait_for_the_admin_and_the_admins_keys_are_read():
     assert (config.load(SELF).public_queue, config.load(SELF).public_wait) == (200, 20)
     queued = config.load(SELF | {"RROTOR_PUBLIC_QUEUE": "50", "RROTOR_PUBLIC_WAIT": "5"})
     assert (queued.public_queue, queued.public_wait) == (50, 5)
+    assert (config.load(SELF).warm, config.load(SELF | {"RROTOR_WARM": "0"}).warm) == (2, 0)
+    for many in ("17", "-1", "two"):
+        with pytest.raises(RrotorError, match="RROTOR_WARM is a whole number, 0 to 16"):
+            config.load(SELF | {"RROTOR_WARM": many})
     assert (config.load(SELF).redis, config.load(SELF).redis_maxmemory) == ("bundled", "64mb")
     assert config.load(SELF | {"RROTOR_REDIS": "OFF"}).redis == "off"
     shared = {"RROTOR_REDIS": "off", "RROTOR_REDIS_URL": "redis://cache.internal:6379/0"}

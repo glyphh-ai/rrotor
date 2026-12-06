@@ -32,6 +32,7 @@ is required, or malformed, stops it at start with `E_CONFIG`, naming the variabl
 | `RROTOR_PUBLIC_CALLS_AT_ONCE` | `6` | The public apps' calls that run at once, every visitor together (two for one address); one past it waits its turn ([apps](../concepts/apps.md#public-apps)) |
 | `RROTOR_PUBLIC_QUEUE` | `200` | The public calls that may wait for room, every address together (four for one address); one past it is refused 503 `E_BUSY` |
 | `RROTOR_PUBLIC_WAIT` | `20` | The seconds a public call may wait its turn before it is refused 503 `E_BUSY` |
+| `RROTOR_WARM` | `2` | The workers started ahead for each program version called in the last ten minutes, in their sandbox with the program imported, so a run skips the start (0 to 16; 0: none). Each still serves one run |
 | `RROTOR_ADMIN_KEYS_SHA256` | none | The runtime keys that are the admin's, by their SHA-256, comma-separated; none: every runtime key is |
 | `RROTOR_FOLDERS` | none | The folders of this machine a run may be given, absolute paths joined by `:` ([the machine's folders](../concepts/folders.md)) |
 | `RROTOR_PLATFORM_ORIGIN` | none | The one web origin whose pages may read this rrotor from a browser (`GET /v1/folders`, `/v1/work`) |

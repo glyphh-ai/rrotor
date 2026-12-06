@@ -356,6 +356,7 @@ async def removal(s: Services, name: str, purge: bool = False) -> dict[str, Any]
         duck = guard.ducks.drop(name) if guard.ducks is not None else 0
         datasets = guard.access.forget_owned(name)
     s.runner.states.forget(name)  # what it published (ctx.publish)
+    await s.runner.drop_warm(name)  # its workers started ahead
     gone = s.programs.drop(name)
     return {
         "program": name,

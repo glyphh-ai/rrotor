@@ -98,7 +98,8 @@ files at `/_v/<version>/<path>` (`immutable`), state with `max-age`. Pages, call
    to do: public paths for a CDN (section 8).
 5. Done: the admission queue (`rrotord/admission.py`): a line, addresses taking turns, `RROTOR_PUBLIC_QUEUE` and
    `RROTOR_PUBLIC_WAIT`. Still to do: limits shared across nodes, with step 7.
-6. Warm workers (section 6).
+6. Done: warm workers (`rrotord/runner/warm.py`, `RROTOR_WARM`): locked down and the program imported before the
+   run, its proxy adopted by the run. Still to do: `"reuse": true`.
 7. Events across nodes (section 7).
 
 Each step ships with its tests (the suite stays at 100% coverage), its docs and a release note.
