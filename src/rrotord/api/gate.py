@@ -50,6 +50,7 @@ from rrotord.errors import Forbidden, RrotorError, Unauthorized
 from rrotord.introspect import NOBODY, Identity, Introspector
 from rrotord.licence import HOW
 from rrotord.passes import Passes
+from rrotord.passes import under as under_pass
 from rrotord.route import Router, under
 
 log = logging.getLogger("rrotor.gate")
@@ -196,6 +197,13 @@ def paged(request: web.Request, root: Callable[[], str | None]) -> bool:
     return not name.startswith("app:root") or root() is not None
 
 
+def preflight(request: web.Request) -> bool:
+    """A browser's ask before a page's call under its pass: it carries no pass worth checking and no credential, and
+    answers only what is allowed (rrotord/api/routes.py, `app_preflight`), so it is let through. Refused, the page's
+    call would fail with no answer it can read, never learning that its pass ran out (and asking again and again)."""
+    return request.method == "OPTIONS" and under_pass(request)
+
+
 def browsing(request: web.Request, root: Callable[[], str | None]) -> bool:
     """A request a browser makes with its session cookie: an app's door (never what is under its pass, never the
     API: an app's page must not be able to ride the session; rrotord/passes.py), and the sign-in."""
@@ -267,7 +275,7 @@ def gate(
 
     @web.middleware
     async def local(request: web.Request, handler: Handler) -> web.StreamResponse:
-        if request.path in OPEN:
+        if request.path in OPEN or preflight(request):
             return await handler(request)
         if request.host not in hosts:
             raise Forbidden("This API answers only on its loopback address.", code="E_HOST")
@@ -332,7 +340,7 @@ def gate(
 
     @web.middleware
     async def hosted(request: web.Request, handler: Handler) -> web.StreamResponse:
-        if request.path in OPEN:
+        if request.path in OPEN or preflight(request):
             return await handler(request)
         elsewhere = (
             await route_self(request, config, router)

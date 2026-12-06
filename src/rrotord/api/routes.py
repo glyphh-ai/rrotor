@@ -27,7 +27,7 @@ from rrotord import drain as drains
 from rrotord.access import Access
 from rrotord.admission import Admission
 from rrotord.aggregate import ClusterAudit
-from rrotord.api import mcp, ops, welcome, work
+from rrotord.api import mcp, ops, pages, welcome, work
 from rrotord.api import visibility as visible
 from rrotord.api.gate import METADATA, SCOPE, public_url, viewer_roles
 from rrotord.audit import Audit, client_of, current
@@ -529,12 +529,14 @@ def setup(app: web.Application, s: Services) -> None:
     kept = Served(cache)  # the answers of functions that say `cache`, served again (rrotord/served.py)
     following: dict[str, int] = {}  # the streams a visitor's address holds open
 
-    async def visiting(request: web.Request) -> bool:
-        """Whether the caller is a visitor nobody signed in (a public app's), counted against their address (on
-        every node, when the cache is shared)."""
+    async def visiting(request: web.Request, counted: bool = False) -> bool:
+        """Whether the caller is a visitor nobody signed in (a public app's). A call (`counted`: a run, the cost) is
+        counted against their address's minute, on every node when the cache is shared; the door, the page and its
+        files, published state and the stream are reads served from memory, and are not."""
         if current().actor.get("type") != "public":
             return False
-        await limiter.take_shared(cache, client_of(request) or "unknown")
+        if counted:
+            await limiter.take_shared(cache, client_of(request) or "unknown")
         return True
 
     def app_of(request: web.Request) -> str:
@@ -550,8 +552,8 @@ def setup(app: web.Application, s: Services) -> None:
         return f"/apps/{name}/" if name else "/"
 
     def refused(err: apps.AppError, roles: set[str] | None, public: bool) -> web.Response:
-        page = apps.refused_page(err, signed_in=roles is not None and not public)
-        return web.Response(text=page, status=err.status, content_type="text/html", headers={"X-Error": err.code})
+        signed_in = roles is not None and not public
+        return pages.page(err.status, err.code, err.message, signed_in=signed_in, headers=err.headers)
 
     async def app_door(request: web.Request) -> web.Response:
         """An app's address without a pass, which a browser opens (rrotord/passes.py): the viewer the gate let in,
@@ -632,6 +634,7 @@ def setup(app: web.Application, s: Services) -> None:
         async def run() -> dict[str, Any]:
             if not public:
                 return await ops.call(s, data, caller="app", origin="app")
+            await visiting(request, counted=True)  # a run, the cost: an answer from the cache is not counted
             async with running.one(client_of(request) or "unknown"):
                 return await ops.call(s, data, caller="app", origin="app")
 

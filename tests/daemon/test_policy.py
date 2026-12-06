@@ -419,3 +419,68 @@ def test_a_program_another_calls_stays_an_empty_node_while_it_is_called(tmp_path
     assert graph.node("program", "asker")["props"] == {} and graph.node("program", "asker")["in_total"] == 1
     programs.drop("front")
     assert refusal(graph.node, "program", "asker") == (404, "E_GRAPH_NODE")  # called no longer: gone
+
+
+def test_a_grant_of_use_names_a_person_role_or_key_and_one_thing_used(access, tmp_path):
+    def use(to: str = "role:sales", **on: Any) -> dict[str, Any]:
+        return {"grants": [{"id": "g", "to": to, "action": "use", "on": on or {"app": "board"}}]}
+
+    for bad in (
+        use("program:front"),
+        use("operator"),
+        use(app="board", program="p"),
+        use(app="board", function="f"),
+        use(thing="x"),
+        use(rrotor="this"),
+        use(app="Not A Name"),
+        {"grants": [{"id": "g", "to": "*", "action": "use", "on": {"app": "x"}, "columns": ["a"]}]},
+        {"uses": {"rrotor": "maybe"}},
+        {"uses": {"datasets": "deny"}},
+        {"uses": "deny"},
+        {"sign_in": "sometimes"},
+        {"grants": [{"id": "g", "to": "*", "action": "fly", "on": {"dataset": "x"}}]},
+    ):
+        assert refusal(access.set_plan, bad, "operator") == (422, "E_ACCESS"), bad
+    plan = access.set_plan({**use(), "uses": {"app": "deny"}, "sign_in": "required"}, "operator")
+    assert (plan["uses"], plan["sign_in"], access.sign_in_required()) == ({"app": "deny"}, "required", True)
+    plan = access.set_plan({"grants": []}, "operator")  # what is not said again stays
+    assert (plan["uses"], plan["sign_in"]) == ({"app": "deny"}, "required")
+    assert "uses" not in Access(Graph(tmp_path / "other")).set_plan({}, "operator")
+
+
+def test_a_use_is_decided_by_the_first_grant_that_holds_else_the_plans_uses(access, clock):
+    sales = Principal("person", "ann", roles=frozenset({"sales"}))
+    grants = [
+        {"id": "late", "to": "role:sales", "action": "use", "on": {"program": "p"}, "when": "hour >= 23"},
+        {"id": "any-fn", "to": "role:sales", "action": "use", "on": {"program": "q", "function": "start"}},
+        {"id": "all-apps", "to": "*", "action": "use", "on": {"app": "*"}},
+        {"id": "a-read", "to": "*", "action": "read", "on": {"dataset": "x"}},
+    ]
+    access.set_plan({"grants": grants, "uses": {"program": "deny"}}, "operator")
+    assert access.decide_use(sales, "program", "p")["rule"] == "late"  # not proved now: refused by it
+    assert not access.decide_use(sales, "program", "p")["allowed"]
+    assert access.decide_use(sales, "program", "q", "start")["allowed"]
+    assert access.decide_use(sales, "program", "q", "other")["rule"] == "default-deny"
+    assert access.decide_use(Principal("public"), "app", "board")["rule"] == "all-apps"
+    assert access.decide_use(sales, "connection", "crm")["rule"] == "default:connection"
+    assert access.require_use(sales, "rrotor")["allowed"]
+    assert refusal(access.require_use, sales, "program", "p") == (403, "E_USE_DENIED")
+    access.set_plan({"uses": {"rrotor": "deny"}}, "operator")
+    with pytest.raises(RrotorError, match="may not use this rrotor"):
+        access.require_use(sales, "rrotor")
+
+
+def test_the_orgs_roles_are_checked_whole_and_read_with_the_plan(access):
+    for bad, said in (
+        ({"grants": "x"}, "at most"),
+        ({"grants": [{"id": "r", "to": "*", "action": "read", "on": {"dataset": "d"}}]}, "use and nothing else"),
+        ({"uses": {"thing": "deny"}}, "uses says"),
+        ({"sign_in": "maybe"}, "sign_in is open or required"),
+    ):
+        with pytest.raises(RrotorError, match=said):
+            access.set_org_plan(bad)
+    gmail = {"id": "r-gmail", "to": "role:sre", "action": "use", "on": {"connection": "google-sheets"}}
+    access.set_org_plan({"uses": {"connection": "deny"}, "grants": [gmail]})
+    sre = Principal("person", "ann", roles=frozenset({"sre"}))
+    assert access.decide_use(sre, "connection", "google-sheets")["rule"] == "r-gmail"  # an app's slug, by the org
+    assert not access.decide_use(sre, "connection", "crm")["allowed"]  # closed by the org, open here

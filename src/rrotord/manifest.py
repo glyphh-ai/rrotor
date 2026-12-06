@@ -684,6 +684,9 @@ class Manifest(BaseModel):
     duck: Literal["read", "write"] | None = None
     # its calls may carry folders of this machine (rrotord/folders.py), mounted for the run and told as ctx.folders
     folders: bool = False
+    # its worker is kept live and serves its calls on threads, sharing its module (rrotord/runner/live.py); false: a
+    # process of its own for each run (it keeps one call's things in its globals, or runs what a person gave it)
+    reuse: bool = True
     # it may propose a version of a program (ctx.propose): placed, screened, and waiting for the admin always
     propose: bool = False
     # the runs' history of every program here (ctx.history): what ran and how it ended, never inputs or results

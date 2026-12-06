@@ -550,7 +550,11 @@ GRAPH_TOOLS: tuple[Tool, ...] = (
         "person:<subject>, role:<role>, key:<id>, operator or *), action (read or write), on ({dataset}, or any of "
         "{kind, owner, tag}), columns (those granted; none: all), when (a condition over hour, minute, time (hhmm), "
         "weekday (0 Monday), day, month, year, date (yyyymmdd), all UTC, clearance, classification), clearance (the "
-        "highest classification it reaches)}. version shows an earlier one.",
+        "highest classification it reaches)}. A grant of use says who may use what: {to (person:<subject>, "
+        'role:<role>, key:<id> or *), action: use, on ({rrotor: "*"}, {app}, {program, function?} or {connection}, '
+        "each by name or *)}; uses says allow or deny for each of rrotor, app, program, connection when no grant of "
+        "use names it (allow: nothing is closed until the org closes it; the admin is never held to it); sign_in "
+        "required opens nothing to a visitor nobody signed in, a public app's too. version shows an earlier one.",
         _obj({"version": {"type": "integer", "minimum": 1}}),
         lambda s, a: ops.access_plan(s, "show", a),
         True,
@@ -559,8 +563,17 @@ GRAPH_TOOLS: tuple[Tool, ...] = (
         "access_set",
         "Set the access plan: grants replaces the whole list (read access_show first and send every grant that "
         "stays), defaults changes a kind's default. Each change is a new version and an audit event. A grant with "
-        "columns lets its principal read those columns alone, through the runtime's DuckDB.",
-        _obj({"grants": {"type": "array", "items": {"type": "object"}}, "defaults": {"type": "object"}}),
+        "columns lets its principal read those columns alone, through the runtime's DuckDB. uses closes the rrotor, "
+        "apps, programs or connections to all but those a grant of use names; sign_in: required closes it to anyone "
+        "not signed in.",
+        _obj(
+            {
+                "grants": {"type": "array", "items": {"type": "object"}},
+                "defaults": {"type": "object"},
+                "uses": {"type": "object"},
+                "sign_in": {"type": "string", "enum": ["open", "required"]},
+            }
+        ),
         lambda s, a: ops.access_plan(s, "set", a),
     ),
     Tool(
@@ -568,17 +581,21 @@ GRAPH_TOOLS: tuple[Tool, ...] = (
         "Ask the access plan without touching data: may principal (program:<name>, agent:<name>, person:<subject>, "
         "key:<id>, operator) read or write dataset at a moment (at, ISO 8601; none: now), acting with clearance "
         "(1 unless said) and, a person, these roles. Answers {allowed, rule (owner, a grant's id, default:<kind>, "
-        "default-deny or classification), verdict (proved or refuted, where a grant's when decided), columns}.",
+        "default-deny or classification), verdict (proved or refuted, where a grant's when decided), columns}. "
+        "action call asks of callee (<program>.<function>); action use asks whether a person or key may use "
+        "used: rrotor, app:<name>, program:<name>[.<function>] or connection:<name>.",
         _obj(
             {
                 "principal": {"type": "string"},
-                "action": {"type": "string", "enum": ["read", "write"]},
+                "action": {"type": "string", "enum": ["read", "write", "call", "use"]},
                 "dataset": {"type": "string"},
+                "callee": {"type": "string"},
+                "used": {"type": "string"},
                 "at": {"type": "string"},
                 "clearance": {"type": "number", "minimum": 0, "maximum": 1},
                 "roles": {"type": "array", "items": {"type": "string"}},
             },
-            ["principal", "action", "dataset"],
+            ["principal", "action"],
         ),
         lambda s, a: ops.access_plan(s, "check", a),
         True,

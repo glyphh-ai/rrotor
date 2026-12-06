@@ -29,7 +29,8 @@
 | `needs` | The parts it imports from, by name ([parts](../concepts/parts.md)) |
 | `data` | `true` mounts its persistent data folder at `/data` |
 | `databases` | `sqlite`: a SQLite database, `/data/db.sqlite3` in its data folder (mounted, as `data` would), opened as `ctx.db`; it keeps data, so every call runs on a cluster's head. `postgres`, `mongodb`, `neo4j` are parts, not built yet ([parts](../concepts/parts.md)) |
-| `limits` | `seconds` (1 to 3600, default 300) and `memory_mb` (64 to 8192, default 512) per run |
+| `limits` | `seconds` (1 to 3600, default 300) and `memory_mb` (64 to 8192, default 512) per run; run live, `memory_mb` is the version's worker's, shared by the runs it serves |
+| `reuse` | `true` (the default): its calls share its version's live worker, each on a thread of its own, the program imported once; its module's globals are every run's, and it cannot install a signal handler. `false`: a process for each run ([live programs](../concepts/sandbox.md#live-programs)) |
 | `secrets` | The secrets it reads by name, `^[A-Z][A-Z0-9_]{0,63}$` ([secrets](../concepts/secrets.md)) |
 | `optional_secrets` | Of its `secrets`, those a run goes without when they are not set (an optional API key: `ctx.secrets.get` is None); one not in `secrets` is refused |
 | `schedules` | Functions the runtime calls by itself: each `{function, cron, tz?, input?, name?}` ([schedules](../concepts/schedules.md)) |

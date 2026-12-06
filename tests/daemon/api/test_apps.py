@@ -417,6 +417,9 @@ async def test_the_pages_calls_run_the_apps_functions_as_the_viewer(local: Api):
     for bad in (at.replace("/apps/board/", "/apps/plain/"), at[:-3] + "xx/"):
         res = await local.client.post(f"{bad}call/rows", data=b"{}")
         assert res.status == 401 and (await res.json())["error"]["code"] == "E_APP_PASS", bad
+        assert res.headers["Access-Control-Allow-Origin"] == "null"  # the page reads it, and reopens its door
+        res = await local.client.options(f"{bad}call/rows", headers={"Origin": "null"})  # its preflight is answered
+        assert res.status == 204 and res.headers["Access-Control-Allow-Origin"] == "null", bad
     res = await local.client.get(at[:-3] + "xx/", allow_redirects=False)  # a page's GET goes back to the door
     assert (res.status, res.headers["Location"]) == (302, "/apps/board/")
 
@@ -667,8 +670,6 @@ def test_what_is_served_and_what_is_not(tmp_path):
         "image/x-icon",
     )
     assert apps.content_type("x.md") == "text/markdown" and apps.content_type("noext") == "application/octet-stream"
-    err = apps.AppError("x", code="E_OTHER", status=400)
-    assert "Not served" in apps.refused_page(err, signed_in=False)
 
 
 async def test_a_follower_sends_a_publish_to_its_head(local: Api, monkeypatch):

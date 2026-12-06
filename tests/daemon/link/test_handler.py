@@ -15,9 +15,12 @@ import rrotor
 from rrotord.access import Access
 from rrotord.catalogue import Catalogue
 from rrotord.deploy import Deployer, Tools
+from rrotord.graph import Graph
+from rrotord.guard import Guard
 from rrotord.licence import Licence
 from rrotord.link import protocol as p
 from rrotord.link.handler import LinkHandler
+from rrotord.policy import Policy, Principal
 from rrotord.programs import Programs
 from rrotord.proxy import EgressProxy
 from rrotord.reviews import Reviews
@@ -370,6 +373,29 @@ async def test_who_may_sign_in_is_the_clouds_word_from_the_welcome_and_down_the_
     await env.handler.on_access(p.Visibility(type="visibility", visibility="public"))  # the same: nothing new
     await env.handler.on_access(p.Visibility(type="visibility", visibility="private"))
     assert env.handler.access.visibility == "private"
+
+
+async def test_the_orgs_roles_are_kept_beside_the_rrotors_own_plan(env, tmp_path, caplog):
+    roles = {
+        "sign_in": "required",
+        "uses": {"rrotor": "deny"},
+        "grants": [{"id": "r1-rrotor", "to": "role:sre", "action": "use", "on": {"rrotor": "*"}, "note": "SRE"}],
+    }
+    await env.handler.on_welcome(p.Welcome(type="welcome", roles=roles))  # no guard yet: nothing
+    env.runner.guard = Guard(Policy(Graph(tmp_path / "catalog")))
+    access = env.runner.guard.access
+    await env.handler.on_welcome(p.Welcome(type="welcome", roles=roles))
+    assert access.sign_in_required() and access.org_plan()["grants"][0]["id"] == "r1-rrotor"
+    sre, ops = Principal("person", "u1", roles=frozenset({"sre"})), Principal("person", "u2", roles=frozenset({"ops"}))
+    assert access.decide_use(sre, "rrotor")["allowed"] and not access.decide_use(ops, "rrotor")["allowed"]
+    await env.handler.on_access(p.Roles(type="roles", plan={"grants": [{"id": "x", "action": "read"}]}))
+    assert "the org's roles were refused" in caplog.text and access.sign_in_required()  # the roles before stay
+    await env.handler.on_access(p.Roles(type="roles", plan={"sign_in": "open", "uses": {}, "grants": []}))
+    assert not access.sign_in_required() and access.decide_use(ops, "rrotor")["allowed"]
+    again = Policy(Graph(tmp_path / "catalog"))  # kept across a restart
+    assert again.org_plan()["sign_in"] == "open"
+    env.handler.runner = cast(Runner, None)
+    await env.handler.on_access(p.Roles(type="roles", plan={}))  # no runner: nothing
 
 
 async def test_what_the_cloud_asks_for_is_audited_as_the_servers(env, tmp_path):
