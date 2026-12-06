@@ -151,7 +151,7 @@ async def audited(s: Services, query: dict[str, Any]) -> dict[str, Any]:
     if c is not None and c.role == "head" and s.gathered is not None:
         s.gathered.catch_up()
         return s.gathered.query(query)
-    return s.audit.query(query)
+    return await asyncio.to_thread(s.audit.query, query)  # a rare filter reads every day kept: off the event loop
 
 
 def clustered(s: Services) -> dict[str, Any]:

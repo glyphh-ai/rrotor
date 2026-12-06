@@ -10,6 +10,19 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-06
+
+### Fixed
+
+- A rrotor with a large audit log no longer stalls each time its link connects. The list of programs sent up the
+  link (since 1.2.1) asked the audit log who deployed each program, reading every day kept once a program, on the
+  event loop: with a day of tens of megabytes that held everything for minutes, the link's own pings too, so the
+  link dropped, reconnected and read it all again, without end; runs timed out (`E_LIMIT_SECONDS`), pages and the
+  connector did not answer, and a small machine stayed out of CPU. The deploys are now read once, off the event
+  loop, and after that only what was added.
+- `GET /v1/audit` and `audit_query` read the log off the event loop: a filter that matches little reads every day
+  kept, and no longer holds the rrotor while it does.
+
 ## [1.7.0] - 2026-12-06
 
 ### Added

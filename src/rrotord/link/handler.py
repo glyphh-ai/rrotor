@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from typing import Any
 
 from rrotord.access import Access
@@ -51,6 +52,9 @@ class LinkHandler:
         self.licence: Licence | None = None  # the licence the welcome's key is offered to (rrotord/licence.py)
         self._due = False  # a `programs` list is about to go up: changes until then go with it
         self._tasks: set[asyncio.Task[None]] = set()
+        self._deployers: dict[tuple[str, str], dict[str, Any]] = {}  # who deployed each version (`_learn`)
+        self._read: tuple[str, int] | None = None  # how far into the audit log `_learn` has read
+        self._learning = threading.Lock()
 
     def _audit(self, kind: str, **detail: Any) -> None:
         if self.audit is not None:
@@ -168,10 +172,19 @@ class LinkHandler:
             return None, "rrotor"
         if self.audit is None:
             return None, None
-        events = self.audit.query({"kind": "program.deploy", "program": found.program, "limit": 50})["events"]
-        event = next((e for e in events if e.get("commit_sha") == found.commit_sha), None)
-        actor = (event or {}).get("actor") or {}
+        self._learn(self.audit)
+        actor = self._deployers.get((found.program, found.commit_sha)) or {}
         return (actor.get("sub") if actor.get("type") == "sign-in" else None), actor.get("type")
+
+    def _learn(self, audit: Audit) -> None:
+        """The deploys the audit log holds since the last look, kept by program and commit: the log is read through
+        once, then only what was added, never once a program each time the list goes up (a day's log of tens of
+        megabytes read a dozen times on the event loop held everything, the link's own pings too)."""
+        with self._learning:
+            events, self._read = audit.of_kind("program.deploy", self._read)
+            for event in events:
+                key = (str(event.get("program", event.get("model"))), str(event.get("commit_sha")))
+                self._deployers[key] = event.get("actor") or {}
 
     def summaries(self) -> list[dict[str, Any]]:
         """Each program here (not a CLI, not an app: the catalogue holds those) as the Cloud lists it: by its active
@@ -224,6 +237,10 @@ class LinkHandler:
         self._due = False
         if self.link is None or not self.link.configured or not licensed(self.licence):
             return
+        if self.audit is not None:
+            await asyncio.to_thread(
+                self._learn, self.audit
+            )  # the first look reads the whole audit log: never on the event loop
         entries = self.summaries()
         await self.link.owe(lambda _seq: p.programs(entries), numbered=False, latest=True)
 

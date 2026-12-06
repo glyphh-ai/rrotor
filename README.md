@@ -88,8 +88,36 @@ explicit areas of research.
 | Versioning | evolution |
 | Applets | human interaction |
 | Governance | boundaries |
+| Declared loops | recurrence |
+| Contracts | what a unit takes, gives and promises |
+| Outcomes and grades | what worked |
+| Network tests | a change proven before it is live |
+| Federation | networks across rrotors |
+| Bundles and backups | a network kept and moved |
 
 **Reason when necessary. Compute whenever possible. Retain what works.**
+
+What a network needs beyond its units, each a part of rrotor:
+
+- **Declared loops** ([loops](docs/concepts/loops.md)): a function that says `recurs` runs itself again with
+  `ctx.recur`, each iteration a new run, within the loop's limits of iterations, seconds and tokens; `ctx.once` does
+  a side effect at most once in a loop or a chain; every run carries its `initiator`, who or what started the work.
+- **Contracts, enforced** ([manifest](docs/reference/manifest.md#pre-and-post)): a run's data is held to its
+  function's `outputs`, and its `pre` and `post` conditions are proved by Z3; `contract_check` says whether one
+  function's outputs are another's inputs.
+- **Governed composition** ([calls](docs/concepts/runs.md#calls)): a program declares the calls it may make by
+  name, pattern or classification, and `ctx.find` lists only what a run may call, by what it consumes and
+  produces; `ctx.call(..., version=N)` pins an approved version.
+- **Network tests** ([testing a network](docs/concepts/reviews.md#testing-a-network)): several versions, proposed
+  ones too, run together against fixtures, with the graph, DuckDB and Ada forked and thrown away.
+- **Outcomes and grades** ([runs](docs/concepts/runs.md#outcomes-and-grades)): every run ends with its outcome,
+  kept as a row a program reads with `ctx.history.outcomes`; `ctx.grade` gives a run a score.
+- **Federation** ([connections](docs/concepts/connections.md#another-rrotor-as-a-connection)): `ctx.remote` runs a
+  function on another rrotor, the chain, its budget and its initiator carried across.
+- **Bundles and backups** ([bundles](docs/concepts/bundles.md), [backups](docs/concepts/backups.md)): a whole
+  rrotor in one file, every hash checked, never a secret's value.
+- **The log, tailable** ([observability](docs/operations/observability.md)): `GET /v1/logs`, `logs_tail` and
+  `rrotord logs -f`.
 
 ## What it is
 
