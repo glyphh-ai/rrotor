@@ -4,8 +4,9 @@ button that copies it and a line on adding it to any MCP client, and nothing els
 key or person, so nobody need sign in to see it (rrotord/api/gate.py, `welcoming`). The app the admin sets at the
 root (`app_default`) is served there instead; that is how an org makes the root its own (docs/concepts/apps.md).
 
-One page from welcome/, everything inlined (rrotor's logo, its mark as the icon, Glyphh's logo as glyphh.ai serves
-it, the script), under a policy that lets in nothing else: no outside script, style, font or image."""
+One page from welcome/ in the platform's look (rrotord/api/pages.py, `styled`), everything inlined (the platform's
+stylesheet and fonts, rrotor's logo, its mark as the icon, Glyphh's logo as the platform serves it, the script), under
+a policy that lets in nothing else: no outside script, style, font or image."""
 
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from importlib import resources
 from aiohttp import web
 
 from rrotord.api.gate import public_url
-from rrotord.api.pages import inlined
+from rrotord.api.pages import styled
 from rrotord.config import Config
 
 
@@ -26,20 +27,12 @@ from rrotord.config import Config
 def template() -> tuple[str, str]:
     """The page, its files inlined and its two words (the host and the MCP address) left to fill; and its policy,
     which lets in the page's own script by its hash and nothing from anywhere else."""
-    folder = resources.files("rrotord.api") / "welcome"
-    script = (folder / "copy.js").read_text()
-    page = (
-        (folder / "index.html")
-        .read_text()
-        .replace("__LOGO__", inlined("rrotor-logo.svg", "image/svg+xml"))
-        .replace("__MARK__", inlined("rrotor-mark.svg", "image/svg+xml"))
-        .replace("__GLYPHH__", inlined("glyphh-logo.png", "image/png"))
-        .replace("__SCRIPT__", script)
-    )
+    script = (resources.files("rrotord.api") / "welcome" / "copy.js").read_text()
+    page = styled("index.html").replace("__SCRIPT__", script)
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
     policy = (
         f"default-src 'none'; script-src 'sha256-{digest}'; style-src 'unsafe-inline'; img-src data:; "
-        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        "font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     )
     return page, policy
 

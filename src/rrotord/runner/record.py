@@ -55,6 +55,9 @@ class Run:
     # a test of a version (program_test, docs/concepts/reviews.md, testing a version): no secret, no network, no
     # CLI, agent, call or connection, nothing written, nothing emitted and no trigger fired
     trial: bool = False
+    # the person or key it is for, as the access plan's uses see them, {kind, name, roles}: what they may use is what
+    # it may (a connection); None: nobody held to the uses (the admin, the local token, a schedule, an event)
+    acting: dict[str, Any] | None = None
 
     @property
     def final(self) -> bool:
