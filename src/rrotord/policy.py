@@ -675,6 +675,8 @@ class Policy:
         for function in said.functions.values():
             for callee in function.calls:
                 program, _, called = callee.partition(".")
+                if not called:  # `*` and `@<classification>` name no program: what they reach is each run's
+                    continue
                 callees.setdefault(program, []).append(called)
         edges += [
             {"from": here, "rel": CALLS, "to": {"type": PROGRAM, "key": key}, "props": {"functions": sorted(set(fns))}}

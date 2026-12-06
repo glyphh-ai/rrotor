@@ -21,9 +21,17 @@ each request's `_meta` naming the version) and the `initialize` revisions 2025-1
 | `program_call` `{program, function?, inputs?, version?, clearance?}` | Opens a run: the first `Result`, with its data |
 | `program_continue` `{run_id, answer}` | The next `Result` |
 | `program_cancel` `{run_id}` | Stops a run |
+| `loop_status` `{loop}` | A declared loop: its program, function, running iteration, tokens, whether cancelled ([loops](../concepts/loops.md)) |
+| `loop_cancel` `{loop}` | Cancels a loop: its running iteration and every one after it |
+| `backups_list`, `backup_now`, `backup_restore` `{key}` | `GET`/`POST /v1/backups`, `POST /v1/backups/restore`: the admin's [backups](../concepts/backups.md) of a hosted rrotor |
+| `system_export` `{data?, compression?}`, `system_import` `{path}` | `POST /v1/export`, `/v1/import`: the admin's [bundle](../concepts/bundles.md) of the whole rrotor, kept under `/data/exports`; a bundle's programs added |
+| `network_test` `{programs, entry, fixtures?, expect?}` | `POST /v1/tests/network`: several versions run together on fixtures and forked stores ([testing a network](../concepts/reviews.md#testing-a-network)) |
+| `contract_check` `{from, to}` | `POST /v1/contracts/check`: whether one function's `outputs` are another's `inputs`, `{compatible, missing, mismatched}` ([contract](manifest.md#contract)) |
 | `run_status`, `run_log` `{run_id}` | A run's status and last `Result`; its log lines |
+| `run_grade` `{run_id, score, objective?, note?}` | `POST /v1/runs/{run_id}/grade`: a score from 0 to 1 kept on the run and in the outcomes ([outcomes and grades](../concepts/runs.md#outcomes-and-grades)) |
 | `approvals` | The runs waiting for the person's approval |
 | `audit_query` `{since?, until?, kind?, program?, run_id?, limit?}` | `GET /v1/audit` |
+| `logs_tail` `{program?, run?, level?, origin?, stream?, since?, limit?}` | `GET /v1/logs`: the admin's tail of this node's log lines, run log lines and audit events, `{lines, next}` ([the tail](../operations/observability.md)) |
 | `cluster_status` | `GET /v1/cluster` |
 | `connections_list` `{program?}` | `GET /v1/connections`: each program's connections, never a secret ([connections](../concepts/connections.md)) |
 | `connection_test` `{program, connection}` | `POST /v1/programs/{name}/connections/{connection}/test`: one `tools/list`, each tool with `in_scope` |

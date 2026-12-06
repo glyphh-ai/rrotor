@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
@@ -20,7 +21,7 @@ from rrotord.api import ops, panel
 from rrotord.api import visibility as visible
 from rrotord.api.gate import viewer_roles
 from rrotord.audit import current
-from rrotord.errors import RrotorError
+from rrotord.errors import BadRequest, RrotorError
 
 if TYPE_CHECKING:
     from rrotord.api.routes import Services
@@ -138,8 +139,55 @@ async def run_status(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.run_status(s, ops.run_id_of(args))
 
 
+async def loop_status(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return ops.loop_status(s, ops.text_of(args, "loop"))
+
+
+async def loop_cancel(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.loop_cancel(s, ops.text_of(args, "loop"))
+
+
 async def run_log(s: Services, args: dict[str, Any]) -> dict[str, Any]:
     return await ops.run_log(s, ops.run_id_of(args))
+
+
+async def logs_tail(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return ops.logs_tail(s, args)
+
+
+async def run_grade(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.run_grade(s, ops.run_id_of(args), args)
+
+
+async def contract_check(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return ops.contract_check(s, args)
+
+
+async def network_test(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.network_test(s, args)
+
+
+async def backups_list(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.backups_list(s)
+
+
+async def backup_now(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.backup_now(s)
+
+
+async def backup_restore(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return await ops.backup_restore(s, args)
+
+
+async def system_export(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    return (await ops.system_export(s, args))[1]
+
+
+async def system_import(s: Services, args: dict[str, Any]) -> dict[str, Any]:
+    path = Path(ops.text_of(args, "path")).resolve()
+    if not path.is_relative_to(ops.exports(s).resolve()) or not path.is_file():
+        raise BadRequest("Send {path}: a bundle under this rrotor's exports.", code="E_BUNDLE")
+    return await ops.system_import(s, path)
 
 
 async def approvals(s: Services, _: dict[str, Any]) -> dict[str, Any]:
@@ -1041,6 +1089,117 @@ TOOLS: tuple[Tool, ...] = (
     Tool("program_cancel", "Stop a run; its end runs.", RUN, program_cancel),
     Tool("run_status", "A run's status, timing and last Result.", RUN, run_status, True),
     Tool("run_log", "A run's log lines.", RUN, run_log, True),
+    Tool(
+        "logs_tail",
+        "The admin's tail of this rrotor's log: the daemon's lines, runs' log lines and audit events, the newest "
+        "first kept in memory, each with its cursor seq. Filters: program, run (a run's id), level (at least: "
+        "debug, info, warning, error), origin (the id of who started the work), stream (daemon, run, audit); since "
+        "(a cursor: the lines after it; pass the answer's next to read on), limit (100; 1000).",
+        _obj(
+            {
+                "program": {"type": "string"},
+                "run": {"type": "string"},
+                "level": {"type": "string", "enum": ["debug", "info", "warning", "error", "critical"]},
+                "origin": {"type": "string"},
+                "stream": {"type": "string", "enum": ["daemon", "run", "audit"]},
+                "since": {"type": "integer", "minimum": 0},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 1000},
+            },
+            [],
+        ),
+        logs_tail,
+        True,
+    ),
+    Tool(
+        "run_grade",
+        "Grade a run: a score from 0 to 1, with the objective it scores and a note, kept on the run (run_status "
+        "shows its grades) and in the outcomes programs read with ctx.history.outcomes. Your own runs, or any for "
+        "the admin.",
+        _obj(
+            {
+                "run_id": {"type": "string"},
+                "score": {"type": "number", "minimum": 0, "maximum": 1},
+                "objective": {"type": "string"},
+                "note": {"type": "string"},
+            },
+            ["run_id", "score"],
+        ),
+        run_grade,
+    ),
+    Tool(
+        "loop_status",
+        "A declared loop (a function's recurs, ctx.recur): its program, function, running iteration (current), the "
+        "inference tokens its iterations spent and whether it was cancelled. loop is its first run's id.",
+        _obj({"loop": {"type": "string"}}, ["loop"]),
+        loop_status,
+        True,
+    ),
+    Tool(
+        "loop_cancel",
+        "Cancel a declared loop: its running iteration and every one after it.",
+        _obj({"loop": {"type": "string"}}, ["loop"]),
+        loop_cancel,
+    ),
+    Tool(
+        "contract_check",
+        "Whether what one program function answers is what another takes, each <program>.<function>: compatible, "
+        "the inputs the second requires that the first never answers (missing) and the ones whose types differ "
+        "(mismatched).",
+        _obj({"from": {"type": "string"}, "to": {"type": "string"}}, ["from", "to"]),
+        contract_check,
+        True,
+    ),
+    Tool(
+        "network_test",
+        "Test several program versions together (proposed ones too): programs {name: version}, entry {program, "
+        "function?, inputs?}, fixtures {connections: {'<conn>.<tool>': {result, tokens?}}, agents: {'<cli>': {reply, "
+        "tokens?}}, clis: {'<cli>': {exit_code, stdout, tokens?}}}, expect {status?, outputs?}. Calls among them run; "
+        "nothing reaches out; the graph, DuckDB and Ada are forked copies. Answers each run, the calls, tokens, "
+        "passed.",
+        _obj(
+            {
+                "programs": {"type": "object"},
+                "entry": {"type": "object"},
+                "fixtures": {"type": "object"},
+                "expect": {"type": "object"},
+            },
+            ["programs", "entry"],
+        ),
+        network_test,
+    ),
+    Tool(
+        "backups_list",
+        "The admin's: the backups Glyphh keeps of this hosted rrotor (each one's key, time and size, as the server "
+        "lists them) and the last made here.",
+        _obj({}),
+        backups_list,
+        True,
+    ),
+    Tool(
+        "backup_now", "The admin's: a backup of this hosted rrotor made now, beside its schedule.", _obj({}), backup_now
+    ),
+    Tool(
+        "backup_restore",
+        "The admin's: a backup (key, from backups_list) downloaded and checked now, restored over all of this "
+        "rrotor's data when it next starts; nothing changes until then.",
+        _obj({"key": {"type": "string"}}, ["key"]),
+        backup_restore,
+    ),
+    Tool(
+        "system_export",
+        "The admin's: a bundle of this whole rrotor (programs and their versions, the graph, DuckDB, Ada's models, "
+        "the rules, the access plan, apps, schedules, runs, audit), never a secret's value: its path under "
+        "/data/exports, SHA-256, bytes and the secrets each program needs set. data false: no DuckDB data.",
+        _obj({"data": {"type": "boolean"}, "compression": {"type": "string", "enum": ["zstd", "gzip"]}}),
+        system_export,
+    ),
+    Tool(
+        "system_import",
+        "The admin's: a bundle's programs added to this rrotor (path: one under /data/exports), every hash checked "
+        "first; versions this rrotor holds are never overwritten.",
+        _obj({"path": {"type": "string"}}, ["path"]),
+        system_import,
+    ),
     Tool(
         "approvals",
         "The runs waiting for the person's approval: run, program, step, prompt.",

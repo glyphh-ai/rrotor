@@ -34,7 +34,7 @@ import datetime as dt
 import decimal
 import json
 import tempfile
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -654,19 +654,43 @@ class FakeConnection:
         answers: Mapping[str, ToolAnswer] | None = None,
         kind: str = "mcp",
         refuse: str | None = None,
+        runs: Mapping[str, Any] | None = None,
     ) -> None:
         self.tools, self.answers, self.kind, self.refuse = list(tools), dict(answers or {}), kind, refuse
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        # ctx.remote: what each `<program>.<function>` of the rrotor it reaches answers (a Result, its data, or a
+        # function of the inputs answering either); `remote_calls` lists (program.function, inputs)
+        self.runs = dict(runs or {})
+        self.rrotor = runs is not None  # a connection given runs is another rrotor's ("rrotor": true)
+        self.remote_calls: list[tuple[str, dict[str, Any]]] = []
 
     def ask(self, ask: dict[str, Any]) -> dict[str, Any]:
         """One call of a tool, answered as rrotor answers the worker."""
-        tool, arguments = str(ask["tool"]), dict(ask.get("arguments") or {})
         if self.refuse is not None:
             return {"status": "failed", "data": {"code": self.refuse, "reason": f"Refused: {self.refuse}."}}
+        if "remote" in ask:
+            return self._remote(ask["remote"])
+        tool, arguments = str(ask["tool"]), dict(ask.get("arguments") or {})
         self.calls.append((tool, arguments))
         given = self.answers.get(tool, {"content": [], "isError": False})
         result = dict(given(arguments) if callable(given) else given)
         return {"status": "done", "data": {"content": [], "isError": False, **result}}
+
+    def _remote(self, ask: dict[str, Any]) -> dict[str, Any]:
+        callee, inputs = f"{ask['program']}.{ask['function']}", dict(ask["inputs"])
+        if not self.rrotor:
+            reason = 'This connection has no runs (on rrotor: it does not say "rrotor": true).'
+            return {"status": "failed", "data": {"code": "E_CONNECTION_NOT_RROTOR", "reason": reason}}
+        if "program_call" not in self.tools:
+            reason = f"This connection's tools do not allow program_call: {', '.join(self.tools) or 'none'}."
+            return {"status": "failed", "data": {"code": "E_CONNECTION_TOOL", "reason": reason}}
+        if callee not in self.runs:
+            return {"status": "failed", "data": {"code": "E_REMOTE", "reason": f"{callee} is not in this test's runs."}}
+        self.remote_calls.append((callee, inputs))
+        said = self.runs[callee]
+        answer = said(inputs) if callable(said) else said
+        found = answer if isinstance(answer, Result) else Result.done(answer)
+        return {**found.to_json(), "run_id": f"remote:{callee}"}
 
 
 class FakeCatalog:
@@ -711,11 +735,17 @@ class FakeHistory:
     own: the newest first, narrowed by program and function, and counted by status with the calls between them. A
     Harness without one refuses E_HISTORY_UNDECLARED, as rrotor does a manifest without `"history": "read"`."""
 
-    def __init__(self, runs: Iterable[Mapping[str, Any]] = ()) -> None:
+    def __init__(self, runs: Iterable[Mapping[str, Any]] = (), outcomes: Iterable[Mapping[str, Any]] = ()) -> None:
         self.runs: list[dict[str, Any]] = [dict(r) for r in runs]
+        # ctx.history.outcomes: the rows, oldest first, answered the newest first; a test's `where` is not read here
+        self.outcomes: list[dict[str, Any]] = [dict(r) for r in outcomes]
 
     def ask(self, ask: dict[str, Any]) -> dict[str, Any]:
         """One read of history, answered as rrotor answers the worker."""
+        if ask["op"] == "outcomes":
+            rows = list(reversed(self.outcomes))
+            limit = int(ask.get("limit") or 100)
+            return {"status": "done", "data": {"rows": rows[:limit], "truncated": len(rows) > limit}}
         if ask["op"] == "runs":
             program, function = ask.get("program"), ask.get("function")
             rows = [r for r in self.runs if program in (None, r["program"]) and function in (None, r["function"])]
@@ -785,7 +815,28 @@ class Harness:
         connections: Mapping[str, FakeConnection] | None = None,
         proposals: FakeProposals | None = None,
         history: FakeHistory | None = None,
+        recurs: int | None = None,
+        loop: Mapping[str, Any] | None = None,
+        initiator: Mapping[str, Any] | None = None,
+        contracts: Mapping[tuple[str, str], Mapping[str, Any]] | None = None,
+        found: Sequence[Mapping[str, Any]] = (),
+        grades: bool = False,
     ) -> None:
+        # ctx.grade: each grade given, kept in `graded` ({run_id, score, objective, note}); without `grades` refused
+        # E_GRADES_UNDECLARED, as a manifest without "grades": true is on rrotor
+        self.grades = grades
+        self.graded: list[dict[str, Any]] = []
+        # ctx.find: the functions this run may call, as rrotor would list them ({program, function, contract, ...});
+        # each filter keeps those whose contract says it (`feeds` is not read here: every one fits)
+        self.found = [dict(f) for f in found]
+        # ctx.contract_check: what each (from, to) answers ({compatible, missing, mismatched}); one not named is
+        # refused E_CALL_DENIED, as a function the program may not call is on rrotor
+        self.contracts = {k: dict(v) for k, v in (contracts or {}).items()}
+        # ctx.recur: the loop's max iterations (none refuses E_RECUR_UNDECLARED, as a function without `recurs`
+        # does); each next iteration asked is kept in `recurred` (its inputs), never run; `loop` is ctx.loop
+        self.recurs, self.loop, self.initiator = recurs, loop, initiator
+        self.recurred: list[dict[str, Any]] = []
+        self.once: dict[str, Any] = {}  # ctx.once: each key's answer, kept across the calls of this Harness
         self.proposals = proposals  # ctx.propose: none refuses, as a manifest without "propose": true does
         self.history = history  # ctx.history: none refuses, as a manifest without "history": "read" does
         self.connections = dict(connections or {})  # ctx.connection: the connections the manifest names
@@ -793,6 +844,7 @@ class Harness:
         # answering either; one not named is refused E_CALL_UNDECLARED, as its absence from `calls` is on rrotor
         self.calls = dict(calls or {})
         self.call_calls: list[tuple[str, dict[str, Any]]] = []  # each call made: (program.function, inputs)
+        self.call_versions: dict[str, int] = {}  # each callee a call pinned a version of: that version
         self.program, self.files, self.database = program, files, database
         self.duck = duck or FakeDuck(None)  # ctx.duck: a manifest that names none refuses, as on rrotor
         self.duck.files, self.duck.data = self.duck.files or files, self.duck.data or data  # its files: the run's own
@@ -849,6 +901,8 @@ class Harness:
             duck=Duck(self.duck.access, self.duck.ask),
             catalog=Catalog(self.catalog.ask),
             folders=self.folders,
+            initiator=self.initiator,
+            loop=self.loop,
             connections=Connections(
                 {name: {"kind": c.kind, "tools": c.tools} for name, c in self.connections.items()},
                 lambda ask: self.connections[ask["connection"]].ask(ask),
@@ -862,14 +916,59 @@ class Harness:
             reason = f"{callee} is not in this test's calls (on rrotor: not in the function's calls)."
             return {"status": "failed", "data": {"code": "E_CALL_UNDECLARED", "reason": reason}}
         self.call_calls.append((callee, inputs))
+        if ask.get("version") is not None:
+            self.call_versions[callee] = int(ask["version"])
         said = self.calls[callee]
         answer = said(inputs) if callable(said) else said
         found = answer if isinstance(answer, Result) else Result.done(answer)
         return {**found.to_json(), "run_id": f"call-{callee}"}
 
+    def _recur(self, ask: dict[str, Any]) -> dict[str, Any]:
+        """ctx.recur, answered as rrotor would: the next iteration kept, or refused past the loop's max."""
+        if self.recurs is None:
+            reason = "This test declares no loop (on rrotor: the function's glyphh.json says no recurs)."
+            return {"status": "failed", "data": {"code": "E_RECUR_UNDECLARED", "reason": reason}}
+        iteration = int((self.loop or {}).get("iteration") or 1) + 1
+        if iteration > self.recurs:
+            reason = f"This loop runs {self.recurs} iterations at most."
+            return {"status": "failed", "data": {"code": "E_RECUR_LIMIT", "reason": reason}}
+        self.recurred.append(dict(ask["inputs"]))
+        return {"status": "done", "data": {"loop": str((self.loop or {}).get("id") or "loop"), "iteration": iteration}}
+
+    def _once(self, ask: dict[str, Any]) -> dict[str, Any]:
+        key = str(ask["key"])
+        if "value" in ask:
+            self.once[key] = ask["value"]
+            return {"status": "done", "data": {"kept": True}}
+        return {"status": "done", "data": {"held": key in self.once, "value": self.once.get(key)}}
+
+    def _grade(self, ask: dict[str, Any]) -> dict[str, Any]:
+        if not self.grades:
+            reason = 'This test gives no grades (on rrotor: glyphh.json does not say "grades": true).'
+            return {"status": "failed", "data": {"code": "E_GRADES_UNDECLARED", "reason": reason}}
+        score = ask["score"]
+        if isinstance(score, bool) or not isinstance(score, int | float) or not 0 <= score <= 1:
+            return {"status": "failed", "data": {"code": "E_GRADE", "reason": "A grade's score is from 0 to 1."}}
+        self.graded.append(dict(ask))
+        return {"status": "done", "data": {**ask, "score": float(score), "by": "run:test", "at": "now"}}
+
     def _cli(self, ask: dict[str, Any]) -> dict[str, Any]:
         if "call" in ask:
             return self._call(ask["call"])
+        if "recur" in ask:
+            return self._recur(ask["recur"])
+        if "once" in ask:
+            return self._once(ask["once"])
+        if "find" in ask:
+            return {"status": "done", "data": {"functions": [f for f in self.found if _matches(f, ask["find"])]}}
+        if "contract" in ask:
+            pair = (ask["contract"]["from"], ask["contract"]["to"])
+            if pair not in self.contracts:
+                reason = f"This test says nothing of {pair[0]} → {pair[1]} (on rrotor: one it may not call)."
+                return {"status": "failed", "data": {"code": "E_CALL_DENIED", "reason": reason}}
+            return {"status": "done", "data": {"from": pair[0], "to": pair[1], **self.contracts[pair]}}
+        if "grade" in ask:
+            return self._grade(ask["grade"])
         if "history" in ask:
             if self.history is None:
                 reason = 'This test has no history (on rrotor: glyphh.json does not say "history": "read").'
@@ -918,3 +1017,11 @@ class Harness:
             raise RuntimeError("This run is not waiting.")
         self.state.record(self.pending, answer)
         return self._run(answer)
+
+
+def _matches(found: Mapping[str, Any], wanted: Mapping[str, Any]) -> bool:
+    """Whether a function a Harness finds fits ctx.find's filters, read from its contract."""
+    said = found.get("contract") or {}
+    if wanted.get("classification") and wanted["classification"] not in said.get("classifications", []):
+        return False
+    return all(not wanted.get(k) or wanted[k] in said.get(k, []) for k in ("consumes", "produces"))

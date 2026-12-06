@@ -125,6 +125,9 @@ def test_describe_shows_the_active_or_the_latest(tmp_path):
             "calls": [],
             "on": [],
             "retry": None,
+            "recurs": None,
+            "pre": None,
+            "post": None,
             "cache": None,
         }
     }

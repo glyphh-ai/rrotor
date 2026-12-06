@@ -54,6 +54,9 @@ APPLETS = frozenset(
 )
 APPLET_REFUSED = "ui is a file inside src/: a page (.html, .jsx, .tsx), a .md document, a diagram or an image"
 CALLEE = r"^[a-z][a-z0-9_]{0,62}\.[a-z][a-z0-9_]{0,62}$"  # a function of a program: <program>.<function>
+# what a function's `calls` may name (docs/specs/chn-completion.md, 3): a function, every function of a program
+# (`<program>.*`), any function (`*`) or any function of a program of a classification (`@DECIDE`)
+CALLS = r"^(\*|[a-z][a-z0-9_]{0,62}\.(\*|[a-z][a-z0-9_]{0,62})|@[A-Z]{1,20})$"
 DURATION = re.compile(r"^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?$")
 SPANS = (365 * 86400, 30 * 86400, 7 * 86400, 86400, 0, 3600, 60, 1)  # each group of DURATION in seconds (0: the T)
 EVENTS = ("published", "completed", "graph", "hook")  # what a function's `on` names
@@ -130,6 +133,27 @@ class Retry(BaseModel):
         return seconds_of(self.backoff) * float(2 ** (attempt - 1))
 
 
+class Conditions(BaseModel):
+    """What must hold of a function's inputs (`pre`) or of its inputs and outputs (`post`): variables and rules in
+    the language of the rules (rrotord/reason.py), each variable bound from the top-level field of the same name
+    (`pre`), or `in_<field>` and `out_<field>` (`post`). Checked by proof when the function is called or ends."""
+
+    model_config = ConfigDict(extra="forbid")
+    vars: dict[Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")], Any] = Field(max_length=50)
+    rules: list[Annotated[str, Field(min_length=1, max_length=1000)]] = Field(min_length=1, max_length=50)
+
+
+class Recurs(BaseModel):
+    """A declared loop (`recurs`, docs/specs/chn-completion.md, 1): the function may run itself again with new inputs
+    (ctx.recur), as a new run once this one ends `done`, at most `max` iterations in all, within `seconds` of the
+    first and `tokens` of inference, all its iterations together (each unset: no limit of its own)."""
+
+    model_config = ConfigDict(extra="forbid")
+    max: int = Field(ge=2, le=1_000_000)
+    seconds: int | None = Field(None, ge=1)
+    tokens: int | None = Field(None, ge=1)
+
+
 class Function(BaseModel):
     model_config = ConfigDict(extra="forbid")
     description: str = ""
@@ -166,17 +190,36 @@ class Function(BaseModel):
 
     # the functions of other programs it calls with ctx.call, `<program>.<function>` (docs/concepts/runs.md, calls):
     # a call needs one named here and a grant of `call` in the access plan
-    calls: list[Annotated[str, Field(pattern=CALLEE)]] = Field([], max_length=50)
+    calls: list[Annotated[str, Field(pattern=CALLS)]] = Field([], max_length=50)
     # the events it runs on (docs/concepts/runs.md, triggers): a dataset published, a function done, a graph type
     # written, a hook posted to it
     on: list[Trigger] = Field([], max_length=50)
     retry: Retry | None = None  # a triggered run that failed, run again: at most `max` times, `backoff` doubling
+    recurs: Recurs | None = None  # a loop it may run as (ctx.recur); none: it never runs itself again
+    # what must hold of its inputs before a run (`pre`) and of its inputs and outputs after one ends done (`post`),
+    # proved by rrotor (rrotord/contracts.py): a call that breaks `pre` is refused, a run that breaks `post` fails
+    pre: Conditions | None = None
+    post: Conditions | None = None
     cache: Cached | None = None  # its answer served again for a time, to everyone who asks (rrotord/served.py)
 
     @field_validator("calls")
     @classmethod
     def _calls(cls, value: list[str]) -> list[str]:
+        for named in value:
+            if named.startswith("@") and named[1:] not in CLASSIFICATIONS:
+                raise ValueError(f"{named} names no classification: one of {', '.join(CLASSIFICATIONS)}")
         return list(dict.fromkeys(value))
+
+
+def names_callee(calls: list[str], program: str, function: str, classifications: list[str]) -> bool:
+    """Whether a function's `calls` names `program.function`: by its name, `<program>.*`, `*`, or `@<C>` for a
+    program whose contract says the classification `C`. Naming it is not leave to call it: a grant is."""
+    for named in calls:
+        if named in (f"{program}.{function}", f"{program}.*", "*"):
+            return True
+        if named.startswith("@") and named[1:] in classifications:
+            return True
+    return False
 
 
 # A program's contract (docs/reference/manifest.md, contract; docs/specs/semantic-pipelines.md, D1): what it is,
@@ -223,6 +266,15 @@ def dataset_kind(name: str) -> tuple[str, str]:
     return kind, found[kind] if kind in ("duck", "file", "sqlite") else ""
 
 
+class Cost(BaseModel):
+    """What one run of a program is expected to cost (`contract.cost`): said, kept in the graph and among the facts
+    the rules read (`expected_seconds`, `expected_tokens`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    seconds: float | None = Field(None, ge=0)
+    tokens: int | None = Field(None, ge=0)
+
+
 class Contract(BaseModel):
     """What a program is and what it reads and makes (`contract`, docs/reference/manifest.md)."""
 
@@ -233,6 +285,9 @@ class Contract(BaseModel):
     produces: list[DatasetId] = Field([], max_length=50)
     side_effects: Literal["none", "internal", "external"] | None = None
     idempotent: bool | None = None
+    # whether the same inputs always give the same outputs (no model, no clock, no outside call that varies)
+    deterministic: bool | None = None
+    cost: Cost | None = None  # what one run is expected to cost: its seconds and inference tokens
 
     @field_validator("classifications", "consumes", "produces")
     @classmethod
@@ -626,11 +681,16 @@ class Connection(BaseModel):
     mcp: str | None = None
     app: Annotated[str, Field(pattern=APP_SLUG)] | None = None
     tools: list[Annotated[str, Field(pattern=TOOL)]] = Field([], max_length=500)
+    # the server is another rrotor's /mcp: its calls carry the run's lineage (rrotord/federation.py), and ctx.remote
+    # reaches it; any other server is sent none
+    rrotor: bool = False
 
     @model_validator(mode="after")
     def _kind(self) -> Connection:
         if (self.mcp is None) == (self.app is None):
             raise ValueError('a connection is {"mcp": "https://..."} or {"app": "<app>"}, one of them')
+        if self.rrotor and self.mcp is None:
+            raise ValueError('"rrotor": true is a connection to another rrotor\'s /mcp, {"mcp": "https://..."}')
         if self.mcp is not None:
             parts = urlsplit(self.mcp)
             try:
@@ -695,6 +755,8 @@ class Manifest(BaseModel):
     propose: bool = False
     # the runs' history of every program here (ctx.history): what ran and how it ended, never inputs or results
     history: Literal["read"] | None = None
+    # it may grade another run (ctx.grade): a score kept on that run and in the outcomes (rrotord/outcomes.py)
+    grades: bool = False
     # what it is and what it reads and makes (docs/reference/manifest.md, contract): for discovery, never a grant
     contract: Contract | None = None
     # its DuckDB tables, said: key, columns, and what publication will check (docs/reference/manifest.md, datasets)
@@ -786,6 +848,7 @@ class Manifest(BaseModel):
                 ("folders", self.folders),
                 ("propose", self.propose),
                 ("history", self.history),
+                ("grades", self.grades),
                 ("contract", self.contract),
                 ("datasets", self.datasets),
                 ("connections", self.connections),

@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from rrotord.graph import Graph
-from rrotord.rules import BUILTIN, FACTS, Rules, observed
+from rrotord.rules import BUILTIN, CONTRACT_FACTS, FACTS, Rules, observed
 
 
 @pytest.fixture
@@ -61,7 +61,8 @@ def test_a_runs_facts_are_what_rrotor_observed_of_it():
     other = observed("needs_input", 1, 60, (None, None), 0, {"ada_writes": 4}, refused)
     assert (other["status"], other["graph_access"], other["hosts_refused"]) == ("failed", "none", 2)
     assert (other["ada_access"], other["ada_reads"], other["ada_writes"]) == ("none", 0, 4)
-    assert set(clean()) == set(FACTS) == set(BUILTIN["vars"])  # every fact is said, and the default may bind each
+    assert set(clean()) == set(FACTS)  # every fact is said
+    assert set(FACTS) | set(CONTRACT_FACTS) == set(BUILTIN["vars"])  # and the default may bind each, a contract's too
 
 
 def test_the_built_in_rules_are_the_default_and_a_clean_run_keeps_them(rules):

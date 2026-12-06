@@ -14,6 +14,7 @@ import binascii
 import contextlib
 import hashlib
 import json
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -21,7 +22,7 @@ from urllib.parse import urlencode
 
 from aiohttp import web
 
-from rrotord import VERSION, apps, jobs, passes, streams
+from rrotord import VERSION, apps, jobs, passes, streams, tail
 from rrotord import ada as adas
 from rrotord import drain as drains
 from rrotord.access import Access
@@ -31,6 +32,7 @@ from rrotord.api import mcp, ops, pages, welcome, work
 from rrotord.api import visibility as visible
 from rrotord.api.gate import METADATA, SCOPE, public_url, viewer_roles
 from rrotord.audit import Audit, client_of, current
+from rrotord.backups import Backups
 from rrotord.browser import Browser
 from rrotord.cache import Cache
 from rrotord.catalogue import Catalogue
@@ -110,6 +112,7 @@ class Services:
     licence: Licence | None = None  # the licence held (rrotord/licence.py); none: open-source mode
     passes: Passes | None = None  # what lets an app's page, and it alone, reach its app (rrotord/passes.py)
     router: Router | None = None  # hosted by Glyphh on Fly: another rrotor's host replayed (rrotord/route.py)
+    backups: Backups | None = None  # a hosted rrotor's backups to Glyphh's storage (rrotord/backups.py)
     tell: Tell | None = None  # what goes up the link while it is online (the admin's `visibility`); False: it is not
     cache: Cache | None = None  # what reads are served from (rrotord/cache.py); none: a memory cache of its own
 
@@ -442,11 +445,85 @@ def setup(app: web.Application, s: Services) -> None:
     async def cancel(request: web.Request) -> web.Response:
         return web.json_response(await ops.cancel(s, request.match_info["run_id"]))
 
+    async def loop_status(request: web.Request) -> web.Response:
+        return web.json_response(ops.loop_status(s, request.match_info["loop"]))
+
+    async def loop_cancel(request: web.Request) -> web.Response:
+        return web.json_response(await ops.loop_cancel(s, request.match_info["loop"]))
+
+    async def contract_check(request: web.Request) -> web.Response:
+        return web.json_response(ops.contract_check(s, await body(request)))
+
+    async def network_test(request: web.Request) -> web.Response:
+        return web.json_response(await ops.network_test(s, await body(request)))
+
+    async def system_export(request: web.Request) -> web.StreamResponse:
+        """The bundle itself, streamed; kept under /data/exports too, its SHA-256 in a header."""
+        path, said = await ops.system_export(s, await body(request) if request.can_read_body else {})
+        headers = {
+            "Content-Type": "application/octet-stream",
+            "Content-Disposition": f'attachment; filename="{path.name}"',
+            "Rrotor-Bundle-Sha256": said["sha256"],
+        }
+        return web.FileResponse(path, headers=headers)
+
+    async def backups_list(_: web.Request) -> web.Response:
+        return web.json_response(await ops.backups_list(s))
+
+    async def backup_now(_: web.Request) -> web.Response:
+        return web.json_response(await ops.backup_now(s))
+
+    async def backup_restore(request: web.Request) -> web.Response:
+        return web.json_response(await ops.backup_restore(s, await body(request)))
+
+    async def system_import(request: web.Request) -> web.Response:
+        """A bundle sent as the body (application/octet-stream), any size: written to a file first."""
+        ops.admin_only(s, "An import")
+        folder = ops.exports(s)
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f".import-{uuid.uuid4().hex}.bundle"
+        try:
+            with path.open("wb") as f:
+                async for chunk in request.content.iter_chunked(1 << 20):
+                    f.write(chunk)
+            return web.json_response(await ops.system_import(s, path))
+        finally:
+            path.unlink(missing_ok=True)
+
     async def run_status(request: web.Request) -> web.Response:
         return web.json_response(await ops.run_status(s, request.match_info["run_id"]))
 
     async def run_log(request: web.Request) -> web.Response:
         return web.json_response(await ops.run_log(s, request.match_info["run_id"]))
+
+    async def logs_tail(request: web.Request) -> web.StreamResponse:
+        """The admin's tail of this node's log lines (rrotord/tail.py): the newest that match, `{lines, next}`; with
+        `follow=1`, those, then each new one, as server-sent events (`id` the line's cursor) that stay open, a
+        comment when none came for a while. `Last-Event-ID` reads on after a cursor, as `since` does."""
+        query = request.query
+        ask: dict[str, Any] = {k: query[k] for k in tail.FILTERS if k in query}
+        for name in ("since", "limit"):
+            value = query.get(name) or (request.headers.get("Last-Event-ID") if name == "since" else None)
+            if value is not None:
+                ask[name] = int(value) if value.isdigit() else value
+        if query.get("follow") not in ("1", "true"):
+            return web.json_response(ops.logs_tail(s, ask))
+        ring, asked = ops.logs_ring(s), tail.wanted(ask)
+        response = web.StreamResponse(
+            headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+        )
+        await response.prepare(request)
+        async with contextlib.aclosing(ring.follow(asked)) as lines:  # a client gone: it follows no more
+            async for line in lines:
+                if line is None:
+                    await response.write(b": ping\n\n")
+                    continue
+                said = json.dumps(line, separators=(",", ":"), default=str)
+                await response.write(f"id: {line['seq']}\ndata: {said}\n\n".encode())
+        return response  # pragma: no cover  (a follow ends only when its client goes)
+
+    async def run_grade(request: web.Request) -> web.Response:
+        return web.json_response(await ops.run_grade(s, request.match_info["run_id"], await body(request)))
 
     async def approvals(_: web.Request) -> web.Response:
         return web.json_response({"approvals": await ops.approvals(s)})
@@ -860,6 +937,17 @@ def setup(app: web.Application, s: Services) -> None:
     app.router.add_post("/v1/runs/{run_id}/cancel", cancel)
     app.router.add_get("/v1/runs/{run_id}", run_status)
     app.router.add_get("/v1/runs/{run_id}/log", run_log)
+    app.router.add_post("/v1/runs/{run_id}/grade", run_grade)
+    app.router.add_get("/v1/logs", logs_tail)
+    app.router.add_get("/v1/loops/{loop}", loop_status)
+    app.router.add_post("/v1/loops/{loop}/cancel", loop_cancel)
+    app.router.add_post("/v1/contracts/check", contract_check)
+    app.router.add_post("/v1/tests/network", network_test)
+    app.router.add_post("/v1/export", system_export)
+    app.router.add_post("/v1/import", system_import)
+    app.router.add_get("/v1/backups", backups_list)
+    app.router.add_post("/v1/backups", backup_now)
+    app.router.add_post("/v1/backups/restore", backup_restore)
     app.router.add_get("/v1/approvals", approvals)
     app.router.add_post("/v1/hooks/{program}/{function}", hook)
     app.router.add_get("/v1/dead", runs_dead)

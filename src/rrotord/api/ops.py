@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from rrotord import ada as adas
-from rrotord import apps, clis, screening
+from rrotord import apps, clis, federation, screening, tail
+from rrotord import bundle as bundles
 from rrotord import graph as graphs
 from rrotord import licence as licences
 from rrotord import manifest as manifests
@@ -26,13 +27,13 @@ from rrotord import reason as reasons
 from rrotord import reviews as reviewing
 from rrotord import rules as rulesets
 from rrotord.api import forward, uses
-from rrotord.audit import Who, acting, current
+from rrotord.audit import Who, acting, current, initiator_now, initiator_of
 from rrotord.cluster.transport import ClusterError
 from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, RrotorError, Unavailable
 from rrotord.guard import Guard
 from rrotord.programs import Version
 from rrotord.reviews import Reviews
-from rrotord.runner.record import Run
+from rrotord.runner.record import Run, new_id
 from rrotord.scheduler import Scheduler
 from rrotord.triggers import Triggers
 from rrotord.vault import Vault
@@ -783,6 +784,16 @@ async def call(s: Services, data: dict[str, Any], caller: str = "claude", origin
     ):
         return await forward.relayed(s, "call", {"data": data, "caller": caller})
     term = forward.leading(s) if forward.writes(s, program, function, version) else None
+    joined: dict[str, Any] = {}
+    sent = federation.SENT.get()
+    if sent is not None:  # another rrotor's run called: this one joins its chain (rrotord/federation.py)
+        r = s.runner
+        run_id = new_id(r.node())
+        chain, spent = federation.joined(
+            sent, run_id, f"{program}.{function}", r.call_depth, r.call_runs, r.call_seconds
+        )
+        r.chains.add(run_id, runs=spent)
+        joined = {"run_id": run_id, "chain": chain, "initiator": federation.initiator(sent, initiator_of(current()))}
     run = await s.runner.call(
         program=program,
         function=function,
@@ -793,6 +804,7 @@ async def call(s: Services, data: dict[str, Any], caller: str = "claude", origin
         clearance=float(clearance),
         folders=data.get("folders"),
         acting=uses.held(current().actor, s.config),
+        **joined,
     )
     await forward.committed(s, term)
     return answer(run)
@@ -815,18 +827,100 @@ async def program_test(s: Services, name: str, data: dict[str, Any], caller: str
     if forward.follower(s):
         return await forward.relayed(s, "program_test", {"program": name, "data": data, "caller": caller})
     found = s.programs.get(named(name), version)
-    if not admin(s):
-        held, by = reviews(s), reviewing.who(current().actor)
-        asked = {r["by"] for r in held.pending(name) if r.get("version") == found.version}
-        if held.owners.get(name) != by and by not in asked:
-            raise Forbidden(
-                f"A test of {name} is its owner's, the admin's, or the contributor's whose change waits.",
-                code="E_OWNER",
-            )
+    _may_test(s, name, found.version)
     run = await s.runner.call(
         program=name, function=function, inputs=inputs, version=found.version, caller=caller, origin="test", trial=True
     )
     return answer(run)
+
+
+def exports(s: Services) -> Path:
+    """Where the bundles a rrotor made are kept (never in a bundle themselves)."""
+    return Path(s.config.data) / "exports"
+
+
+async def system_export(s: Services, data: dict[str, Any]) -> tuple[Path, dict[str, Any]]:
+    """A bundle of this whole rrotor (docs/specs/chn-completion.md, 5; rrotord/bundle.py), written under
+    /data/exports: the admin's. `data: false` leaves DuckDB's databases and the programs' own data out;
+    `compression`: `zstd` or `gzip`. An audit event `bundle.export`. Answers the file and its bundle.json, with the
+    bundle's SHA-256 and bytes."""
+    admin_only(s, "An export")
+    with_data, method = data.get("data", True), data.get("compression")
+    if not isinstance(with_data, bool) or method not in (None, "zstd", "gzip"):
+        raise BadRequest("Send {data?: true or false, compression?: zstd or gzip}.", code="E_BUNDLE")
+    folder = exports(s)
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
+    path = folder / f"rrotor-{stamp}-{uuid.uuid4().hex[:8]}.bundle"
+
+    def made() -> dict[str, Any]:
+        with path.open("wb") as out:
+            return bundles.export(Path(s.config.data), out, s.programs, with_data, initiator_now(), method)
+
+    said = await asyncio.to_thread(made)
+    digest = await asyncio.to_thread(bundles.sha256, path)
+    said |= {"path": str(path), "sha256": digest, "bytes": path.stat().st_size}
+    noted(s, "bundle.export", path=path.name, sha256=digest, files=said["count"], data=with_data)
+    return path, said
+
+
+async def system_import(s: Services, path: Path) -> dict[str, Any]:
+    """A bundle's programs added to this rrotor (rrotord/bundle.py, import_programs), once every hash is checked:
+    the admin's. Restoring a whole rrotor is the boot restore's (rrotord/backups.py). An audit event
+    `bundle.import`."""
+    admin_only(s, "An import")
+    said = await asyncio.to_thread(bundles.import_programs, path, s.programs)
+    noted(s, "bundle.import", added=len(said["added"]), held=len(said["held"]))
+    return said
+
+
+def _backups(s: Services, what: str) -> Any:
+    admin_only(s, what)
+    if s.backups is None:
+        raise Unavailable(
+            "This rrotor makes no backups: they are a hosted rrotor's (RROTOR_BACKUP=on, with a link to Glyphh).",
+            code="E_BACKUP_OFF",
+        )
+    return s.backups
+
+
+async def backups_list(s: Services) -> dict[str, Any]:
+    """The backups Glyphh keeps of this rrotor, and the last made here: the admin's (docs/concepts/backups.md)."""
+    return dict(await _backups(s, "Backups").listed())
+
+
+async def backup_now(s: Services) -> dict[str, Any]:
+    """A backup made now, beside the schedule: the admin's."""
+    return dict(await _backups(s, "A backup").now(initiator_now()))
+
+
+async def backup_restore(s: Services, data: dict[str, Any]) -> dict[str, Any]:
+    """A backup downloaded and checked now, restored over /data when the rrotor next starts: the admin's."""
+    return dict(await _backups(s, "A restore").stage(data.get("key")))
+
+
+def _may_test(s: Services, name: str, version: int) -> None:
+    """A test of a version is the admin's, the program's owner's, or the contributor's whose request it waits on."""
+    if admin(s):
+        return
+    held, by = reviews(s), reviewing.who(current().actor)
+    asked = {r["by"] for r in held.pending(name) if r.get("version") == version}
+    if held.owners.get(name) != by and by not in asked:
+        raise Forbidden(
+            f"A test of {name} is its owner's, the admin's, or the contributor's whose change waits.", code="E_OWNER"
+        )
+
+
+async def network_test(s: Services, data: dict[str, Any], caller: str = "claude") -> dict[str, Any]:
+    """A network test (docs/specs/chn-completion.md, 4): several versions run together as tests, their calls among
+    them allowed, fixtures for what reaches out, forked stores. Each program's test must be the caller's to run,
+    as program_test's is (E_OWNER). Run on the node asked, never relayed."""
+    programs = data.get("programs")
+    if isinstance(programs, dict):
+        for name, version in programs.items():
+            if isinstance(version, int) and not isinstance(version, bool):
+                _may_test(s, named(str(name)), s.programs.get(str(name), version).version)
+    return await s.runner.network_test(data, caller)
 
 
 async def propose(s: Services, run: Run, name: str, files: dict[str, str], note: str | None) -> dict[str, Any]:
@@ -943,6 +1037,32 @@ async def cancel(s: Services, run_id: str) -> dict[str, Any]:
     return answer(await s.runner.cancel(run_id))
 
 
+def loop_status(s: Services, loop_id: str) -> dict[str, Any]:
+    """A loop (docs/specs/chn-completion.md, 1): its program, function, running iteration, tokens and whether it was
+    cancelled. Its first run's owner's, or the admin's: another's is E_LOOP_MISSING."""
+    _loop_owned(s, loop_id)
+    return s.runner.loop_view(loop_id)
+
+
+async def loop_cancel(s: Services, loop_id: str) -> dict[str, Any]:
+    """A loop cancelled: its running iteration and every one after it."""
+    _loop_owned(s, loop_id)
+    return await s.runner.loop_cancel(loop_id)
+
+
+def contract_check(s: Services, data: dict[str, Any]) -> dict[str, Any]:
+    """Whether what one function answers is what another takes (docs/specs/chn-completion.md, 2): `{from, to,
+    compatible, missing, mismatched}`, from the two functions' `outputs` and `inputs` at their active versions."""
+    return s.runner.contract_check(text_of(data, "from"), text_of(data, "to"))
+
+
+def _loop_owned(s: Services, loop_id: str) -> None:
+    try:
+        owned(s, loop_id)
+    except NotFound:
+        raise NotFound("There is no such loop.", code="E_LOOP_MISSING") from None
+
+
 async def run_status(s: Services, run_id: str) -> dict[str, Any]:
     far, node = forward.elsewhere(s, run_id)
     if far:
@@ -956,6 +1076,31 @@ async def run_log(s: Services, run_id: str) -> dict[str, Any]:
         return await forward.relayed(s, "log", {"run_id": run_id}, node)
     run = owned(s, run_id)
     return {"run_id": run.id, "lines": s.runner.records.lines(run.id)}
+
+
+async def run_grade(s: Services, run_id: str, given: dict[str, Any]) -> dict[str, Any]:
+    """A grade given to a run by its owner or the admin (docs/specs/chn-completion.md, 6): `{score, objective?,
+    note?}`, kept on the run and in its outcomes row, an audit event `run.graded`."""
+    far, node = forward.elsewhere(s, run_id)
+    if far:
+        return await forward.relayed(s, "grade", {"run_id": run_id, "data": given}, node)
+    owned(s, run_id)
+    by = reviewing.who(current().actor)
+    return await s.runner.grade(run_id, given.get("score"), given.get("objective"), given.get("note"), by)
+
+
+def logs_ring(s: Services) -> tail.Ring:
+    """The ring of this node's log lines, for the admin alone (E_ADMIN); none kept: E_LOGS_OFF (503)."""
+    admin_only(s, "The log")
+    if tail.RING is None:
+        raise Unavailable("This rrotor keeps no log lines to tail.", code="E_LOGS_OFF")
+    return tail.RING
+
+
+def logs_tail(s: Services, ask: dict[str, Any]) -> dict[str, Any]:
+    """The newest log lines that match (docs/specs/chn-completion.md, 9): `{lines, next}`, `next` the cursor to ask
+    `since` with for the lines after them."""
+    return logs_ring(s).read(tail.wanted(ask))
 
 
 async def approvals(s: Services) -> list[dict[str, Any]]:

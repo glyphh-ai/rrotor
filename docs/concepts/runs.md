@@ -31,20 +31,33 @@ stateDiagram-v2
 
 ## Calls
 
-A program's function calls another program's function with `ctx.call(program, function, inputs, key=None)`. rrotor
+A program's function calls another program's function with `ctx.call(program, function, inputs, key=None,
+version=None)`. rrotor
 runs the callee as a child run of the caller and answers the child's Result's data.
 
 - **Declared and granted:** the callee must be in the calling function's `calls` in `glyphh.json`
   (`E_CALL_UNDECLARED`), and the [access plan](access-control.md#calls) must grant `call` on it to
   `program:<caller>` (`E_CALL_DENIED`). Nothing is allowed by default, and the owner rule does not apply: a program
   calling itself needs a grant too.
+- **Patterns:** `calls` may name `<program>.*` (every function of a program), `*` (any function) or
+  `@<CLASSIFICATION>` (any function of a program whose contract says it, such as `@DECIDE`). A pattern only
+  declares: each callee it reaches still needs its grant of `call`, and only the admin writes the access plan, so a
+  program never widens its own reach.
+- **Finding:** `ctx.find(classification=, consumes=, produces=, feeds=)` lists the functions this run may call
+  (declared and granted) that match, read from their programs' contracts at their active versions; `feeds` keeps
+  those whose `outputs` fit a `<program>.<function>`'s `inputs`. A function it may not call is never listed:
+  finding is never leave. Choosing among them is the program's own.
+- **A version pinned:** `version=` runs that version of the callee: the active one or one before it, never one
+  waiting for review or of a program with none active (`E_VERSION_UNAPPROVED`); one not here is
+  `E_VERSION_MISSING`.
 - **As itself:** the child runs as the callee, with the callee's own manifest, secrets and grants. Its clearance is
   the caller's run's, so the clearance of a chain is the least along it: a caller with low clearance cannot read
   through a callee with high clearance.
 - **A chain:** every call carries its chain: a depth, the path of `program.function` entries, and a shared budget.
   A call past the depth (`RROTOR_CALL_DEPTH`, 4 by default) is refused `E_CALL_DEPTH`. A call of a function already
   in the path is refused `E_CALL_CYCLE`. The chain's children share a budget of runs (`RROTOR_CALL_RUNS`, 32) and
-  seconds from its first run (`RROTOR_CALL_SECONDS`, 900); once it is spent, a call is refused `E_BUDGET`.
+  seconds from its first run (`RROTOR_CALL_SECONDS`, 900), and inference tokens (`RROTOR_CHAIN_TOKENS`, none by
+  default), kept on `/data`; once it is spent, a call is refused `E_BUDGET`.
 - **Once per run:** a call is a checkpoint. The same call again (the same callee, inputs and `key`) answers what it
   answered, and a resumed run never opens a second child.
 - **A child that waits puts its caller in waiting.** The caller's run waits with the child's step and prompt, and
@@ -58,7 +71,9 @@ runs the callee as a child run of the caller and answers the child's Result's da
   node no longer the head (a waiting run continued after a deposal) has its call refused, `E_NOT_HEAD`.
 - **Seen:** a call is an audit event `run.call` with `by` (the caller's run) and `depth`. A refused call is one too,
   with its code. Activation writes an edge `calls` from the caller's program node to each callee's, with the
-  functions it calls.
+  functions it calls (none for `*` and `@<CLASSIFICATION>`). What a call resolved to is kept: on the caller's run,
+  `called: [{program, function, version, run_id}]`, and as an edge `run_called` from the caller's program node to
+  the callee's, with the function, the version and the child's run.
 
 ## Triggers
 
@@ -120,6 +135,30 @@ A test of a version is never in it (and a test may read it). It reads this node'
 routes do. `history` widens what a version reads (its `access`: `history:read`), so a deploy that adds it waits
 where dependencies are reviewed. Without it, `ctx.history` raises `HistoryError` `E_HISTORY_UNDECLARED`; an ask it
 does not take, `E_HISTORY`.
+
+## Outcomes and grades
+
+When a run ends, rrotor keeps what it observed of it on the run (`outcome`, shown by `run_status` and in history's
+rows): `{seconds, status, code, inference_tokens, graph_reads, graph_writes, ada_asks, duck_queries, cli_calls,
+connections_called, rules_broken, output_valid}`, `output_valid` whether a done run's data held to its function's
+`outputs` (null when it did not end done). Each ended run is also one row of the DuckDB table `outcomes`
+(`/data/outcomes.duckdb`, `rrotord/outcomes.py`), which rrotor alone writes. A test of a version keeps no row.
+
+- **`ctx.history.outcomes(where=None, params=None, limit=100)`**: the rows, the newest ended first (1000 at most),
+  narrowed by `where`, a SQL condition on the table's columns with `?` for each of `params`
+  (`"program = ? and status = 'failed'"`). It is one `SELECT` of `outcomes`, run read-only, with no file, network
+  or setting reachable, and stopped after 10 seconds; anything else is `E_HISTORY` (or DuckDB's refusal). The
+  columns: `run_id, program, function, version, status, code, created_at, ended_at, seconds, initiator` (its kind
+  alone), `by_run`, the counts above, `rules_broken, output_valid, grades`.
+- **`ctx.grade(run_id, score, objective=None, note=None)`**: a score from 0 to 1 given to any run here, with the
+  objective it scores (100 characters) and a note (1000), kept on the run (`grades: [{score, objective, note, by,
+  at}]`) and in its row, and an audit event `run.graded`. It needs `"grades": true` in glyphh.json
+  (`E_GRADES_UNDECLARED`); a test of a version grades nothing and is never graded (`E_TRIAL`). A refusal raises
+  `GradeError` (`E_GRADE`, `E_RUN_MISSING`, ...).
+- **`run_grade`** (MCP; `POST /v1/runs/{run_id}/grade` `{score, objective?, note?}`): the same, by the run's owner
+  or the admin; `by` names who.
+
+What a program does with outcomes and grades (evaluate, tune, learn, perhaps with an Ada model) is the program's.
 
 How a program asks (`ctx.ask_approval`, `ctx.needs_input`, `ctx.checkpoint`) is in
 [the SDK reference](../reference/sdk.md); the routes and tools (`POST /v1/runs`, `program_continue`, `GET /v1/approvals`)

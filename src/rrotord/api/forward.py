@@ -147,6 +147,8 @@ async def _serve(s: Services, op: Any, args: dict[str, Any]) -> dict[str, Any]:
             return await ops.run_status(s, run_id)
         case "log":
             return await ops.run_log(s, run_id)
+        case "grade":
+            return await ops.run_grade(s, run_id, dict(args.get("data") or {}))
         case "approvals":
             return {"approvals": await ops.approvals(s)}
         case "approvals_here":

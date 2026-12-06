@@ -240,13 +240,22 @@ class Connections:
         value = values.get(connection_secret(name))
         return {"Authorization": value} if value else {}
 
-    async def _send(self, url: str, auth: dict[str, str], session: Session | None, method: str, params: Any) -> Any:
-        """One JSON-RPC request and its result; a notification (`method` starting notifications/) answers None."""
+    async def _send(
+        self,
+        url: str,
+        auth: dict[str, str],
+        session: Session | None,
+        method: str,
+        params: Any,
+        lineage: dict[str, str] | None = None,
+    ) -> Any:
+        """One JSON-RPC request and its result; a notification (`method` starting notifications/) answers None.
+        `lineage`: the calling run's headers (rrotord/federation.py), sent with this request alone."""
         notify = method.startswith("notifications/")
         message: dict[str, Any] = {"jsonrpc": "2.0", "method": method, "params": params}
         if not notify:
             message["id"] = next(self.ids)
-        headers = {**auth, "Content-Type": "application/json", "Accept": JSON_TYPES}
+        headers = {**(lineage or {}), **auth, "Content-Type": "application/json", "Accept": JSON_TYPES}
         if session is not None:
             headers["MCP-Protocol-Version"] = session.protocol
             if session.id is not None:
@@ -282,7 +291,9 @@ class Connections:
         await self._send(url, auth, session, "notifications/initialized", {})
         return session
 
-    async def _rpc(self, program: str, name: str, url: str, method: str, params: Any) -> Any:
+    async def _rpc(
+        self, program: str, name: str, url: str, method: str, params: Any, lineage: dict[str, str] | None = None
+    ) -> Any:
         """A request to an MCP server, in the session kept for this connection (opened, or opened again once when its
         server forgot it)."""
         auth = self._credential(program, name)
@@ -293,7 +304,7 @@ class Connections:
             if session is None:
                 session = self.sessions[key] = await self._open(url, auth)
             try:
-                return await self._send(url, auth, session, method, params)
+                return await self._send(url, auth, session, method, params, lineage)
             except Expired:
                 self.sessions.pop(key, None)
             except RrotorError:
@@ -302,10 +313,18 @@ class Connections:
         raise failed("The MCP server forgot its session twice.")
 
     async def call(
-        self, program: str, manifest: Manifest, name: str, tool: Any, arguments: Any, run_id: str | None = None
+        self,
+        program: str,
+        manifest: Manifest,
+        name: str,
+        tool: Any,
+        arguments: Any,
+        run_id: str | None = None,
+        lineage: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """One tool of a connection called for a program: the tool's result (`content`, `isError`,
-        `structuredContent`), as its server answered it."""
+        `structuredContent`), as its server answered it. `lineage`: the calling run's headers, sent to an MCP
+        server with the call (docs/specs/chn-completion.md, 7)."""
         connection = self.declared(manifest, program, name)
         if not isinstance(tool, str) or not tool:
             raise BadRequest("tool is a tool's name.", code="E_INPUTS")
@@ -318,10 +337,24 @@ class Connections:
             key = self._licensed(name, connection)
             asked = {"app": connection.app, "tool": tool, "arguments": arguments, "program": program, "run_id": run_id}
             return tool_result(await self._managed(CALL, key, asked))
-        assert connection.mcp is not None  # noqa: S101  (a connection is one or the other)
-        return tool_result(
-            await self._rpc(program, name, connection.mcp, "tools/call", {"name": tool, "arguments": arguments})
-        )
+        return await self.follow(program, manifest, name, tool, arguments, lineage)
+
+    async def follow(
+        self,
+        program: str,
+        manifest: Manifest,
+        name: str,
+        tool: str,
+        arguments: dict[str, Any],
+        lineage: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """A tool of a connection's MCP server called with no check of its scope: what rrotor itself asks of another
+        rrotor about a run it opened there for a program (`run_status`, `program_continue`, `program_cancel`)."""
+        connection = self.declared(manifest, program, name)
+        if connection.mcp is None:
+            raise Forbidden(f"The connection {name} is not an MCP server: no rrotor answers it.", code="E_CONNECTION")
+        params = {"name": tool, "arguments": arguments}
+        return tool_result(await self._rpc(program, name, connection.mcp, "tools/call", params, lineage))
 
     async def offered(self, program: str, manifest: Manifest, name: str) -> list[dict[str, Any]]:
         """The tools a connection's server offers (`tools/list`, every page), each with whether its scope allows it:

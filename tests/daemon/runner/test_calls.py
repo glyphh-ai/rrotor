@@ -155,7 +155,7 @@ async def test_a_chains_budget_of_runs_and_seconds_is_shared(env):
     assert said["below"]["code"] == "E_BUDGET"
     env.runner.call_runs, env.runner.call_seconds = 32, -1.0
     assert (await hop(env, "p1.start"))["code"] == "E_BUDGET"
-    assert env.runner.spent == {}  # each chain's count goes with its first run
+    assert not list((env.records.root.parent / "chains").glob("*.json"))  # each chain's count goes with its first run
 
 
 async def test_a_low_clearance_caller_cannot_read_through_a_high_clearance_callee(env, tmp_path):

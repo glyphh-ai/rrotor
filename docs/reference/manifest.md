@@ -41,13 +41,34 @@
 | `folders` | `true`: a call of it may carry folders of the machine, mounted for the run and told as `ctx.folders` ([the machine's folders](../concepts/folders.md)). Unset, a call that carries any is refused (`E_FOLDERS_UNDECLARED`). Not for a CLI |
 | `propose` | `true`: its runs may propose a version of a program with `ctx.propose`, which waits for the admin always ([proposals by programs](../concepts/reviews.md#proposals-by-programs)). Unset, `ctx.propose` refuses (`E_PROPOSE_UNDECLARED`). It widens what a version may do: a deploy that adds it waits where dependencies are reviewed. Every proposal is settled on a cluster's head. Not for a CLI |
 | `history` | `read`: the runs of every program here as `ctx.history`, what ran and how it ended, never inputs, results or state ([history](../concepts/runs.md#history)). Unset, `ctx.history` refuses (`E_HISTORY_UNDECLARED`). It widens what a version reads. Not for a CLI |
+| `grades` | `true`: it may grade any run here with `ctx.grade` ([outcomes and grades](../concepts/runs.md#outcomes-and-grades)). Unset, `ctx.grade` refuses (`E_GRADES_UNDECLARED`). It widens what a version may do. Not for a CLI |
 | `connectors` | Accepted and kept; nothing uses them yet ([Not built yet](../not-built-yet.md)) |
 | `contract` | Optional: what the program is and what it reads and makes, for discovery ([below](#contract)). Not for a CLI |
 | `datasets` | Optional: its DuckDB tables, said ([below](#datasets)). Needs `"duck": "write"`. Not for a CLI |
-| `connections` | Outside tool servers its functions call with `ctx.connection(name)`, by snake-case name ([connections](../concepts/connections.md)): `{"mcp": "https://host/path", "tools": [...]}` (the org's own MCP server; its credential is the secret `CONNECTION_<NAME>`, optional; its host joins the egress allowlist) or `{"app": "<app>", "tools": [...]}` (Glyphh-managed: needs a [licence](../concepts/licence.md)). `tools` is the scope, none: nothing. Every call runs on a cluster's head, which keeps the vault. Not for a CLI |
+| `connections` | Outside tool servers its functions call with `ctx.connection(name)`, by snake-case name ([connections](../concepts/connections.md)): `{"mcp": "https://host/path", "tools": [...]}` (the org's own MCP server; its credential is the secret `CONNECTION_<NAME>`, optional; its host joins the egress allowlist) or `{"app": "<app>", "tools": [...]}` (Glyphh-managed: needs a [licence](../concepts/licence.md)). `tools` is the scope, none: nothing. `"rrotor": true` on an MCP one says it is another rrotor's `/mcp`: only its calls carry the run's lineage, and `ctx.remote` reaches it ([another rrotor](../concepts/connections.md#another-rrotor-as-a-connection)). Every call runs on a cluster's head, which keeps the vault. Not for a CLI |
 
 A function may also say `outputs`: a JSON Schema of its Result's data. It is checked to be a JSON Schema at deploy and
-shown by `programs_list`; a Result is not checked against it.
+shown by `programs_list`, and a run that ends `done` with data it refuses ends `failed`, `E_OUTPUT`, naming where.
+
+## pre and post
+
+A function may say what must hold of its inputs (`pre`) and of its inputs and outputs together (`post`), as
+variables and rules in the language of [reasoning](../concepts/reasoning.md), proved by the same solver:
+
+```json
+"functions": {
+  "charge": {
+    "pre": { "vars": { "amount": "int", "live": "bool" }, "rules": ["amount > 0", "implies(live, amount < 5000)"] },
+    "post": { "vars": { "in_amount": "int", "out_charged": "int" }, "rules": ["out_charged == in_amount"] }
+  }
+}
+```
+
+A `pre` variable is bound from the top-level input of the same name; a `post` variable from `in_<field>` (an input)
+or `out_<field>` (a field of the Result's data). Only booleans, numbers and words bind; a variable left unbound is
+free. A call whose inputs break `pre` is refused `E_PRECONDITION` and no run starts; a run that ends `done` but
+breaks `post` ends `failed`, `E_POSTCONDITION`, with the rules and the facts. Conditions that do not read are refused
+the same way, naming why. At most 50 variables and 50 rules each.
 
 ## calls, on and retry
 
@@ -65,9 +86,10 @@ A function may also say what it calls, what it runs on, and how a triggered run 
 
 | Key | What |
 |---|---|
-| `calls` | The functions of other programs it calls with `ctx.call`, each `<program>.<function>` (at most 50, repeats dropped). A call also needs a grant of `call` in [the access plan](../concepts/access-control.md#calls). A program with any `calls` runs on a cluster's head ([calls](../concepts/runs.md#calls)) |
+| `calls` | The functions of other programs it calls with `ctx.call`, each `<program>.<function>`, or a pattern: `<program>.*`, `*`, `@<CLASSIFICATION>` (at most 50, repeats dropped). A call, by name or by pattern, also needs a grant of `call` in [the access plan](../concepts/access-control.md#calls). A program with any `calls` runs on a cluster's head ([calls](../concepts/runs.md#calls)) |
 | `on` | The events it runs on, each exactly one of `{"published": "<dataset>"}`, `{"completed": "<program>.<function>"}`, `{"graph": "<type>"}` or `{"hook": true}` (at most 50) ([triggers](../concepts/runs.md#triggers)) |
 | `retry` | For a triggered run that ends other than `done`: `max` more runs (0 to 20) and `backoff`, an ISO 8601 duration of a day at most (default `PT30S`), doubled before each next one. Then its event is dead letter. Unset: no retry |
+| `recurs` | A loop the function may run as with `ctx.recur` ([loops](../concepts/loops.md)): `max` iterations in all (2 or more), and optionally `seconds` from the first and `tokens` of inference, all iterations together. Unset: it never runs itself again (`E_RECUR_UNDECLARED`) |
 | `cache` | Its answer served again to an app's page instead of a run: `{"seconds": 120, "stale": 600, "by": "inputs"}`. Fresh for `seconds` (1 to 86400); then served for `stale` more seconds while one run computes the next; one answer per distinct inputs (`by: inputs`, the default) or one for everyone (`by: none`). A public visitor's answers are shared by public visitors, anyone else's are their own. Only a `done` answer is kept; the answer says `Rrotor-Cache: hit`, `stale` or `miss` ([the app server](../specs/app-server.md)) |
 
 Activation writes an edge `calls` from the program's node in the graph to each program it calls, with the functions.
@@ -100,6 +122,14 @@ define (read from its syntax tree: no program code runs outside the sandbox).
 | `consumes`, `produces` | Datasets by their names in [the data catalog](../concepts/data-catalog.md): `duck:<program>/<table>`, `file:<program>/files/<path>`, `file:<program>/data/<path>`, `sqlite:<program>`, `graph:<type>`, `ada:<model>`; and in `consumes` only, `connection:<name>`, one of its own `connections` ([connections](../concepts/connections.md#in-a-contract-connectionname)); 50 each at most |
 | `side_effects` | `none`, `internal` or `external`; absent: not said |
 | `idempotent` | `true` or `false`; absent: not said |
+| `deterministic` | `true` when the same inputs always give the same outputs (no model, no clock, no outside call that varies); absent: not said |
+| `cost` | `{seconds?, tokens?}`: what one run is expected to cost; absent: not said |
+
+What a contract says of `side_effects`, `idempotent`, `deterministic` and `cost` is among the facts a run's
+[rules](../concepts/rules.md) read: `side_effects_external`, `idempotent`, `deterministic`, `expected_seconds` and
+`expected_tokens`, each only when said. `contract_check` (MCP), `POST /v1/contracts/check` and
+`ctx.contract_check(a, b)` say whether one function's `outputs` are what another's `inputs` take: `{compatible,
+missing, mismatched}`, a structural reading of the two schemas, never a proof that they mean the same.
 
 A deploy also refuses a contract that does not fit the manifest:
 

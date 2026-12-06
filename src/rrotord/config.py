@@ -157,6 +157,15 @@ class Config:
     inference_daily: int | None = None
     inference_person_daily: int | None = None
     inference_run: int | None = None
+    # RROTOR_CHAIN_TOKENS: the inference tokens one chain of calls may spend, all its runs together
+    # (docs/specs/chn-completion.md, 1); none: no budget
+    chain_tokens: int | None = None
+    # RROTOR_BACKUP: whether this rrotor backs itself up to Glyphh's storage (rrotord/backups.py): on by default on a
+    # hosted rrotor; RROTOR_BACKUP_HOURS: how often (24)
+    backup: bool = False
+    backup_hours: int = 24
+    # RROTOR_LOG_RING: the log lines, run log lines and audit events kept in memory for /v1/logs (rrotord/tail.py)
+    log_ring: int = 10000
     # RROTOR_TRIGGER_CONCURRENCY: triggered runs at once; RROTOR_TRIGGER_QUEUE: the events waiting past which a hook
     # is refused (rrotord/triggers.py)
     trigger_concurrency: int = 4
@@ -558,6 +567,10 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         inference_daily=count(env, "RROTOR_INFERENCE_DAILY_TOKENS", None),
         inference_person_daily=count(env, "RROTOR_INFERENCE_PERSON_DAILY_TOKENS", None),
         inference_run=count(env, "RROTOR_INFERENCE_RUN_TOKENS", None),
+        chain_tokens=count(env, "RROTOR_CHAIN_TOKENS", None),
+        backup=on_off(env, "RROTOR_BACKUP", "on" if mode == "hosted" else "off"),
+        backup_hours=count(env, "RROTOR_BACKUP_HOURS", 24),
+        log_ring=count(env, "RROTOR_LOG_RING", 10000),
         trigger_concurrency=count(env, "RROTOR_TRIGGER_CONCURRENCY", 4),
         trigger_queue=count(env, "RROTOR_TRIGGER_QUEUE", 10000),
         duck_max=int(amount(env, "RROTOR_DUCK_MAX", SIZES, 10 << 30, "10g or 512m")),

@@ -35,3 +35,14 @@ class History:
         them: `{programs: {program: {function: {done, failed, ...}}}, calls: [{from, to, via, runs}]}`, `from` and
         `to` each `<program>.<function>`, `via` the kind of the child's caller (`program`: a call; `trigger`)."""
         return self._asked("counts", since=since)
+
+    def outcomes(
+        self, where: str | None = None, params: list[Any] | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        """The runs' outcomes, one row per ended run, the newest first, `limit` at most (1000), narrowed by `where`
+        (a SQL condition on the columns, `?` for each of `params`; docs/concepts/runs.md, outcomes): each `{run_id,
+        program, function, version, status, code, created_at, ended_at, seconds, initiator, by_run,
+        inference_tokens, graph_reads, graph_writes, ada_asks, duck_queries, cli_calls, connections_called,
+        rules_broken, output_valid, grades}`, `initiator` its kind alone."""
+        rows: list[dict[str, Any]] = self._asked("outcomes", where=where, params=params, limit=limit)["rows"]
+        return rows

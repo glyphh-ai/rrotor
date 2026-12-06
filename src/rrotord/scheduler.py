@@ -152,6 +152,7 @@ class Scheduler:
                     caller="schedule",
                     run_id=run_id,
                     clearance=self.clearance,
+                    initiator={"type": "schedule", "id": key, "via": "schedule"},
                 )
             except RrotorError as err:
                 last = {"run_id": None, "at": stamp(now), "status": "refused", "code": err.code}

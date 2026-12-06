@@ -19,7 +19,10 @@ from rrotor.duck import Catalog, Duck
 from rrotor.errors import (
     CallError,
     CliError,
+    ComposeError,
     DatabaseUndeclared,
+    GradeError,
+    LoopError,
     NotJson,
     ProposeError,
     SecretMissing,
@@ -80,10 +83,11 @@ def cli_step(name: str, args: list[str], stdin: str | None) -> str:
     return f"cli:{name}:{digest}"
 
 
-def call_step(program: str, function: str, inputs: Any, key: str | None) -> str:
+def call_step(program: str, function: str, inputs: Any, key: str | None, version: int | None = None) -> str:
     """The step (and the checkpoint) of one call of another program's function: the function, and a digest of its
-    inputs and the call's own key, so each call is made once per run."""
-    digest = hashlib.sha256(json.dumps([program, function, inputs, key], sort_keys=True).encode()).hexdigest()[:16]
+    inputs, the call's own key and the version it pins, so each call is made once per run."""
+    said = [program, function, inputs, key] + ([version] if version is not None else [])
+    digest = hashlib.sha256(json.dumps(said, sort_keys=True).encode()).hexdigest()[:16]
     return f"call:{program}.{function}:{digest}"
 
 
@@ -244,7 +248,13 @@ class Ctx:
         duck: Duck | None = None,
         catalog: Catalog | None = None,
         connections: Connections | None = None,
+        initiator: Mapping[str, Any] | None = None,
+        loop: Mapping[str, Any] | None = None,
     ) -> None:
+        # who or what started the work this run is part of ({type, id, via}), read only: rrotor sets it, never a run
+        self.initiator: dict[str, Any] | None = dict(initiator) if initiator is not None else None
+        # the loop this run is an iteration of ({id, iteration, ...}: `recurs`, ctx.recur); None: it is in none
+        self.loop: dict[str, Any] | None = dict(loop) if loop is not None else None
         # the outside tool servers rrotor reaches for the program (rrotor/connection.py): none unless it names some
         self.connections: Connections = connections or Connections()
         self.data, self.home, self.clearance, self.caller = data, home, clearance, caller
@@ -360,20 +370,30 @@ class Ctx:
         return Agent(name, approve, self._request, self.checkpoint)
 
     def call(
-        self, program: str, function: str, inputs: Mapping[str, Any] | None = None, *, key: str | None = None
+        self,
+        program: str,
+        function: str,
+        inputs: Mapping[str, Any] | None = None,
+        *,
+        key: str | None = None,
+        version: int | None = None,
     ) -> Any:
         """Another program's function, run by rrotor as a child run of this one (docs/concepts/runs.md, calls): its
         Result's data once it is done. It needs `<program>.<function>` in this function's `calls` in glyphh.json and
         a grant of `call` in the access plan; the child runs as its own program, with its own grants and no more
         clearance than this run. Once per run, like a checkpoint: the same call (its inputs and `key`) answers what
         it answered. A child that waits for a person puts this run in waiting with the child's step; the person's
-        answer to this run goes to the child. A child that fails, or a call refused, raises `CallError` with its
-        code (E_CALL_UNDECLARED, E_CALL_DENIED, E_CALL_DEPTH, E_CALL_CYCLE, E_BUDGET, or the child's own)."""
+        answer to this run goes to the child. `version`: that version of the callee, the active one or one before
+        it, not the active one. A child that fails, or a call refused, raises `CallError` with its code
+        (E_CALL_UNDECLARED, E_CALL_DENIED, E_CALL_DEPTH, E_CALL_CYCLE, E_BUDGET, E_VERSION_MISSING,
+        E_VERSION_UNAPPROVED, or the child's own). Its `calls` may name patterns (`<program>.*`, `*`, `@DECIDE`):
+        each callee still needs a grant."""
         given = _json_value(dict(inputs or {}), "A call's inputs")
-        step = call_step(program, function, given, key)
+        step = call_step(program, function, given, key, version)
         if step in self._state.checkpoints:
             return self._state.checkpoints[step]
-        answer = self._request({"call": {"program": program, "function": function, "inputs": given, "step": step}})
+        asked = {"program": program, "function": function, "inputs": given, "step": step}
+        answer = self._request({"call": asked | ({"version": version} if version is not None else {})})
         status, data = answer.get("status"), answer.get("data")
         if status == "done":
             return self.checkpoint(step, lambda: data)
@@ -383,6 +403,38 @@ class Ctx:
         failed: dict[str, Any] = data if isinstance(data, dict) else {}
         why = failed.get("reason") or f"the run ended {status}"
         raise CallError(f"{program}.{function}: {why}", str(failed.get("code") or "E_CALL"))
+
+    def remote(
+        self,
+        connection: str,
+        program: str,
+        function: str = "start",
+        inputs: Mapping[str, Any] | None = None,
+        *,
+        key: str | None = None,
+    ) -> Any:
+        """A function of a program on another rrotor, reached through `connection` (an MCP connection to that
+        rrotor whose `tools` allow `program_call`; docs/specs/chn-completion.md, 7): run there as a member of this
+        run's chain, with its lineage, budget and initiator sent by rrotor. Its Result's data once it is done. Once
+        per run, like ctx.call: the same call answers what it answered. A remote run that waits for a person puts
+        this run in waiting with its step, and the person's answer to this run goes on to it; this run's end
+        cancels it if it still waits. A remote run that fails, or a call refused, raises `CallError` with its
+        code."""
+        given = _json_value(dict(inputs or {}), "A remote call's inputs")
+        step = "remote:" + call_step(program, function, given, key).removeprefix("call:")
+        if step in self._state.checkpoints:
+            return self._state.checkpoints[step]
+        asked = {"program": program, "function": function, "inputs": given, "step": step}
+        answer = self.connections.remote(connection, asked)
+        status, data = answer.get("status"), answer.get("data")
+        if status == "done":
+            return self.checkpoint(step, lambda: data)
+        if status in ("needs_input", "needs_approval"):
+            waiting = Result(str(status), data, step=answer.get("step"), prompt=answer.get("prompt"))
+            raise Wait(waiting, {"kind": "call", "key": step, "run": str(answer.get("run_id") or "")})
+        failed: dict[str, Any] = data if isinstance(data, dict) else {}
+        why = failed.get("reason") or f"the run ended {status}"
+        raise CallError(f"{connection}: {program}.{function}: {why}", str(failed.get("code") or "E_CALL"))
 
     def propose(self, name: str, files: Mapping[str, str], *, note: str | None = None) -> dict[str, Any]:
         """A version of a program proposed to this rrotor's admin (docs/concepts/reviews.md, proposals by programs):
@@ -404,6 +456,85 @@ class Ctx:
         raise ProposeError(
             f"A proposal of {name}: {failed.get('reason') or 'refused'}", str(failed.get("code") or "E_PROPOSE")
         )
+
+    def recur(self, inputs: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """The next iteration of the loop this function declares (`"recurs": {"max": N, ...}` in glyphh.json; docs/
+        specs/chn-completion.md, 1): the same function run again with `inputs`, a new run once this one ends
+        `done` (never if it fails), never a call inside this one. Answers `{loop, iteration}`, the next one's; the
+        last ask in a run is the one that goes. A function that declares no loop, a loop past its iterations, seconds
+        or tokens, or one cancelled raises `LoopError` with its code. `ctx.loop` is this iteration's
+        `{id, iteration, ...}` (None in a run that is no loop's yet)."""
+        given = _json_value(dict(inputs or {}), "A next iteration's inputs")
+        answer = self._request({"recur": {"inputs": given}})
+        data = answer.get("data")
+        if answer.get("status") == "done" and isinstance(data, dict):
+            return dict(data)
+        failed: dict[str, Any] = data if isinstance(data, dict) else {}
+        raise LoopError(str(failed.get("reason") or "refused"), str(failed.get("code") or "E_RECUR"))
+
+    def once(self, key: str, fn: Callable[[], Any]) -> Any:
+        """`fn()` at most once in this run's lineage (its loop, else its chain of calls): what it answered the first
+        time, kept by rrotor, is answered again to any run of the same lineage that reaches the same `key` (a next
+        iteration, a resumed run, a child), so a side effect is not done twice. The answer must be JSON."""
+        asked = self._request({"once": {"key": str(key)}})
+        data = asked.get("data")
+        if asked.get("status") != "done" or not isinstance(data, dict):
+            failed: dict[str, Any] = data if isinstance(data, dict) else {}
+            raise LoopError(str(failed.get("reason") or "refused"), str(failed.get("code") or "E_ONCE"))
+        if data.get("held"):
+            return data.get("value")
+        value = _json_value(fn(), "A once answer")
+        kept = self._request({"once": {"key": str(key), "value": value}})
+        if kept.get("status") != "done":
+            said: dict[str, Any] = kept["data"] if isinstance(kept.get("data"), dict) else {}
+            raise LoopError(str(said.get("reason") or "refused"), str(said.get("code") or "E_ONCE"))
+        return value
+
+    def find(
+        self,
+        *,
+        classification: str | None = None,
+        consumes: str | None = None,
+        produces: str | None = None,
+        feeds: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """The functions of the programs here this run may call that match (docs/specs/chn-completion.md, 3): its
+        `calls` names them, by name or by a pattern, and the access plan grants it; one it may not call is never
+        listed. `classification`, `consumes`, `produces`: what the program's contract says; `feeds`: a
+        `<program>.<function>` whose inputs the function's outputs fit. Each `{program, function, version,
+        description, inputs, outputs, contract}`. A refusal raises `ComposeError` (E_FIND, E_CONTRACT, ...)."""
+        filters = {"classification": classification, "consumes": consumes, "produces": produces, "feeds": feeds}
+        said = self._composed({"find": {k: v for k, v in filters.items() if v is not None}}, "E_FIND")
+        return list(said["functions"])
+
+    def contract_check(self, first: str, second: str) -> dict[str, Any]:
+        """Whether what `first` answers is what `second` takes, each `<program>.<function>`: this run's own function
+        or one it may call (docs/specs/chn-completion.md, 2). Answers `{from, to, compatible, missing,
+        mismatched}`, read from the two functions' `outputs` and `inputs`. A refusal raises `ComposeError`
+        (E_CALL_DENIED, E_CONTRACT, E_PROGRAM_MISSING, E_FUNCTION_MISSING)."""
+        said: dict[str, Any] = self._composed({"contract": {"from": str(first), "to": str(second)}}, "E_CONTRACT")
+        return said
+
+    def grade(self, run_id: str, score: float, objective: str | None = None, note: str | None = None) -> dict[str, Any]:
+        """A score from 0 to 1 given to another run (docs/specs/chn-completion.md, 6), with the objective it scores
+        and a note: kept on that run and in the outcomes `ctx.history.outcomes` reads, and an audit event. Needs
+        `"grades": true` in glyphh.json. Answers `{run_id, score, objective, note, by, at}`; a refusal raises
+        `GradeError` (E_GRADES_UNDECLARED, E_RUN_MISSING, E_GRADE, E_TRIAL)."""
+        ask = {"run_id": str(run_id), "score": score, "objective": objective, "note": note}
+        answer = self._request({"grade": ask})
+        data = answer.get("data")
+        if answer.get("status") == "done" and isinstance(data, dict):
+            return dict(data)
+        failed: dict[str, Any] = data if isinstance(data, dict) else {}
+        raise GradeError(str(failed.get("reason") or "refused"), str(failed.get("code") or "E_GRADE"))
+
+    def _composed(self, ask: dict[str, Any], code: str) -> Any:
+        answer = self._request(ask)
+        data = answer.get("data")
+        if answer.get("status") == "done":
+            return data
+        failed: dict[str, Any] = data if isinstance(data, dict) else {}
+        raise ComposeError(str(failed.get("reason") or "refused"), str(failed.get("code") or code))
 
     def log(self, message: str, **detail: Any) -> None:
         self._sink("log", {"message": str(message), "detail": _json_value(detail, "A log line's detail")})

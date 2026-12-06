@@ -57,6 +57,7 @@ import dataclasses
 import datetime as dt
 import json
 import logging
+import re
 import shutil
 import time
 import uuid
@@ -69,19 +70,22 @@ from opentelemetry.trace import Span
 
 from rrotor.ctx import RunState, cli_step
 from rrotord import ada as adas
-from rrotord import clis
+from rrotord import clis, contracts, federation
 from rrotord import duck as ducks
 from rrotord import history as histories
 from rrotord import log as logs
+from rrotord import network as networks
+from rrotord import outcomes as outcomes_
 from rrotord.ada import Ada
-from rrotord.audit import Audit, current
+from rrotord.audit import Audit, Who, acting, current, initiating, initiator_now
 from rrotord.connections import Connections
 from rrotord.errors import BadRequest, Conflict, Forbidden, NotFound, RrotorError, Unavailable
 from rrotord.folders import Folders
 from rrotord.graph import WRITES, Graph
 from rrotord.guard import Guard
-from rrotord.inference import Inference, Meter
-from rrotord.manifest import OWN_ADDRESS, Manifest, check_inputs
+from rrotord.inference import Inference, Meter, total
+from rrotord.lineage import Chains, Loops, Once
+from rrotord.manifest import CALLEE, OWN_ADDRESS, Manifest, check_inputs, names_callee
 from rrotord.otel import Telemetry
 from rrotord.parts import KNOWN, Parts
 from rrotord.policy import Principal
@@ -106,6 +110,8 @@ log = logging.getLogger("rrotor.runner")
 # a chain of calls (docs/concepts/runs.md, calls): how deep it goes, and the runs and seconds its children share
 CALL_DEPTH, CALL_RUNS, CALL_SECONDS = 4, 32, 900.0
 CALL = "call"  # a child run's origin, and the step a refused call fails at
+REMOTE = "remote:"  # a child on another rrotor, as its caller's state keeps it: remote:<connection>:<its id>
+FOUND_MAX = 200  # the functions one ctx.find answers at most
 PROPOSE = "propose"  # the step a refused proposal (ctx.propose) fails at
 BUDGET = "E_INFERENCE_BUDGET"  # a run an inference budget refused (rrotord/inference.py)
 PROPOSAL_FILES, PROPOSAL_BYTES = 500, 4 * 1024 * 1024  # what one proposal's files may hold: files, and bytes
@@ -132,6 +138,7 @@ NOTES_BYTES = 8 * 1024 * 1024
 SAFE_TOOLS = frozenset({"read", "search", "think"})
 
 Notify = Callable[[Run], Awaitable[None]]
+LOOP = Who({"type": "rrotor"}, None, "loop")  # who a loop's next iteration is for, in the audit log
 
 
 def failed(step: str, code: str, reason: str) -> dict[str, Any]:
@@ -160,8 +167,17 @@ def safe_tool(run: Run) -> bool:
 
 
 def about(run: Run) -> dict[str, Any]:
-    """A run as its log lines and audit events name it."""
-    return {"run_id": run.id, "program": run.program, "version": run.version, "function": run.function}
+    """A run as its log lines and audit events name it, with who started the work it is part of (`initiator`)."""
+    named = {"run_id": run.id, "program": run.program, "version": run.version, "function": run.function}
+    return {**named, "initiator": run.initiator} if run.initiator is not None else named
+
+
+@contextlib.contextmanager
+def bound(run: Run) -> Iterator[None]:
+    """While a run is handled: its names on every log line, and its initiator the one any run it starts carries (a
+    CLI's command, an agent's session), whatever asked for that run."""
+    with logs.bind(**about(run)), initiating(run.initiator):
+        yield
 
 
 def graded(op: str, args: dict[str, Any]) -> bool:
@@ -209,10 +225,12 @@ class Runner:
         call_seconds: float = CALL_SECONDS,
         connections: Connections | None = None,
         concurrent: int = CONCURRENT,
+        chain_tokens: int | None = None,
         warm: int = 0,
         live: Pool | None = None,
     ) -> None:
         self.call_depth, self.call_runs, self.call_seconds = call_depth, call_runs, call_seconds
+        self.chain_tokens = chain_tokens  # the inference tokens one chain's runs may spend together; none: no budget
         self.warm = Warm(warm)  # the workers started ahead, for the versions called lately (rrotord/runner/warm.py)
         # the programs kept live, each version's worker serving its calls on threads (rrotord/runner/live.py)
         self.live = live or Pool(idle=0)
@@ -220,7 +238,13 @@ class Runner:
         self.warming: set[asyncio.Task[None]] = set()
         self.concurrent = concurrent  # the workers that go at once; a run past it is refused, never queued
         self.notes: dict[str, dict[str, int]] = {}  # each run's messages so far, by kind, and their bytes
-        self.spent: dict[str, int] = {}  # each chain's children so far, by the chain's id (its budget of runs)
+        # what a chain spent, a loop kept and a lineage's once keys answered, on /data (rrotord/lineage.py)
+        data = records.root.parent
+        self.chains, self.loops, self.once = Chains(data / "chains"), Loops(data / "loops"), Once(data / "once")
+        self.outcomes = outcomes_.Outcomes(data)  # each run's outcome and grades, a row (rrotord/outcomes.py)
+        self.recurring: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}  # each run's next iteration, asked
+        self.looping: set[asyncio.Task[None]] = set()  # next iterations being started
+        self.networks: dict[str, networks.Network] = {}  # the network tests running, by id
         self.triggers: Triggers | None = None  # the queue of events a run's end, a publication or a write adds to
         self.proposer: Proposer | None = None  # a program's proposal placed and settled; none: none is taken
         # the inference the keyed hosts answer, metered and held to budgets (rrotord/inference.py); none: not metered
@@ -288,6 +312,9 @@ class Runner:
         chain: dict[str, Any] | None = None,
         by: str | None = None,
         trial: bool = False,
+        initiator: dict[str, Any] | None = None,
+        loop: dict[str, Any] | None = None,
+        network: str | None = None,
         acting: dict[str, Any] | None = None,
     ) -> Run:
         """A run opened and its first Result; the call is an audit event either way (`refused` with its code when it
@@ -303,7 +330,22 @@ class Runner:
             if trial and folders:
                 raise Forbidden("A test of a version is given no folders.", code="E_TRIAL")
             run = await self._call(
-                program, function, inputs, version, caller, origin, run_id, clearance, folders, chain, by, trial, acting
+                program,
+                function,
+                inputs,
+                version,
+                caller,
+                origin,
+                run_id,
+                clearance,
+                folders,
+                chain,
+                by,
+                trial,
+                initiator,
+                loop,
+                network,
+                acting,
             )
         except RrotorError as err:
             asked = {"program": program, "version": version, "function": function, "run_id": run_id}
@@ -326,6 +368,9 @@ class Runner:
         chain: dict[str, Any] | None = None,
         by: str | None = None,
         trial: bool = False,
+        initiator: dict[str, Any] | None = None,
+        loop: dict[str, Any] | None = None,
+        network: str | None = None,
         acting: dict[str, Any] | None = None,
     ) -> Run:
         if not self.layers.ready:
@@ -339,16 +384,24 @@ class Runner:
         if fn is None:
             raise NotFound(f"{program} has no function {function}.", code="E_FUNCTION_MISSING")
         check_inputs(fn, inputs)
+        refused = contracts.before(fn.pre, inputs)
+        if refused is not None:
+            why = "; ".join(refused.get("rules") or [refused.get("reason", "")]).rstrip(".")
+            raise BadRequest(f"{program}.{function}'s pre is broken: {why}.", code="E_PRECONDITION", **refused)
         given = self._given(found, folders)
         run = Run(
             run_id or new_id(self.node()), program, found.version, found.commit_sha, function, inputs, caller, origin
         )
         run.clearance, run.subject, run.folders = clearance, clis.subject_of(current().actor), given
         run.owner = owner_of(current().actor)
-        run.chain, run.by, run.trial, run.acting = chain, by, trial, acting
+        run.chain, run.by, run.trial, run.loop, run.network = chain, by, trial, loop, network
+        run.acting = acting
+        if network is not None:
+            self.networks[network].runs.append(run.id)
+        run.initiator = initiator or initiator_now()  # a root's, from who asked; else the root's, unchanged
         self.records.save(run)
         self.records.log(run.id, {"event": "called", "function": function, "caller": caller, "version": found.version})
-        with logs.bind(**about(run)):
+        with bound(run):
             async with self._lock(run.id):
                 refused = self._parts_refused(program, found)
                 if refused:
@@ -489,7 +542,7 @@ class Runner:
             )
         text, given = clis.check_stdin(stdin), clis.check_files(files)
         run = Run(new_id(self.node()), found.program, found.version, found.commit_sha, CLI, {}, caller, origin)
-        run.subject, run.owner = subject, owner_of(current().actor)
+        run.subject, run.owner, run.initiator = subject, owner_of(current().actor), initiator_now()
         work = self.records.folder(run.id) / WORK
         work.mkdir(parents=True)
         run.inputs = {"args": args, "stdin": text, "files": clis.write_files(work, given)}
@@ -502,7 +555,7 @@ class Runner:
         self.records.save(run)
         called = {"event": "called", "command": line, "caller": caller, "version": found.version}
         self.records.log(run.id, called | ({"login": True} if login else {}) | ({"agent": True} if agent else {}))
-        with logs.bind(**about(run)):
+        with bound(run):
             async with self._lock(run.id):
                 await self._go(run, found, None)
         return run
@@ -656,9 +709,13 @@ class Runner:
             if run.status not in WAITING:
                 raise Conflict("This run is not waiting for an answer.", code="E_RUN_STATE", run_status=run.status)
             if (run.pending or {}).get("kind") == CALL:  # it waits on a child it called: the answer is the child's
+                child = str((run.pending or {}).get("run"))
                 with contextlib.suppress(RrotorError):  # one that ended meanwhile: the caller reads how, run again
-                    await self.resume(str((run.pending or {}).get("run")), answer)
-            with logs.bind(**about(run)):
+                    if child.startswith(REMOTE):  # a run on another rrotor (ctx.remote)
+                        await self._remote_continue(run, child, answer)
+                    else:
+                        await self.resume(child, answer)
+            with bound(run):
                 self.current[run.id] = run  # what its worker's checkpoints and commands go to from here
                 state = RunState.from_json(run.state)
                 state.record(run.pending or {}, answer)
@@ -702,7 +759,7 @@ class Runner:
         async with self._lock(run_id):
             run = self.get(run_id)
             if not run.final:
-                with logs.bind(**about(run)):
+                with bound(run):
                     stopped = self._stopped("cancelled", "cancel", "The run was cancelled.")
                     await self._end(run, self.workers.get(run_id), stopped)
             return run
@@ -828,9 +885,11 @@ class Runner:
             hosts=sorted(hosts),
             clearance=run.clearance,
             caller=run.caller,
+            initiator=run.initiator,
+            loop=run.loop,
             secrets={"declared": [] if run.trial else manifest.secrets, "values": values},
             sqlite="sqlite" in manifest.databases,
-            clis={name: self._cli_patterns(name) for name in manifest.clis},
+            clis={name: self._cli_patterns(name) or self._faked(run, name) for name in manifest.clis},
             graph=manifest.graph,
             ada=manifest.ada_access,
             duck=manifest.duck,
@@ -843,16 +902,27 @@ class Runner:
         (rrotord/connections.py). Counted among the run's facts, noted in its log and an audit event `connection.call`
         with the program, the connection, the tool and the outcome, never the arguments. Answers a Result: `done`
         with the tool's result."""
+        if isinstance(ask.get("remote"), dict):  # ctx.remote: a run on another rrotor, followed
+            return await self.program_remote(run, str(ask.get("connection") or ""), ask["remote"])
         name, tool = str(ask.get("connection") or ""), ask.get("tool")
         self._count(run, "connections_called")
         detail = {"connection": name, "tool": tool if isinstance(tool, str) else None}
         try:
             manifest = self.programs.get(run.program, run.version).manifest
-            self._held(run, "connection call")
-            self._on_head(run, "A connection call")  # its credential is the head's vault's
-            if run.acting is not None and self.guard is not None:  # the person it is for may use this connection
-                self._may_connect(run.acting, name, manifest)
-            data = await self._connection_call(run, manifest, name, tool, ask.get("arguments"))
+            if run.network is not None:  # a network test's fixture answers it
+                link = manifest.connections.get(name)
+                if link is None or tool not in link.tools:
+                    raise Forbidden(
+                        f"{run.program} does not name {name}.{tool} among its connections.",
+                        code="E_CONNECTION_UNDECLARED",
+                    )
+                data = self.networks[run.network].connection(name, tool)
+            else:
+                self._held(run, "connection call")
+                self._on_head(run, "A connection call")  # its credential is the head's vault's
+                if run.acting is not None and self.guard is not None:  # the person it is for may use this connection
+                    self._may_connect(run.acting, name, manifest)
+                data = await self._connection_call(run, manifest, name, tool, ask.get("arguments"))
         except RrotorError as err:
             self._audit("connection.call", **about(run), **detail, outcome={"status": "refused", "code": err.code})
             self.records.log(run.id, {"event": "connection", **detail, "code": err.code})
@@ -861,6 +931,80 @@ class Runner:
         self._audit("connection.call", **about(run), **detail, outcome={"status": status, "code": None})
         self.records.log(run.id, {"event": "connection", **detail, "is_error": data["isError"]})
         return {"status": "done", "data": data}
+
+    async def program_remote(self, run: Run, name: str, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.remote: a function of a program on another rrotor, reached through the connection `name`
+        (its tools must allow `program_call`), run there as a member of this run's chain (rrotord/federation.py).
+        Answers the remote run's Result with its reference (`run_id`: `remote:<connection>:<id>`), kept in this run's
+        state by the call's step: the same call again (a resumed run asks again) reads that run as it stands now
+        (`run_status`), so a waiting remote run puts this one in waiting with its step, and the person's answer goes
+        on with `program_continue`. An audit event `connection.call` either way."""
+        step = str(ask.get("step") or "")
+        self._count(run, "connections_called")
+        detail = {"connection": name, "tool": "program_call", "remote": True}
+        try:
+            manifest = self.programs.get(run.program, run.version).manifest
+            link = Connections.declared(manifest, run.program, name)
+            if not link.rrotor:
+                raise Forbidden(
+                    f'{run.program}\'s connection {name} is not another rrotor: say "rrotor": true on it to reach '
+                    "one with ctx.remote.",
+                    code="E_CONNECTION_NOT_RROTOR",
+                )
+            Connections.scoped(link, run.program, name, "program_call")
+            if run.network is not None:  # a network test's fixture answers it
+                faked = self.networks[run.network].connection(name, "program_call").get("structuredContent")
+                return faked if isinstance(faked, dict) and "status" in faked else {"status": "done", "data": faked}
+            self._held(run, "remote call")
+            self._on_head(run, "A remote call")
+            if run.acting is not None and self.guard is not None:  # the person it is for may use this connection
+                self._may_connect(run.acting, name, manifest)
+            held = RunState.from_json(self.current.get(run.id, run).state).calls.get(step)
+            if held is not None:
+                remote = held.split(":", 2)[2]
+                shown = await self._remote_said(run, manifest, name, "run_status", {"run_id": remote})
+                said = {**dict(shown.get("result") or {"status": shown.get("status")}), "run_id": remote}
+            else:
+                given = {k: ask.get(k) for k in ("program", "function", "inputs")}
+                said = await self._remote_said(run, manifest, name, "program_call", given, follow=False)
+                remote = str(said.get("run_id") or "")
+                if not remote:
+                    raise Unavailable(f"The rrotor at {name} answered no run.", code="E_CONNECTION")
+                self._remember(run, step, f"remote:{name}:{remote}")
+        except RrotorError as err:
+            self._audit("connection.call", **about(run), **detail, outcome={"status": "refused", "code": err.code})
+            return failed("connection", err.code, err.message)
+        self._audit("connection.call", **about(run), **detail, outcome={"status": said.get("status"), "code": None})
+        self.records.log(
+            run.id, {"event": "remote", "connection": name, "run_id": remote, "status": said.get("status")}
+        )
+        return {**said, "run_id": f"remote:{name}:{remote}"}
+
+    async def _remote_said(
+        self, run: Run, manifest: Manifest, name: str, tool: str, arguments: dict[str, Any], follow: bool = True
+    ) -> dict[str, Any]:
+        """What another rrotor's tool answered of a run there: its structured content, refused as the connection's
+        failure when the tool failed or gave none."""
+        data = await self._connection_call(run, manifest, name, tool, arguments, follow=follow)
+        said = data.get("structuredContent")
+        if data.get("isError") or not isinstance(said, dict):
+            text = " ".join(str(c.get("text") or "") for c in data.get("content") or [] if isinstance(c, dict))
+            raise Unavailable(f"The rrotor at {name} refused {tool}: {text.strip() or 'no answer'}.", code="E_REMOTE")
+        return said
+
+    async def _remote_continue(self, run: Run, reference: str, answer: Any) -> None:
+        """The person's answer to a run waiting on a remote run, sent on to it (`program_continue`)."""
+        _, name, remote = reference.split(":", 2)
+        manifest = self.programs.get(run.program, run.version).manifest
+        await self._remote_said(run, manifest, name, "program_continue", {"run_id": remote, "answer": answer})
+
+    async def _remote_cancel(self, run: Run, reference: str) -> None:
+        """A remote run this run opened, cancelled as it ends (`program_cancel`): one that ended there refuses, and
+        is let be."""
+        _, name, remote = reference.split(":", 2)
+        with contextlib.suppress(RrotorError):
+            manifest = self.programs.get(run.program, run.version).manifest
+            await self._remote_said(run, manifest, name, "program_cancel", {"run_id": remote})
 
     def _may_connect(self, who: dict[str, Any], name: str, manifest: Manifest) -> None:
         """The person a run is for may use the connection by its name here, or a Glyphh-managed one by its app (as
@@ -872,10 +1016,25 @@ class Runner:
             return
         self.guard.access.require_use(principal, "connection", name)
 
-    async def _connection_call(self, run: Run, manifest: Manifest, name: str, tool: Any, arguments: Any) -> Any:
-        """The call itself, kept as the run's while in flight, so a cancel or the run's end stops it: refused
-        E_CANCELLED, its answer never given."""
-        task = asyncio.ensure_future(self.connections.call(run.program, manifest, name, tool, arguments, run.id))
+    def sent_with(self, run: Run) -> dict[str, str]:
+        """The headers a run's MCP connection calls carry (rrotord/federation.py): built here, from the run."""
+        return federation.headers(run.id, self.chain_of(run), run.initiator, self.remaining(run), self.address)
+
+    async def _connection_call(
+        self, run: Run, manifest: Manifest, name: str, tool: Any, arguments: Any, follow: bool = False
+    ) -> Any:
+        """The call itself, with the run's lineage, kept as the run's while in flight, so a cancel or the run's end
+        stops it: refused E_CANCELLED, its answer never given. `follow`: rrotor's own ask of another rrotor about a
+        run it opened there (`Connections.follow`), outside the connection's scope. The lineage goes only to a
+        connection the manifest says is another rrotor (`"rrotor": true`): any other server is sent none."""
+        link = manifest.connections.get(name)
+        lineage = self.sent_with(run) if link is not None and link.rrotor else None
+        made = (
+            self.connections.follow(run.program, manifest, name, tool, arguments, lineage)
+            if follow
+            else self.connections.call(run.program, manifest, name, tool, arguments, run.id, lineage)
+        )
+        task = asyncio.ensure_future(made)
         self.connecting.setdefault(run.id, set()).add(task)
         try:
             return await task
@@ -891,6 +1050,14 @@ class Runner:
     def _stop_connections(self, run_id: str) -> None:
         for task in self.connecting.pop(run_id, set()):
             task.cancel()
+
+    def _faked(self, run: Run, name: str) -> dict[str, Any] | None:
+        """A CLI not installed here, in a network test: its fixture answers it, so the worker may ask (spoken to as
+        an agent when the fixture is an agent's)."""
+        net = self.networks.get(str(run.network))
+        if net is None:
+            return None
+        return {"allow": [], "approvals": [], "agent": name in (net.fixtures.get("agents") or {})}
 
     def _cli_patterns(self, name: str) -> dict[str, Any] | None:
         """What a program's ctx.cli and ctx.agent check first of a CLI it names: its allow and approval patterns, and
@@ -952,6 +1119,18 @@ class Runner:
         name, args, stdin = str(ask.get("cli") or ""), ask.get("args"), ask.get("stdin")
         if isinstance(ask.get("history"), dict):  # ctx.history, a read: a test of a version reads it too
             return await self.program_history(run, ask["history"])
+        if isinstance(ask.get("once"), dict):  # ctx.once: kept for the run's lineage
+            return self.program_once(run, ask["once"])
+        if isinstance(ask.get("recur"), dict):  # ctx.recur: the next iteration of a declared loop
+            return self.program_recur(run, ask["recur"])
+        if isinstance(ask.get("contract"), dict):  # ctx.contract_check, a read
+            return self.program_contract(run, ask["contract"])
+        if isinstance(ask.get("find"), dict):  # ctx.find, a read
+            return self.program_find(run, ask["find"])
+        if isinstance(ask.get("grade"), dict):  # ctx.grade: a score on another run
+            return await self.program_grade(run, ask["grade"])
+        if run.trial and run.network is not None and "propose" not in ask:
+            return await self._networked(run, name, ask)
         if run.trial:
             step = CALL if isinstance(ask.get("call"), dict) else PROPOSE if "propose" in ask else CLI
             return failed(step, "E_TRIAL", "A test of a version runs no CLI, agent or other program, nor proposes.")
@@ -998,24 +1177,25 @@ class Runner:
             access = self.programs.get(run.program, run.version).manifest.graph
             if access is None:
                 raise Forbidden(f"{run.program} does not name the graph in its glyphh.json.", code="E_GRAPH_UNDECLARED")
-            self._held(run, "write of the graph", op in WRITES)
+            self._held(run, "write of the graph", op in WRITES, forked=True)
             if op in WRITES and access != "write":
                 raise Forbidden(
                     f'{run.program} reads the graph: writing needs "graph": "write".', code="E_GRAPH_READONLY"
                 )
-            if self.graph is None:
+            graph = self.networks[run.network].graph if run.network is not None else self.graph
+            if graph is None:
                 raise Unavailable("This rrotor keeps no graph.", code="E_GRAPH")
             who = self._who(run)
             if self.guard is not None:
                 self.guard.graph_before(who, op, ask)
-            data = await self.graph.call(op, ask, run.program)
+            data = await graph.call(op, ask, run.program)
             if self.guard is not None:
                 data = self.guard.graph_after(who, op, ask, data)
         except RrotorError as err:
             return self._refused(run, "graph", err)
         if op in WRITES:
             self.records.log(run.id, {"event": "graph", "op": op, **data})
-            if self.triggers is not None:
+            if self.triggers is not None and not run.trial:
                 self.triggers.written(op, Guard.types(ask), run)
         return {"status": "done", "data": data}
 
@@ -1033,12 +1213,13 @@ class Runner:
             access = manifest.ada_access
             if access is None:
                 raise Forbidden(f"{run.program} does not name ada in its glyphh.json.", code="E_ADA_UNDECLARED")
-            self._held(run, "record to Ada", op in adas.WRITES)
+            self._held(run, "record to Ada", op in adas.WRITES, forked=True)
             if op in adas.WRITES and access != "write":
                 raise Forbidden(f'{run.program} asks Ada: recording needs "ada": "write".', code="E_ADA_READONLY")
             if manifest.ada_learn == "approved" and graded(op, args):
                 self._approved(run, op, approval)
-            if self.ada is None:
+            ada = self.networks[run.network].ada if run.network is not None else self.ada
+            if ada is None:
                 raise Unavailable("This rrotor keeps no Ada models.", code="E_ADA")
             asked = args.get("clearance")
             if not isinstance(asked, int | float) or asked > run.clearance:
@@ -1046,7 +1227,7 @@ class Runner:
             who = self._who(run)
             if self.guard is not None:
                 self.guard.ada_before(who, op, args)
-            data = await self.ada.call(op, args, run.program)
+            data = await ada.call(op, args, run.program)
             if self.guard is not None:
                 data = self.guard.ada_after(who, op, args, data)
         except RrotorError as err:
@@ -1100,26 +1281,51 @@ class Runner:
             )
         if budget is not None:
             return {"id": budget, "depth": depth, "path": [*path, callee], "started": now()}
-        spent = self.spent.get(parent["id"], 0) + 1
+        held = self.chains.spent(parent["id"])
         took = (dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(parent["started"])).total_seconds()
-        if spent > self.call_runs or took > self.call_seconds:
+        if held["runs"] + 1 > self.call_runs or took > self.call_seconds:
             raise Forbidden(
                 f"This chain's budget is spent: {self.call_runs} runs and {self.call_seconds:g} seconds at most, from "
                 "its first run.",
                 code="E_BUDGET",
             )
-        self.spent[parent["id"]] = spent
+        if self.chain_tokens is not None and self.chain_spent(parent["id"]) >= self.chain_tokens:
+            raise Forbidden(
+                f"This chain's inference budget is spent: {self.chain_tokens} tokens, all its runs together.",
+                code="E_BUDGET",
+            )
+        self.chains.add(parent["id"], runs=1)
         return {"id": parent["id"], "depth": depth, "path": [*path, callee], "started": parent["started"]}
 
+    def tokens(self, run_id: str) -> int:
+        """The inference tokens a run spent so far (rrotord/inference.py); none metered: 0."""
+        if self.inference is None:
+            return 0
+        return total(self.inference.runs.get(run_id) or {})
+
+    def chain_spent(self, chain_id: str) -> int:
+        """The tokens a chain spent: its ended runs', kept, and its first run's so far (running while it calls)."""
+        return self.chains.spent(chain_id)["tokens"] + self.tokens(chain_id)
+
+    def remaining(self, run: Run) -> dict[str, Any]:
+        """What is left of the budget of the chain a run is in: runs, seconds and tokens (None: no token budget)."""
+        chain = self.chain_of(run)
+        took = (dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(chain["started"])).total_seconds()
+        left = None if self.chain_tokens is None else max(0, self.chain_tokens - self.chain_spent(chain["id"]))
+        runs = max(0, self.call_runs - self.chains.spent(chain["id"])["runs"])
+        return {"runs": runs, "seconds": max(0.0, round(self.call_seconds - took, 3)), "tokens": left}
+
     async def program_call(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
-        """A program's ctx.call: another program's function, run as a child of this run. It must be in the calling
-        function's `calls` (E_CALL_UNDECLARED), granted by a grant of `call` (E_CALL_DENIED), and fit the chain
-        (E_CALL_DEPTH, E_CALL_CYCLE, E_BUDGET). The child runs as its own program, with its own grants, and with this
-        run's clearance (the least of its chain's); answers the child's Result with its run's id. The same call
-        again (its step: a resumed run asks again) answers the child it opened, as it stands now. Each refusal is an
-        audit event `run.call`."""
+        """A program's ctx.call: another program's function, run as a child of this run. It must be named by the
+        calling function's `calls`, by name or by a pattern (E_CALL_UNDECLARED), granted by a grant of `call`
+        (E_CALL_DENIED), and fit the chain (E_CALL_DEPTH, E_CALL_CYCLE, E_BUDGET, its tokens too). `version`: that
+        version of the callee, not its active one (E_VERSION_MISSING). The child runs as its own program, with its
+        own grants, and with this run's clearance (the least of its chain's); answers the child's Result with its
+        run's id, and the caller's run keeps what it called, at which version (`called`, and an edge `run_called` in
+        the graph). The same call again (its step: a resumed run asks again) answers the child it opened, as it
+        stands now. Each refusal is an audit event `run.call`."""
         program, function = str(ask.get("program") or ""), str(ask.get("function") or "")
-        step, inputs = str(ask.get("step") or ""), ask.get("inputs")
+        step, inputs, version = str(ask.get("step") or ""), ask.get("inputs"), ask.get("version")
         self._count(run, "calls")
         held = RunState.from_json(self.current.get(run.id, run).state).calls.get(step)
         child = self.records.load(held) if held else None
@@ -1127,8 +1333,13 @@ class Runner:
             return {**dict(child.result or {}), "run_id": child.id}
         started = False
         try:
-            manifest = self.programs.get(run.program, run.version).manifest
-            if f"{program}.{function}" not in manifest.functions[run.function].calls:
+            if version is not None and (isinstance(version, bool) or not isinstance(version, int) or version < 1):
+                raise BadRequest("A call's version is a whole number from 1.", code="E_VERSION")
+            if run.network is not None:  # a network test calls only its programs, at their versions
+                version = self.networks[run.network].version(program)
+            elif version is not None:
+                self.pinnable(program, version)
+            if not self.declares(run, program, function, version):
                 raise Forbidden(
                     f"{run.program}.{run.function} does not name {program}.{function} in its calls in glyphh.json.",
                     code="E_CALL_UNDECLARED",
@@ -1145,12 +1356,16 @@ class Runner:
                 program=program,
                 function=function,
                 inputs=inputs if isinstance(inputs, dict) else {},
+                version=version,
                 caller=f"program:{run.program}",
                 origin=CALL,
                 run_id=child_id,
                 clearance=run.clearance,
                 chain=chain,
                 by=run.id,
+                initiator=run.initiator,
+                trial=run.trial,
+                network=run.network,
                 acting=run.acting,  # what the person it is for may use, the child may
             )
         except RrotorError as err:
@@ -1159,7 +1374,268 @@ class Runner:
                 self._audit("run.call", **asked, outcome={"status": "refused", "code": err.code})
             return failed(CALL, err.code, err.message)
         self.records.log(run.id, {"event": "call", "callee": f"{program}.{function}", "run_id": child.id})
+        await self._resolved(run, child)
         return {**dict(child.result or {}), "run_id": child.id}
+
+    def pinnable(self, program: str, version: int) -> None:
+        """A version a call may pin: the active one or one before it, never one newer (waiting for review) nor one of
+        a program with none active (revoked): 403 E_VERSION_UNAPPROVED; one not here is E_VERSION_MISSING."""
+        self.programs.get(program, version)
+        active = self.programs.active(program)
+        if active is None or version > active.version:
+            raise Forbidden(
+                f"{program} version {version} is not one this rrotor approved to run: a call pins the active version "
+                "or one before it.",
+                code="E_VERSION_UNAPPROVED",
+            )
+
+    def declares(self, run: Run, program: str, function: str, version: int | None = None) -> bool:
+        """Whether a run's function names `program.function` in its `calls`, by name or by a pattern; a
+        classification read from the callee's contract (at `version`, else its active one)."""
+        calls = self.programs.get(run.program, run.version).manifest.functions[run.function].calls
+        if f"{program}.{function}" in calls:
+            return True
+        try:
+            contract = self.programs.get(program, version).manifest.contract
+        except RrotorError:
+            contract = None
+        return names_callee(calls, program, function, list(contract.classifications) if contract else [])
+
+    async def _resolved(self, run: Run, child: Run) -> None:
+        """What a call resolved to, kept: on the caller's run (`called`), and as an edge `run_called` from the
+        caller's program to the callee's in the graph, with the function and the version."""
+        said = {"program": child.program, "function": child.function, "version": child.version, "run_id": child.id}
+        held = self.current.get(run.id, run)
+        held.called = run.called = [*held.called, said]
+        self.records.save(held)
+        if self.graph is None:
+            return
+        edge = {
+            "from": {"type": "program", "key": run.program},
+            "rel": "run_called",
+            "to": {"type": "program", "key": child.program},
+            "props": {"function": child.function, "version": child.version, "by": run.function, "run_id": child.id},
+        }
+        try:
+            await asyncio.to_thread(self.graph.upsert, edges=[edge], source="rrotor")
+        except Exception:
+            log.exception("a call's edge was not written", extra=about(run))
+
+    async def _networked(self, run: Run, name: str, ask: dict[str, Any]) -> dict[str, Any]:
+        """What a run in a network test asks beside the stores: a call of another program under test, or a CLI or
+        an agent its manifest names, answered from the test's fixtures (E_FIXTURE without one)."""
+        if isinstance(ask.get("call"), dict):
+            return await self.program_call(run, ask["call"])
+        net = self.networks[str(run.network)]
+        self._count(run, "cli_calls")
+        try:
+            if name not in self.programs.get(run.program, run.version).manifest.clis:
+                raise Forbidden(f"{run.program} does not name the CLI {name} in its clis.", code="E_CLI_UNDECLARED")
+            if isinstance(ask.get("agent"), dict):
+                said = net.agent(name, ask["agent"])
+                self.records.log(run.id, {"event": "fixture", "agent": name})
+                return said
+            data = net.cli(name)
+        except RrotorError as err:
+            return failed(CLI, err.code, err.message)
+        self.records.log(run.id, {"event": "fixture", "cli": name})
+        return {"status": "done", "data": data}
+
+    async def network_test(self, data: dict[str, Any], caller: str = "claude") -> dict[str, Any]:
+        """A network test (docs/specs/chn-completion.md, 4; rrotord/network.py): the entry run, as a test of a
+        version, with the other programs under test at their versions; its calls among them allowed, its
+        connections, agents and CLIs answered from fixtures, its graph, DuckDB and Ada forked into a throwaway
+        folder, its loops' iterations run to their end. Answers each run, the tree of calls, the fixtures' tokens
+        and whether it passed. An audit event `network.test`."""
+        programs, entry, fixtures, expect = networks.asked(data)
+        for name, version in programs.items():
+            self.programs.get(name, version)
+        net = networks.Network(new_id(self.node()), programs, fixtures, networks.folder())
+        try:
+            await asyncio.to_thread(self._forked, net)
+            self.networks[net.id] = net
+            first = await self.call(
+                program=str(entry["program"]),
+                function=str(entry.get("function") or "start"),
+                inputs=dict(entry.get("inputs") or {}),
+                version=programs[str(entry["program"])],
+                caller=caller,
+                origin="test",
+                trial=True,
+                network=net.id,
+            )
+            while net.tasks:
+                await asyncio.gather(*list(net.tasks), return_exceptions=True)
+            for run_id in list(net.runs):
+                found = self.records.load(run_id)
+                if found is not None and not found.final:
+                    await self.cancel(run_id)
+            runs = [r for r in (self.records.load(i) for i in net.runs) if r is not None]
+            said = networks.answered(net, runs, self.records.load(first.id) or first, expect)
+        finally:
+            self.networks.pop(net.id, None)
+            await asyncio.to_thread(net.close)
+        self._audit("network.test", test=net.id, programs=programs, passed=said["passed"], runs=len(said["runs"]))
+        return said
+
+    def _forked(self, net: networks.Network) -> None:
+        """A network test's stores: the graph, Ada's models and DuckDB copied into its folder."""
+        net.graph = networks.fork_graph(self.graph, net.folder)
+        if self.ada is not None:
+            networks.fork_tree(self.ada.root, net.folder / "ada")
+            net.ada = adas.Ada(net.folder)
+        if self.guard is not None:
+            duck = None
+            if self.guard.ducks is not None:
+                networks.fork_tree(self.guard.ducks.folder, net.folder / "duck")
+                duck = ducks.Duck(net.folder, self.programs.files, self.programs.data)
+            net.guard = Guard(self.guard.access, duck, self.guard.audit, net.graph)
+
+    # loops and lineage (docs/specs/chn-completion.md, 1)
+
+    def lineage(self, run: Run) -> str:
+        """The lineage a run is part of: its loop, else its chain (its own id when it starts one)."""
+        return str(run.loop["id"]) if run.loop is not None else str(self.chain_of(run)["id"])
+
+    def program_once(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.once: what `key` answered in this run's lineage, if it ran (`{held, value}`); or, with
+        `value`, that answer kept. A test of a version keeps nothing and finds nothing."""
+        key = ask.get("key")
+        try:
+            if not isinstance(key, str):
+                raise BadRequest("A once key is text.", code="E_ONCE")
+            if "value" in ask:
+                if not run.trial:
+                    self.once.keep(self.lineage(run), key, ask["value"])
+                return {"status": "done", "data": {"kept": True}}
+        except RrotorError as err:
+            return failed("once", err.code, err.message)
+        held, value = (False, None) if run.trial else self.once.answer(self.lineage(run), key)
+        return {"status": "done", "data": {"held": held, "value": value}}
+
+    def program_recur(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.recur: the next iteration of the loop its function declares (`recurs`), asked; it starts,
+        a new run of the same version, once this run ends `done`. Refused past the loop's iterations, seconds or
+        tokens (E_RECUR_LIMIT), for a function that declares none (E_RECUR_UNDECLARED), for a loop cancelled
+        (E_LOOP_CANCELLED), inputs its function refuses, or in a test of a version (E_TRIAL). Answers `{loop,
+        iteration}`, the next one's. Each refusal is an audit event `loop.refused`."""
+        inputs = ask.get("inputs")
+        try:
+            fn = self.programs.get(run.program, run.version).manifest.functions[run.function]
+            if fn.recurs is None:
+                raise Forbidden(
+                    f"{run.program}.{run.function} declares no loop (recurs) in glyphh.json.", code="E_RECUR_UNDECLARED"
+                )
+            self._held(run, "next iteration", forked=True)
+            if not isinstance(inputs, dict):
+                raise BadRequest("A next iteration's inputs are an object.", code="E_INPUTS")
+            check_inputs(fn, inputs)
+            loop = run.loop or self._loop_begun(run, fn.recurs.max, fn.recurs.seconds, fn.recurs.tokens)
+            nxt = self._next_iteration(run, loop)
+        except RrotorError as err:
+            self._audit("loop.refused", **about(run), code=err.code)
+            return failed("recur", err.code, err.message)
+        self.recurring[run.id] = (inputs, nxt)
+        self.records.log(run.id, {"event": "recur", "loop": nxt["id"], "iteration": nxt["iteration"]})
+        return {"status": "done", "data": {"loop": nxt["id"], "iteration": nxt["iteration"]}}
+
+    def _loop_begun(self, run: Run, most: int, seconds: int | None, tokens: int | None) -> dict[str, Any]:
+        """A loop begun by the run that first asks for a next iteration: its first iteration, kept."""
+        loop = {"id": run.id, "iteration": 1, "started": run.created_at, "max": most, "seconds": seconds}
+        loop["tokens"] = tokens
+        held = self.current.get(run.id, run)
+        held.loop = run.loop = loop
+        self.records.save(held)
+        self.loops.put(run.id, {"program": run.program, "function": run.function, "current": run.id, "tokens": 0})
+        return loop
+
+    def _next_iteration(self, run: Run, loop: dict[str, Any]) -> dict[str, Any]:
+        held, nxt = self.loops.get(str(loop["id"])), int(loop["iteration"]) + 1
+        took = (dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(str(loop["started"]))).total_seconds()
+        spent = int(held.get("tokens") or 0) + self.tokens(run.id)
+        if held.get("cancelled"):
+            raise Forbidden("This loop was cancelled.", code="E_LOOP_CANCELLED")
+        if nxt > int(loop["max"]):
+            raise Forbidden(f"This loop runs {loop['max']} iterations at most.", code="E_RECUR_LIMIT")
+        if loop.get("seconds") is not None and took > float(loop["seconds"]):
+            raise Forbidden(f"This loop runs {loop['seconds']} seconds at most.", code="E_RECUR_LIMIT")
+        if loop.get("tokens") is not None and spent >= int(loop["tokens"]):
+            raise Forbidden(f"This loop spends {loop['tokens']} inference tokens at most.", code="E_RECUR_LIMIT")
+        return {**loop, "iteration": nxt}
+
+    def _recur(self, run: Run) -> None:
+        """As a run ends: the next iteration it asked for started, once it ended `done`; else its loop ends there
+        (its once keys with it)."""
+        asked = self.recurring.pop(run.id, None)
+        if asked is not None and run.status == "done":
+            task = asyncio.create_task(self._iterate(run, *asked))
+            self.looping.add(task)
+            task.add_done_callback(self.looping.discard)
+            if run.network is not None and run.network in self.networks:  # its test waits for it
+                held = self.networks[run.network].tasks
+                held.add(task)
+                task.add_done_callback(held.discard)
+            return
+        if asked is not None:
+            self.records.log(run.id, {"event": "loop ended", "status": run.status})
+        if run.loop is not None:
+            self.once.drop(str(run.loop["id"]))
+        elif run.chain is None or run.chain["id"] == run.id:  # a root's (a remote caller's run's too)
+            self.once.drop(run.id)
+
+    async def _iterate(self, run: Run, inputs: dict[str, Any], loop: dict[str, Any]) -> None:
+        """A loop's next iteration: a run of the same version, the same initiator and clearance, called by the one
+        before it. Not when the loop was cancelled meanwhile."""
+        ident = str(loop["id"])
+        held = self.loops.get(ident)
+        if held.get("cancelled"):
+            return
+        child = new_id(self.node())
+        self.loops.put(ident, {**held, "current": child})
+        with acting(LOOP):
+            try:
+                await self.call(
+                    program=run.program,
+                    function=run.function,
+                    inputs=inputs,
+                    version=run.version,
+                    caller="loop",
+                    origin="loop",
+                    run_id=child,
+                    clearance=run.clearance,
+                    by=run.id,
+                    initiator=run.initiator,
+                    loop=loop,
+                    trial=run.trial,
+                    network=run.network,
+                    acting=run.acting,  # the person the loop is for, held to what they may use in every iteration
+                )
+            except RrotorError as err:
+                log.warning("a loop's next iteration was refused", extra={**about(run), "code": err.code})
+
+    async def loop_cancel(self, loop_id: str) -> dict[str, Any]:
+        """A loop cancelled: its running iteration, and every one after it. An audit event `loop.cancel`."""
+        held = self.loops.get(loop_id)
+        if not held:
+            raise NotFound("There is no such loop.", code="E_LOOP_MISSING")
+        self.loops.put(loop_id, {**held, "cancelled": True})
+        for run_id, (_, loop) in list(self.recurring.items()):
+            if loop["id"] == loop_id:
+                del self.recurring[run_id]
+        current_run = self.records.load(str(held.get("current") or ""))
+        stopped = None
+        if current_run is not None and not current_run.final:
+            stopped = current_run.id
+            with contextlib.suppress(RrotorError):
+                await self.cancel(current_run.id)
+        self._audit("loop.cancel", loop=loop_id, program=held.get("program"), run_id=stopped)
+        return {"loop": loop_id, "cancelled": True, "run_id": stopped}
+
+    def loop_view(self, loop_id: str) -> dict[str, Any]:
+        held = self.loops.get(loop_id)
+        if not held:
+            raise NotFound("There is no such loop.", code="E_LOOP_MISSING")
+        return {"loop": loop_id, **held, "cancelled": bool(held.get("cancelled"))}
 
     def _remember(self, run: Run, step: str, child: str) -> None:
         """A call's child kept in its caller's state, by the call's step, before the child starts."""
@@ -1172,6 +1648,9 @@ class Runner:
     async def _end_children(self, run: Run) -> None:
         """The children a run called that still wait, cancelled with it."""
         for child in RunState.from_json(run.state).calls.values():
+            if child.startswith(REMOTE):
+                await self._remote_cancel(run, child)
+                continue
             found = self.records.load(child)
             if found is not None and not found.final:
                 with contextlib.suppress(RrotorError):
@@ -1185,9 +1664,10 @@ class Runner:
         return Principal("program", run.program, run.clearance)
 
     @staticmethod
-    def _held(run: Run, what: str, op: bool = True) -> None:
-        """What a test of a version does not do (`op`: this ask is one), refused 403 `E_TRIAL`."""
-        if run.trial and op:
+    def _held(run: Run, what: str, op: bool = True, forked: bool = False) -> None:
+        """What a test of a version does not do (`op`: this ask is one), refused 403 `E_TRIAL`; in a network test,
+        what its forked stores take (`forked`) is done to them."""
+        if run.trial and op and not (forked and run.network is not None):
             raise Forbidden(f"A test of a version makes no {what}.", code="E_TRIAL")
 
     async def program_propose(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
@@ -1224,6 +1704,90 @@ class Runner:
         self.records.log(run.id, {"event": "propose", "program": name, **said})
         return {"status": "done", "data": said}
 
+    # contracts (docs/specs/chn-completion.md, 2)
+
+    def function_of(self, named: Any, version: int | None = None) -> tuple[Version, Any]:
+        """A function by its `<program>.<function>`, at the program's active version (or `version`)."""
+        if not isinstance(named, str) or not re.match(CALLEE, named):
+            raise BadRequest(f"{named!r} is not <program>.<function>.", code="E_CONTRACT")
+        program, function = named.split(".")
+        found = self.programs.get(program, version)
+        fn = found.manifest.functions.get(function)
+        if fn is None:
+            raise NotFound(f"{program} has no function {function}.", code="E_FUNCTION_MISSING")
+        return found, fn
+
+    def contract_check(self, first: Any, second: Any) -> dict[str, Any]:
+        """Whether what `first` answers is what `second` takes, both `<program>.<function>` (rrotord/contracts.py,
+        compatible): `{from, to, compatible, missing, mismatched}`."""
+        (_, a), (_, b) = self.function_of(first), self.function_of(second)
+        return {"from": first, "to": second, **contracts.compatible(a.outputs, b.inputs)}
+
+    def program_contract(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.contract_check: whether one function's outputs are another's inputs, each its own or one
+        it may call (E_CALL_DENIED otherwise: what it may not call, it does not read the contract of)."""
+        first, second = ask.get("from"), ask.get("to")
+        try:
+            for named in (first, second):
+                if named != f"{run.program}.{run.function}" and not self.may_call(run, str(named)):
+                    raise Forbidden(f"{run.program} may not call {named}.", code="E_CALL_DENIED")
+            return {"status": "done", "data": self.contract_check(first, second)}
+        except RrotorError as err:
+            return failed("contract", err.code, err.message)
+
+    def program_find(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.find: the functions of the programs here, at their active versions, that match and that
+        this run may call (its `calls` names them, by name or pattern, and the access plan grants it). One it may
+        not call is never listed: finding is never leave. `classification`, `consumes`, `produces`: what the
+        program's contract says; `feeds`: `<program>.<function>` whose inputs the function's outputs fit."""
+        try:
+            wanted = {k: ask.get(k) for k in ("classification", "consumes", "produces", "feeds")}
+            if any(v is not None and not isinstance(v, str) for v in wanted.values()):
+                raise BadRequest("ctx.find's filters are text.", code="E_FIND")
+            target = self.function_of(wanted["feeds"])[1] if wanted["feeds"] else None
+        except RrotorError as err:
+            return failed("find", err.code, err.message)
+        found: list[dict[str, Any]] = []
+        for name in sorted(self.programs.names()):
+            version = self.programs.active(name)
+            if version is None or version.manifest.kind == "cli":
+                continue
+            contract = version.manifest.contract
+            said = contract.model_dump(mode="json") if contract is not None else {}
+            if wanted["classification"] and wanted["classification"] not in said.get("classifications", []):
+                continue
+            if any(wanted[k] and wanted[k] not in said.get(k, []) for k in ("consumes", "produces")):
+                continue
+            for function, fn in sorted(version.manifest.functions.items()):
+                own = (name, function) == (run.program, run.function)
+                if own or not self.may_call(run, f"{name}.{function}"):
+                    continue
+                if target is not None and not contracts.compatible(fn.outputs, target.inputs)["compatible"]:
+                    continue
+                found.append(
+                    {
+                        "program": name,
+                        "function": function,
+                        "version": version.version,
+                        "description": fn.description,
+                        "inputs": fn.inputs,
+                        "outputs": fn.outputs,
+                        "contract": said or None,
+                    }
+                )
+        return {"status": "done", "data": {"functions": found[:FOUND_MAX]}}
+
+    def may_call(self, run: Run, named: str) -> bool:
+        """Whether a run's function names `named` among its calls (or a pattern does) and the access plan grants it."""
+        try:
+            program, function = named.split(".")
+            if self.guard is None or not self.declares(run, program, function):
+                return False
+            self.guard.access.require_call(self._who(run), program, function)  # a check: no audit event
+        except (RrotorError, KeyError, ValueError):
+            return False
+        return True
+
     async def program_history(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
         """A program's ctx.history (rrotord/history.py): the runs of every program here (`runs`), or their counts
         and the calls between them (`counts`), never inputs, results or state. Its manifest must say `"history":
@@ -1238,13 +1802,56 @@ class Runner:
             if ask.get("op") == "counts":
                 tokens = self.inference.tokens() if self.inference is not None else None
                 said = histories.counts(found, ask, tokens)
+            elif ask.get("op") == "outcomes":
+                said = await asyncio.to_thread(self.outcomes.read, ask)
             elif ask.get("op") == "runs":
                 said = histories.runs(found, ask)
             else:
-                raise BadRequest("History answers runs or counts.", code="E_HISTORY")
+                raise BadRequest("History answers runs, counts or outcomes.", code="E_HISTORY")
         except RrotorError as err:
             return failed("history", err.code, err.message)
         return {"status": "done", "data": said}
+
+    async def program_grade(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A program's ctx.grade: a score given to another run (`grade`). Its manifest must say `"grades": true`
+        (E_GRADES_UNDECLARED); a test of a version grades nothing (E_TRIAL). Answers a Result: `done` with the
+        grade as kept."""
+        try:
+            if run.trial:
+                raise Forbidden("A test of a version grades nothing.", code="E_TRIAL")
+            if not self.programs.get(run.program, run.version).manifest.grades:
+                raise Forbidden(
+                    f'{run.program} does not say "grades": true in glyphh.json.', code="E_GRADES_UNDECLARED"
+                )
+            kept = await self.grade(
+                str(ask.get("run_id") or ""), ask.get("score"), ask.get("objective"), ask.get("note"), f"run:{run.id}"
+            )
+        except RrotorError as err:
+            return failed("grade", err.code, err.message)
+        return {"status": "done", "data": kept}
+
+    async def grade(self, run_id: str, score: Any, objective: Any, note: Any, by: str) -> dict[str, Any]:
+        """A grade given to a run (ctx.grade, run_grade): `{score, objective, note, by, at}`, kept on the run
+        (`Run.grades`, on the one the runner holds while it runs) and in its outcomes row, and an audit event
+        `run.graded`. A run of a test of a version is not graded (E_TRIAL)."""
+        given = outcomes_.grade(score, objective, note)
+        graded = self.current.get(run_id) or self.get(run_id)
+        if graded.trial:
+            raise Forbidden("A test of a version is not graded.", code="E_TRIAL")
+        kept = {**given, "by": by, "at": now()}
+        graded.grades.append(kept)
+        self.records.save(graded)
+        self._audit("run.graded", **about(graded), by=by, score=kept["score"], objective=kept["objective"])
+        if graded.final:
+            await self._kept(graded)
+        return {"run_id": graded.id, **kept}
+
+    async def _kept(self, run: Run) -> None:
+        """A run's outcomes row written, as it ended or was graded: a write that fails is logged, never the run's."""
+        try:
+            await asyncio.to_thread(self.outcomes.kept, run)
+        except Exception:
+            log.exception("a run's outcome was not kept", extra=about(run))
 
     def _on_head(self, run: Run, what: str) -> None:
         """What only the cluster's head does (a call, a write of DuckDB), refused on a follower: a run that went on
@@ -1279,16 +1886,17 @@ class Runner:
             manifest = self.programs.get(run.program, run.version).manifest
             if manifest.duck is None:
                 raise Forbidden(f"{run.program} does not name duck in its glyphh.json.", code="E_DUCK_UNDECLARED")
-            self._held(run, "write of DuckDB", write)
+            self._held(run, "write of DuckDB", write, forked=True)
             if write and manifest.duck != "write":
                 raise Forbidden(f'{run.program} only reads: a write needs "duck": "write".', code="E_DUCK_READONLY")
-            if self.guard is None:
+            guard = self.networks[run.network].guard if run.network is not None else self.guard
+            if guard is None:
                 raise Unavailable("This rrotor keeps no DuckDB.", code="E_DUCK")
             if agent is not None and agent not in manifest.clis:
                 raise Forbidden(f"{run.program} does not name the CLI {agent} in its clis.", code="E_CLI_UNDECLARED")
             if write:
                 self._on_head(run, "A write of DuckDB")
-            data = await self.guard.duck(self._who(run, agent), run.program, op, ask, manifest.datasets, run.id)
+            data = await guard.duck(self._who(run, agent), run.program, op, ask, manifest.datasets, run.id)
         except RrotorError as err:
             if isinstance(err.detail.get("publication"), dict):
                 self._published(run, err.detail["publication"])
@@ -1304,7 +1912,7 @@ class Runner:
         if agent is not None:
             fed = sorted(set((ask.get("use") or {}).values()))
             self._count(run, "agent_datasets", len(fed))
-            self._count(run, "agent_classified", sum(self.guard.access.entry(n)["classification"] > 0 for n in fed))
+            self._count(run, "agent_classified", sum(guard.access.entry(n)["classification"] > 0 for n in fed))
             self.records.log(run.id, {"event": "agent_data", "agent": agent, "datasets": fed})
             self._audit("agent.data", **about(run), agent=agent, datasets=fed, outcome={"status": "done", "code": None})
         return {"status": "done", "data": data}
@@ -1602,13 +2210,16 @@ class Runner:
         if self.guard is not None and self.guard.ducks is not None:  # what it has in flight, and stages left
             self.guard.ducks.release(run.id)
         self._stop_connections(run.id)
-        self.spent.pop(run.id, None)  # a chain that began here: its budget with it
+        self._spent(run)
         if (self.records.folder(run.id) / WORK).is_dir():  # a CLI's run: only it has a working folder
             result = self._cli_ended(run, result, hidden or [])
         spent = self.budget_spent.pop(run.id, None)
         if spent is not None:  # a budget refused it: whatever the CLI made of the refusal
             result = failed(run.function, BUDGET, spent)
-        result = await self._judged(run, result)
+        held = self._contracted(run, result)
+        valid = held is result if result["status"] == "done" else None
+        asked = self.asked.pop(run.id, {})
+        result, broken = await self._judged(run, held, asked)
         run.status, run.result, run.pending, run.ended_at, run.waiting_since = (
             result["status"],
             result,
@@ -1616,7 +2227,9 @@ class Runner:
             now(),
             None,
         )
+        run.outcome = outcomes_.of(run.seconds, result, asked, broken, valid)
         self.records.save(run)
+        await self._kept(run)
         self.records.log(run.id, {"event": "ended", "status": run.status, "seconds": round(run.seconds, 3)})
         payload = {"inputs": run.inputs, "data": result.get("data")}
         self._audit("run.end", **about(run), outcome=outcome(run), seconds=round(run.seconds, 3), payload=payload)
@@ -1624,43 +2237,82 @@ class Runner:
             self.telemetry.ended(run.program, run.function, run.status, run.seconds)
         if self.triggers is not None and not run.trial:
             self.triggers.ended(run)  # its event's end, and the events of those on its completion
+        self._recur(run)
         await self._tell(run)
+
+    def _spent(self, run: Run) -> None:
+        """A run's tokens counted to its chain and its loop as it ends; a chain that began here, its budget gone with
+        it (its children ended before it: `_end_children`)."""
+        used = self.tokens(run.id)
+        chain = run.chain["id"] if run.chain is not None else run.id
+        if chain == run.id:
+            self.chains.drop(run.id)
+        elif used:
+            self.chains.add(chain, tokens=used)
+        if run.loop is not None and used:
+            self.loops.add_tokens(str(run.loop["id"]), used)
+
+    def _contracted(self, run: Run, result: dict[str, Any]) -> dict[str, Any]:
+        """A done run's Result held to its function's contract (rrotord/contracts.py): data its `outputs` refuses
+        ends it `failed` (E_OUTPUT), inputs and outputs that break its `post` too (E_POSTCONDITION). A CLI's run, or
+        a version gone meanwhile, is held to nothing."""
+        if result["status"] != "done":
+            return result
+        try:
+            fn = self.programs.get(run.program, run.version).manifest.functions[run.function]
+        except (RrotorError, KeyError):
+            return result
+        data = result.get("data")
+        wrong = contracts.output_error(fn.outputs, data)
+        if wrong is not None:
+            self.records.log(run.id, {"event": "outputs refused", "reason": wrong})
+            return failed(run.function, "E_OUTPUT", f"{run.program}.{run.function}'s outputs: {wrong}")
+        broken = contracts.after(fn.post, run.inputs, data)
+        if broken is None:
+            return result
+        self.records.log(run.id, {"event": "post broken", **broken})
+        why = "; ".join(broken.get("rules") or [broken.get("reason", "")]).rstrip(".")
+        ended = failed(run.function, "E_POSTCONDITION", f"{run.program}.{run.function}'s post is broken: {why}.")
+        return {**ended, "data": {**ended["data"], **broken}}
 
     def _count(self, run: Run, what: str, many: int = 1) -> None:
         counts = self.asked.setdefault(run.id, {})
         counts[what] = counts.get(what, 0) + many
 
-    async def _judged(self, run: Run, result: dict[str, Any]) -> dict[str, Any]:
-        """The Result a run ends with, once its facts, as rrotor observed them, were checked against the rules kept
-        outside it (rrotord/rules.py). Facts that break them are an audit event and a line in its log; where the
-        rules' `on_broken` says `fail`, a run that did not fail by itself ends `failed` (`E_RULES_BROKEN`, with the
-        rules and the facts), else its Result stands. Rules that do not read, or a version gone meanwhile, are
-        logged and the Result stands."""
-        asked = self.asked.pop(run.id, {})
+    async def _judged(
+        self, run: Run, result: dict[str, Any], asked: dict[str, int]
+    ) -> tuple[dict[str, Any], list[str]]:
+        """The Result a run ends with, once its facts, as rrotor observed them (`asked`: what the runner counted),
+        were checked against the rules kept outside it (rrotord/rules.py), and the rules it broke. Facts that break
+        them are an audit event and a line in its log; where the rules' `on_broken` says `fail`, a run that did not
+        fail by itself ends `failed` (`E_RULES_BROKEN`, with the rules and the facts), else its Result stands. Rules
+        that do not read, or a version gone meanwhile, are logged and the Result stands."""
         if self.rules is None:
-            return result
+            return result, []
         try:
             found = self.programs.get(run.program, run.version)
             manifest, lines = found.manifest, self.records.lines(run.id, LOG_READ)
             limit, named = self._seconds(run, found), len(manifest.clis)
             access = (manifest.graph, manifest.ada_access, manifest.duck)
             facts = observed(result["status"], run.seconds, limit, access, named, asked, lines)
+            facts |= contracts.facts(manifest.contract)
             verdict = await asyncio.to_thread(self.rules.judge, run.program, facts)
         except Exception:
             log.exception("a run's rules were not checked", extra=about(run))
-            return result
+            return result, []
         if verdict["verdict"] != "contradiction":
-            return result
+            return result, []
         fails = verdict["on_broken"] == "fail" and result["status"] != "failed"
         broken = {"rules": verdict["rules"], "facts": {name: facts[name] for name in verdict["facts"]}}
         noted = {**broken, "action": "failed" if fails else "recorded"}
         self.records.log(run.id, {"event": "rules broken", **noted})
         self._audit("rules.broken", **about(run), **noted)
         log.warning("a run broke its rules", extra={**about(run), **noted})
+        rules = [str(rule) for rule in verdict["rules"]]
         if not fails:
-            return result
+            return result, rules
         ended = failed("rules", "E_RULES_BROKEN", f"{run.program} broke its rules: {'; '.join(broken['rules'])}.")
-        return {**ended, "data": {**ended["data"], **broken}}
+        return {**ended, "data": {**ended["data"], **broken}}, rules
 
     def _cli_ended(self, run: Run, result: dict[str, Any], hidden: list[str]) -> dict[str, Any]:
         """A CLI's run as it ends: the files its command made or changed added to its Result, its working folder and
@@ -1794,6 +2446,8 @@ class Runner:
         return stopped
 
     async def shutdown(self) -> None:
+        for task in list(self.looping):  # a next iteration not started yet: none at the next start
+            task.cancel()
         for worker in list(self.workers.values()):
             await worker.stop(grace=1)
         self.workers.clear()

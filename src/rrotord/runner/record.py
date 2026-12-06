@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from rrotord import tail
 from rrotord.store import append_line, read_json, read_lines, write_json
 
 FINAL = frozenset({"done", "failed", "expired", "cancelled"})
@@ -55,6 +56,20 @@ class Run:
     # a test of a version (program_test, docs/concepts/reviews.md, testing a version): no secret, no network, no
     # CLI, agent, call or connection, nothing written, nothing emitted and no trigger fired
     trial: bool = False
+    # the network test it is part of (docs/specs/chn-completion.md, 4): a test whose calls, fixtures and forked
+    # stores it uses; None: none
+    network: str | None = None
+    # who or what started the root of the work this run is part of (docs/specs/chn-completion.md, 10): {type, id,
+    # via}, set once at the root from the authenticated caller and copied unchanged to every run after it
+    initiator: dict[str, Any] | None = None
+    # the declared loop it is an iteration of (`recurs`, ctx.recur): {id, iteration, started, max, seconds, tokens}
+    loop: dict[str, Any] | None = None
+    # the functions it called and the versions they resolved to: [{program, function, version, run_id}]
+    called: list[dict[str, Any]] = field(default_factory=list)
+    # what rrotor observed of it when it ended (docs/specs/chn-completion.md, 6); None while it has not ended
+    outcome: dict[str, Any] | None = None
+    # the grades programs gave it (ctx.grade, run_grade): [{score, objective, note, by, at}]
+    grades: list[dict[str, Any]] = field(default_factory=list)
     # the person or key it is for, as the access plan's uses see them, {kind, name, roles}: what they may use is what
     # it may (a connection); None: nobody held to the uses (the admin, the local token, a schedule, an event)
     acting: dict[str, Any] | None = None
@@ -78,7 +93,13 @@ class Run:
             "ended_at": self.ended_at,
             "seconds": round(self.seconds, 3),
             "result": self.result,
+            "initiator": self.initiator,
+            **({"loop": {"id": self.loop["id"], "iteration": self.loop["iteration"]}} if self.loop else {}),
+            **({"called": self.called} if self.called else {}),
+            **({"outcome": self.outcome} if self.outcome is not None else {}),
+            **({"grades": self.grades} if self.grades else {}),
             **({"trial": True} if self.trial else {}),
+            **({"network": self.network} if self.network else {}),
         }
 
 
@@ -182,6 +203,7 @@ class Records:
             if isinstance(line.get(key), str) and len(line[key]) > LOG_LINE_MAX:
                 line[key] = line[key][:LOG_LINE_MAX] + "…"
         append_line(self.folder(run_id) / "log.jsonl", line)
+        tail.note("run", {"run_id": run_id, **line})
 
     def lines(self, run_id: str, limit: int = 500) -> list[dict[str, Any]]:
         return read_lines(self.folder(run_id) / "log.jsonl", limit)

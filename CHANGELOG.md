@@ -12,6 +12,56 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ### Added
 
+- **Declared loops** ([loops](docs/concepts/loops.md)): a function that says `"recurs": {"max", "seconds",
+  "tokens"}` runs itself again with `ctx.recur(inputs)`, each iteration a new run once the one before it ended
+  `done`, refused `E_RECUR_LIMIT` past the loop's limits; `loop_status` and `loop_cancel` (MCP), `GET /v1/loops/{id}`
+  and `POST /v1/loops/{id}/cancel`.
+- **`ctx.once(key, fn)`** ([loops](docs/concepts/loops.md#doing-a-side-effect-once-ctxonce)): a side effect done at
+  most once in a run's lineage (its loop, else its chain), its answer kept on `/data/once/`.
+- **Chain budgets kept on `/data/chains/`**, so a restart cannot reset one, and `RROTOR_CHAIN_TOKENS`: the inference
+  tokens one chain's runs may spend together (`E_BUDGET`).
+- **`initiator`** ([loops](docs/concepts/loops.md#who-started-it-initiator)): who or what started the root of the
+  work a run is part of, copied unchanged to every child, iteration and triggered run, and on `run_status`, every
+  audit event and log line of a run, `ctx.history` rows and `ctx.initiator`.
+- **Contracts enforced** ([manifest](docs/reference/manifest.md#pre-and-post)): a done run's data its function's
+  `outputs` refuses ends it `failed` (`E_OUTPUT`); a function's `pre` and `post` conditions, proved by Z3, refuse a
+  call (`E_PRECONDITION`) or fail a run (`E_POSTCONDITION`); a contract's `deterministic` and `cost`, and its
+  `side_effects`, `idempotent`, `deterministic` and `cost` among the facts a run's rules read; `contract_check`
+  (MCP), `POST /v1/contracts/check` and `ctx.contract_check(a, b)` for whether one function's outputs are another's
+  inputs.
+- **Governed dynamic composition** ([calls](docs/concepts/runs.md#calls)): `calls` patterns (`<program>.*`, `*`,
+  `@<CLASSIFICATION>`), each callee still granted by the access plan; `ctx.find(classification=, consumes=,
+  produces=, feeds=)` lists only what a run may call; `ctx.call(..., version=N)` pins an approved version
+  (`E_VERSION_UNAPPROVED`, `E_VERSION_MISSING`); the caller's run keeps `called`, and the graph an edge `run_called`.
+- **Network tests** ([testing a network](docs/concepts/reviews.md#testing-a-network)): `network_test` (MCP) and
+  `POST /v1/tests/network` run several versions together, proposed ones too: calls among them allowed, connections,
+  agents and CLIs answered from fixtures (`E_FIXTURE`), the graph, DuckDB and Ada forked and thrown away, loops run
+  to their end, contracts held; answers each run, the calls, the fixtures' tokens and `passed`.
+- **Bundles** ([bundles](docs/concepts/bundles.md)): `system_export` / `POST /v1/export` make one versioned file of
+  the whole rrotor (programs, graph, catalog, DuckDB, Ada, rules, access plan, apps, schedules, runs, audit) with
+  every file's SHA-256 and the secrets each program needs, never a value; `system_import` / `POST /v1/import` check
+  every hash first and add a bundle's programs' versions, never overwriting one.
+- **The log drain, tailable** ([observability](docs/operations/observability.md)): the last `RROTOR_LOG_RING`
+  daemon log lines, run log lines and audit events in memory, each with a cursor; `GET /v1/logs` (filters
+  `program`, `run`, `level`, `origin`, `stream`, `since`, `limit`; `follow=1` as server-sent events), MCP
+  `logs_tail` and `rrotord logs [-f]`, the admin's alone.
+- **Federation over MCP** ([connections](docs/concepts/connections.md#another-rrotor-as-a-connection)): every MCP
+  connection that says `"rrotor": true` carries `Rrotor-Run`, `Rrotor-Chain`, `Rrotor-Initiator`, `Rrotor-Budget`
+  and `Rrotor-Origin` on its calls, built by rrotord (any other server is sent none); a rrotor receiving them
+  starts the run one deeper in the chain with the smaller budget and the
+  sent initiator kept as a claim beside the authenticated caller; `ctx.remote` runs a function on another rrotor,
+  its waiting mapped back to the caller and its answer sent on, cancelled with the caller.
+- **Outcomes and grades** ([runs](docs/concepts/runs.md#outcomes-and-grades)): every run ends with its `outcome`
+  (status, code, seconds, counts, rules broken, whether its data held to its outputs), kept on it and as a row of
+  the DuckDB table `outcomes`, read with `ctx.history.outcomes(where, params, limit)`; `ctx.grade` (`"grades":
+  true`) and `run_grade` (`POST /v1/runs/{id}/grade`) give a run a score, kept on it and in its row, an audit
+  event `run.graded`.
+- **Backups of a hosted rrotor** ([backups](docs/concepts/backups.md)): every `RROTOR_BACKUP_HOURS` a bundle is
+  put at a presigned URL the server gives (`POST /v1/runtime/backups`, the runtime token the only credential, no
+  storage key on the machine); `backups_list`, `backup_now`, `backup_restore`; a restore at boot from
+  `RROTOR_RESTORE` / `RROTOR_RESTORE_AT` (once per time) or a staged backup, every hash checked, the old `/data`
+  kept when it fails.
+- **The CHN completion spec** ([docs/specs/chn-completion.md](docs/specs/chn-completion.md)).
 - An app may ask for the microphone (`app.permissions: ["microphone"]`, a dependency the admin approves). On a
   rrotor Glyphh hosts, its page is served on a host of its own, `<slug>--<app>.glyphh.app`, unsandboxed with
   `Permissions-Policy: microphone=(self)`, so voice input works; that host answers the app's pass paths alone

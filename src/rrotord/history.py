@@ -20,6 +20,20 @@ def kind(caller: str) -> str:
     return caller.split(":", 1)[0]
 
 
+PEOPLE = frozenset({"person", "key"})  # initiators history names by their kind alone: never who
+
+
+def initiator(run: Run) -> dict[str, Any] | None:
+    """Who started the work a run is part of, as history shows it: a person's or a key's kind alone, never who; a
+    schedule, a trigger, the link or rrotor's own work by its id too."""
+    held = run.initiator
+    if held is None:
+        return None
+    return (
+        {"type": held.get("type")} if held.get("type") in PEOPLE else {"type": held.get("type"), "id": held.get("id")}
+    )
+
+
 def row(run: Run) -> dict[str, Any]:
     return {
         "id": run.id,
@@ -31,6 +45,10 @@ def row(run: Run) -> dict[str, Any]:
         "created_at": run.created_at,
         "seconds": round(run.seconds, 3),
         "by": run.by,
+        "initiator": initiator(run),
+        "loop": {"id": run.loop["id"], "iteration": run.loop["iteration"]} if run.loop else None,
+        "outcome": run.outcome,
+        "grades": run.grades,
     }
 
 

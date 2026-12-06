@@ -683,6 +683,11 @@ async def test_a_waiting_version_is_tested_by_who_proposed_it_and_the_admin(team
     assert (status, tried["status"], tried["trial"], tried["data"]) == (200, "done", True, {"echo": {"n": 1}})
     status, body = await team.send(team.person, "POST", "/v1/programs/sample/test", json=asked)
     assert (status, body["error"]["code"]) == (403, "E_OWNER")  # another contributor's
+    net = {"programs": {"sample": made["version"]}, "entry": {"program": "sample", "inputs": {"n": 1}}}
+    status, body = await team.send(team.person, "POST", "/v1/tests/network", json=net)
+    assert (status, body["error"]["code"]) == (403, "E_OWNER")  # a network test too
+    status, body = await team.send(team.member, "POST", "/v1/tests/network", json=net)
+    assert (status, body["passed"]) == (200, True)
     assert (await by_mcp(team, team.admin, "program_test", program="sample", version=1))["status"] == "done"
     status, body = await team.send(team.member, "POST", "/v1/programs/sample/test", json={"version": "1"})
     assert (status, body["error"]["code"]) == (400, "E_BAD_REQUEST")

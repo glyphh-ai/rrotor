@@ -18,6 +18,7 @@ rrotor observed of it (never what the program says of itself) is checked against
 | `clis_declared`, `cli_calls` | The CLIs its manifest names, and the commands it asked for, refused ones too |
 | `connections_called` | The tool calls it asked of its [connections](connections.md), refused ones too |
 | `inference_tokens` | The [inference](inference.md) tokens the keyed hosts answered it, read and written |
+| `deterministic`, `idempotent`, `side_effects_external`, `expected_seconds`, `expected_tokens` | What its program's [contract](../reference/manifest.md#contract) says (`side_effects` is `external`; `cost.seconds`, `cost.tokens`), each only when said: a rule such as `implies(deterministic, inference_tokens == 0)` or `seconds <= expected_seconds * 2` holds a program to its word |
 
 The default rules are built in: a run ends within its time; it reads the graph only if its manifest names it and
 writes it only with `"graph": "write"`; it asks the Ada models only if its manifest names them and writes to them
