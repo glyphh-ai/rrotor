@@ -67,6 +67,7 @@ A function may also say what it calls, what it runs on, and how a triggered run 
 | `calls` | The functions of other programs it calls with `ctx.call`, each `<program>.<function>` (at most 50, repeats dropped). A call also needs a grant of `call` in [the access plan](../concepts/access-control.md#calls). A program with any `calls` runs on a cluster's head ([calls](../concepts/runs.md#calls)) |
 | `on` | The events it runs on, each exactly one of `{"published": "<dataset>"}`, `{"completed": "<program>.<function>"}`, `{"graph": "<type>"}` or `{"hook": true}` (at most 50) ([triggers](../concepts/runs.md#triggers)) |
 | `retry` | For a triggered run that ends other than `done`: `max` more runs (0 to 20) and `backoff`, an ISO 8601 duration of a day at most (default `PT30S`), doubled before each next one. Then its event is dead letter. Unset: no retry |
+| `cache` | Its answer served again to an app's page instead of a run: `{"seconds": 120, "stale": 600, "by": "inputs"}`. Fresh for `seconds` (1 to 86400); then served for `stale` more seconds while one run computes the next; one answer per distinct inputs (`by: inputs`, the default) or one for everyone (`by: none`). A public visitor's answers are shared by public visitors, anyone else's are their own. Only a `done` answer is kept; the answer says `Rrotor-Cache: hit`, `stale` or `miss` ([the app server](../specs/app-server.md)) |
 
 Activation writes an edge `calls` from the program's node in the graph to each program it calls, with the functions.
 

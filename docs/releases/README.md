@@ -12,6 +12,7 @@ go forwards only.
 
 | Version | Date | In short |
 |---|---|---|
+| [1.4.0](../../CHANGELOG.md#140---2026-12-05) | 2026-12-05 | The app server: Redis in the image, cached functions, published state, warm workers, a fair queue for public calls, ETags, live events across nodes; same `/data`, nothing to do |
 | [1.3.3](../../CHANGELOG.md#133---2026-12-05) | 2026-12-05 | History, expiry and approvals read the runs from memory, not every run's file each time; same `/data`, nothing to do |
 | [1.3.2](../../CHANGELOG.md#132---2026-12-05) | 2026-12-05 | A public app's calls run at most six at once (two an address), so visitors cannot run a rrotor out of memory; same `/data`, nothing to do |
 | [1.3.1](../../CHANGELOG.md#131---2026-12-05) | 2026-12-05 | App pages work on an iPhone (their policy names the rrotor's origin beside `'self'`); same `/data`, nothing to do |
@@ -33,6 +34,13 @@ go forwards only.
 
 There was no 0.9.0: the version went from 0.8.0 to 0.10.0. There was no 1.0.0: the version went from 0.11.0 to
 1.1.0.
+
+## Upgrading to 1.4.0
+
+The image is `ghcr.io/glyphh-ai/rrotor:1.4.0`, over the same `/data` (hosted: the server's
+`GLYPHH_FLY_IMAGE=ghcr.io/glyphh-ai/rrotor:1.4.0`). Nothing to do. rrotord now starts a bundled Redis (64 MB at
+most) and keeps two workers ready for each program called lately; on a very small machine, `RROTOR_WARM=0` and
+`RROTOR_REDIS=off` turn them off.
 
 ## Upgrading to 1.3.3
 

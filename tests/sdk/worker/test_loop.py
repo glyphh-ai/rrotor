@@ -429,3 +429,52 @@ def test_a_proxy_socket_opens_the_door_and_points_http_at_it(tmp_path, monkeypat
     runner = run(start_for(folder, sandbox={"proxy_socket": "/run/p.sock"}, hosts=["a.example.com"]))
     assert opened == ["/run/p.sock"]
     assert runner.results()[0]["data"] == ["a.example.com"]
+
+
+def warmed(
+    warm: dict[str, Any], start: dict[str, Any] | None, landlock: Any = None, react: React | None = end_after_result
+) -> Runner:
+    """A worker started ahead: `warm` first, then the run's `start` (none: the runner lets it go)."""
+    runner = Runner(react)
+    runner.thread.start()
+    runner.send("warm", **warm)
+    if start is not None:
+        runner.send("start", **start)
+    else:
+        runner.mine.shutdown(socket.SHUT_WR)  # the worker reads no start: the channel ends
+    runner.code = Worker(runner.channel(), landlock).run()  # type: ignore[attr-defined]
+    runner.close()
+    return runner
+
+
+def test_a_worker_started_ahead_locks_down_and_imports_before_its_run(tmp_path):
+    folder = write(tmp_path / "p", "import sys\nprint('imported', file=sys.stderr)\n" + PROGRAM)
+    lock = Lock()
+    box = {"landlock": {"read": ["/usr"], "write": ["/files"]}}
+    runner = warmed({"sandbox": box, "program": folder}, start_for(folder, sandbox=box), landlock=lock)
+    assert lock.rules is not None and lock.rules.read == ("/usr",)  # locked once, at `warm`
+    assert runner.ops() == ["log", "checkpoint", "result", "log", "ended"]
+    assert runner.results()[0]["data"]["inputs"] == {"a": 1}
+
+
+def test_a_worker_started_ahead_that_no_run_takes_goes(tmp_path):
+    folder = write(tmp_path / "p", PROGRAM)
+    assert warmed({"program": folder}, None).code == 2  # type: ignore[attr-defined]
+
+
+def test_a_worker_started_ahead_whose_program_cannot_import_fails_its_run_at_load(tmp_path):
+    folder = write(tmp_path / "p", "raise OSError('no file at import')\n")
+    runner = warmed({"program": folder}, start_for(folder), react=None)  # it ends with no `end`: none is sent
+    result = runner.results()[0]
+    assert result["status"] == "failed" and result["step"] == "load" and "no file at import" in result["data"]["reason"]
+    assert runner.ops() == ["result", "ended"]
+
+
+def test_a_worker_started_ahead_that_cannot_lock_down_fails_its_run(tmp_path):
+    folder = write(tmp_path / "p", PROGRAM)
+    box: dict[str, Any] = {"landlock": {"read": [], "write": []}}
+    runner = warmed(
+        {"sandbox": box, "program": folder}, start_for(folder, sandbox=box), landlock=Lock(fail=True), react=None
+    )
+    assert runner.results()[0]["data"] == {"reason": "no landlock here", "code": "E_SANDBOX"}
+    assert runner.ops() == ["result", "ended"]

@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import shutil
 import signal
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +27,7 @@ from rrotord.api.app import make
 from rrotord.api.routes import Services
 from rrotord.audit import SERVER, Audit
 from rrotord.browser import Browser
+from rrotord.cache import Cache, RedisServer, connect, server_command
 from rrotord.catalogue import Catalogue
 from rrotord.cluster.node import Cluster
 from rrotord.config import Config
@@ -50,6 +52,7 @@ from rrotord.parts import Parts
 from rrotord.policy import Policy
 from rrotord.programs import Programs
 from rrotord.proxy import EgressProxy
+from rrotord.relay import Relay
 from rrotord.reviews import Reviews
 from rrotord.route import Router, routes
 from rrotord.rules import Rules
@@ -65,6 +68,27 @@ from rrotord.vault import Vault
 log = logging.getLogger("rrotor")
 EXPIRE_EVERY = 30.0
 USAGE_EVERY = 60.0
+
+
+def redis_binary() -> str | None:
+    """The image's redis-server, if this machine has one."""
+    return shutil.which("redis-server")
+
+
+def caches(c: Config) -> tuple[Cache, RedisServer | None]:
+    """The cache (docs/specs/app-server.md, 2): on the bundled Redis, on a shared one, or in memory."""
+    namespace = c.runtime_id or c.node_id
+    if c.redis == "off":
+        return Cache(namespace), None
+    if c.redis != "bundled":
+        return Cache(namespace, connect(c.redis)), None
+    binary = redis_binary()
+    if binary is None:
+        log.warning("no redis-server here: the cache is in memory, on this node only")
+        return Cache(namespace), None
+    socket = c.run_dir / "redis.sock"
+    server = RedisServer(server_command(binary, socket, c.redis_maxmemory), socket)
+    return Cache(namespace, connect(server.url)), server
 
 
 @dataclass(slots=True)
@@ -90,6 +114,9 @@ class Daemon:
     licence: Licence = field(init=False)
     reviews: Reviews = field(init=False)
     session: aiohttp.ClientSession | None = None
+    cache: Cache = field(init=False)  # what reads are served from (docs/specs/app-server.md): Redis, or memory
+    redis: RedisServer | None = field(init=False)  # the bundled Redis rrotord supervises; None: one elsewhere, or none
+    relay: Relay = field(init=False)  # live events to and from the other nodes (rrotord/relay.py)
 
     def __post_init__(self) -> None:
         c = self.config
@@ -97,6 +124,7 @@ class Daemon:
         if c.mode == "self" and self.layers.checks.get("bubblewrap", {}).get("ok") is False:
             self.layers.needs = container_needs()  # its owner runs the container: say what it lacks
             log.warning("bwrap cannot start: the container lacks", extra={"needs": self.layers.needs})
+        self.cache, self.redis = caches(c)
         programs = Programs(c.data)
         self.deployer = Deployer(programs, c.run_dir / "deploy")
         self.parts = Parts(c.data, public_key(c.release_key) if c.release_key else None)
@@ -180,9 +208,13 @@ class Daemon:
             call_depth=c.call_depth,
             call_runs=c.call_runs,
             call_seconds=float(c.call_seconds),
+            warm=c.warm,
         )
         # the inference the keyed hosts answer, metered at the proxy and held to the budgets (rrotord/inference.py)
         self.runner.inference = Inference(c.data, c.inference_daily, c.inference_person_daily, c.inference_run)
+        # what the runs emit, carried to every node through the shared Redis (rrotord/relay.py)
+        self.relay = Relay(self.cache, self.runner.streams, c.node_id)
+        self.runner.streams.relay = self.relay.send
         leading = self._leading
         # the events functions run on, kept on the volume (rrotord/triggers.py); a publication applied is one
         self.triggers = Triggers(
@@ -349,6 +381,7 @@ class Daemon:
             reviews=self.reviews,
             router=Router(self.config.server, self.link.credentials, self._post) if routes(self.config) else None,
             tell=self._tell,
+            cache=self.cache,
         )
 
     def install_builtin(self) -> list[str]:
@@ -460,6 +493,8 @@ class Daemon:
         if self.drain is not None:
             self.drain.start()
         self.server_logs()
+        redis_stop = asyncio.Event()
+        redis = asyncio.create_task(self.redis.run(redis_stop)) if self.redis is not None else None
         for stem in self.install_builtin():
             log.info("built-in part installed", extra={"part": stem})
         for cli in await self.install_builtin_clis():
@@ -481,6 +516,7 @@ class Daemon:
             asyncio.create_task(self._usage()),
             asyncio.create_task(self.scheduler.run()),
             asyncio.create_task(self.triggers.run()),
+            asyncio.create_task(self.relay.run()),
         ]
         if self.drain is not None:
             tasks.append(asyncio.create_task(self.drain.run()))
@@ -499,6 +535,9 @@ class Daemon:
         await self.triggers.stop()
         await self.runner.shutdown()
         await api.cleanup()
+        if redis is not None:  # last: what was still answering read from it
+            redis_stop.set()
+            await redis
         if self.session is not None:
             await self.session.close()
         log.info("rrotor stopped")

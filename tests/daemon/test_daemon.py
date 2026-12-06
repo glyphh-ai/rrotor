@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
+import shutil
 import uuid
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from aiohttp.test_utils import TestServer
 
 import rrotor
 from rrotord import daemon
+from rrotord.cache import RedisServer
 from rrotord.config import Config
 from rrotord.daemon import Daemon
 from rrotord.errors import RrotorError
@@ -40,6 +42,55 @@ def test_the_daemon_wires_its_parts(tmp_path, short_dir):
     assert s.fetch is not None and d.parts.key is None
     assert s.report == d.handler.report and d.handler.link is d.link
     assert d.deployer.scratch == short_dir / "deploy"
+
+
+def test_the_cache_is_on_the_bundled_redis_a_shared_one_or_in_memory(tmp_path, short_dir, monkeypatch, caplog):
+    c = config(tmp_path, short_dir)
+    cache, server = daemon.caches(c)  # no redis-server here (tests/conftest.py)
+    assert server is None and cache.redis is None and "no redis-server here" in caplog.text
+    assert cache.prefix == f"rrotor:{c.node_id}:"
+    monkeypatch.setattr(daemon, "redis_binary", lambda: "/usr/bin/redis-server")
+    cache, server = daemon.caches(dataclasses.replace(c, runtime_id="rt-1"))
+    assert server is not None and server.socket == short_dir / "redis.sock" and cache.redis is not None
+    assert server.command[0] == "/usr/bin/redis-server" and "64mb" in server.command and cache.prefix == "rrotor:rt-1:"
+    cache, server = daemon.caches(dataclasses.replace(c, redis="redis://cache.internal:6379"))
+    assert server is None and cache.redis is not None
+    cache, server = daemon.caches(dataclasses.replace(c, redis="off"))
+    assert server is None and cache.redis is None
+    assert Daemon(c, ready()).services().cache is not None
+
+
+def test_the_bundled_redis_is_the_one_on_the_path(monkeypatch):
+    monkeypatch.undo()  # tests/conftest.py's: the real look
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    assert daemon.redis_binary() == "/usr/bin/redis-server"
+
+
+async def test_serve_supervises_the_bundled_redis_and_ends_it_last(tmp_path, short_dir):
+    d = Daemon(config(tmp_path, short_dir), ready(), launcher=LocalLauncher())
+    started, ended = asyncio.Event(), asyncio.Event()
+
+    class Proc:
+        returncode = None
+
+        async def wait(self) -> int:
+            await ended.wait()
+            return 0
+
+        def terminate(self) -> None:
+            ended.set()
+
+    async def spawn(*_: Any, **__: Any) -> Proc:
+        started.set()
+        return Proc()
+
+    d.redis = RedisServer(["redis-server"], short_dir / "redis.sock", spawn)
+    stop = asyncio.Event()
+    serving = asyncio.create_task(d.serve(stop))
+    await asyncio.wait_for(started.wait(), 5)
+    stop.set()
+    await asyncio.wait_for(serving, 5)
+    assert ended.is_set() and d.redis.starts == 1
 
 
 async def test_serve_recovers_runs_and_stops_cleanly(tmp_path, short_dir):

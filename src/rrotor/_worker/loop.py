@@ -171,14 +171,42 @@ class Worker:
             self.running.clear()
             signal.setitimer(signal.ITIMER_REAL, 0)
 
+    def _warm(self, warm: dict[str, Any]) -> tuple[ModuleType | BaseException | None, OSError | None]:
+        """A worker started ahead (rrotord/runner/warm.py): locked down and the program imported before any run, so
+        the run's `start` finds them done. Answers the program (or why it did not import), or the lock-down's
+        failure."""
+        try:
+            self._lock_down(warm)
+        except OSError as err:
+            return None, err
+        return self._import(str(warm.get("program", "/program"))), None
+
+    @staticmethod
+    def _import(folder: str) -> ModuleType | BaseException:
+        for sdk in SDKS:  # the SDKs the image carries (glyphh), after the program's own venv
+            if os.path.isdir(sdk) and sdk not in sys.path:
+                sys.path.append(sdk)
+        try:
+            return import_program(folder)
+        except BaseException as err:  # noqa: BLE001  (a program that cannot import is a failed run)
+            return err
+
     def run(self) -> int:
         start = self.channel.receive()
-        if start is None or start.get("op") != "start":
-            return 2
         signal.signal(signal.SIGALRM, _on_alarm)
         signal.signal(signal.SIGUSR1, _on_cancel)
+        imported: ModuleType | BaseException | None = None
+        warmed, refused = start is not None and start.get("op") == "warm", None
+        if warmed:
+            imported, refused = self._warm(dict(start or {}))
+            start = self.channel.receive()  # the run that took it
+        if start is None or start.get("op") != "start":
+            return 2
         try:
-            self._lock_down(start)
+            if refused is not None:
+                raise refused
+            if not warmed:
+                self._lock_down(start)
         except OSError as err:
             self.channel.send("result", result=failure("sandbox", "E_SANDBOX", str(err)).to_json(), pending=None)
             return self._finish(None, None)
@@ -221,14 +249,11 @@ class Worker:
             connections=Connections(start.get("connections"), self._connection),
             folders=start.get("folders") or (),
         )
-        for sdk in SDKS:  # the SDKs the image carries (glyphh), after the program's own venv
-            if os.path.isdir(sdk) and sdk not in sys.path:
-                sys.path.append(sdk)
-        try:
-            program = import_program(str(start.get("program", "/program")))
-        except BaseException as err:  # noqa: BLE001  (a program that cannot import is a failed run)
-            self.channel.send("result", result=crash("load", err).to_json(), pending=None)
+        found = imported if imported is not None else self._import(str(start.get("program", "/program")))
+        if not isinstance(found, ModuleType):
+            self.channel.send("result", result=crash("load", found).to_json(), pending=None)
             return self._finish(None, ctx)
+        program = found
         seconds = float(start.get("seconds_left", 300))
         outcome = self._timed(seconds, lambda: self._load(program, ctx), "load")
         if outcome.result.status == "done":

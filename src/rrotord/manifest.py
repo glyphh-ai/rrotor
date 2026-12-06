@@ -99,6 +99,17 @@ class Trigger(BaseModel):
         return "" if self.hook else str(getattr(self, self.kind))
 
 
+class Cached(BaseModel):
+    """A function whose answer may be served again (`cache`, docs/specs/app-server.md, 3): fresh for `seconds`,
+    then served for `stale` more while one run computes the next; one answer per distinct inputs (`by: inputs`) or
+    one for everyone (`by: none`). Only a `done` answer is kept."""
+
+    model_config = ConfigDict(extra="forbid")
+    seconds: int = Field(ge=1, le=86400)
+    stale: int = Field(0, ge=0, le=86400)
+    by: Literal["inputs", "none"] = "inputs"
+
+
 class Retry(BaseModel):
     """A triggered run that failed, run again (`retry`): at most `max` more times, `backoff` (an ISO 8601 duration,
     a day at most) before the first, twice as long before each next one; then its event is dead letter."""
@@ -160,6 +171,7 @@ class Function(BaseModel):
     # written, a hook posted to it
     on: list[Trigger] = Field([], max_length=50)
     retry: Retry | None = None  # a triggered run that failed, run again: at most `max` times, `backoff` doubling
+    cache: Cached | None = None  # its answer served again for a time, to everyone who asks (rrotord/served.py)
 
     @field_validator("calls")
     @classmethod

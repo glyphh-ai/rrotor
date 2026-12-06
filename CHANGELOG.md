@@ -10,6 +10,33 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-05
+
+The app server ([docs/specs/app-server.md](docs/specs/app-server.md)): reads are served, writes are run.
+
+### Added
+
+- Redis in the image. rrotord starts and supervises `redis-server` on a unix socket under its run directory (no TCP
+  port, nothing written to disk, `allkeys-lru` within `RROTOR_REDIS_MAXMEMORY`, `64mb`). `RROTOR_REDIS=off` keeps
+  the cache in memory; `RROTOR_REDIS` (or `RROTOR_REDIS_URL`) set to a `redis://` or `unix://` URL shares one Redis
+  between machines. When Redis fails, the same calls are answered from memory until it is back.
+- Cached functions: a function whose manifest says `"cache": {"seconds": N}` (with `stale` and `by`) has an app's
+  calls answered from the cache, one run computing what many wait for, stale answers served while one refreshes
+  (`Rrotor-Cache: hit|stale|miss`, `Age`).
+- Published state: `ctx.publish(key, data, seconds=None)` writes a document an app reads at `state/<key>` with no
+  run, with an `ETag` and 304; a public app's may be held by a CDN.
+- Warm workers: for each program version called in the last ten minutes, `RROTOR_WARM` (2) workers wait in their
+  sandbox, locked down with the program imported, so a run skips the start. Each still serves one run.
+- Live events across nodes: with a shared Redis, every node's events reach the pages following them on every node.
+
+### Changed
+
+- A public app's call past the room now waits its turn instead of being refused at once: addresses take turns, at
+  most `RROTOR_PUBLIC_QUEUE` (200) wait, each for `RROTOR_PUBLIC_WAIT` (20) seconds; past those it is 503 `E_BUSY`.
+- App pages and files answer 304 to a matching `ETag` (pages `private, no-cache`), and app files are held in memory.
+- A public visitor's minute (`RROTOR_PUBLIC_CALLS_PER_MINUTE`) is counted in the shared Redis, on every node.
+- Event ids rise by the clock (microseconds) instead of counting from 1; a page's `Last-Event-ID` works as before.
+
 ## [1.3.3] - 2026-12-05
 
 ### Fixed

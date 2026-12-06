@@ -7,17 +7,18 @@ each, so a page opened late sees where things are), then each new one as it is e
 program, run_id, topic, data}`; its id rises across the rrotor, and a page that reconnects with `Last-Event-ID`
 gets only what came after it.
 
-Kept in memory only, on the node that ran the run: what a run should keep beyond that it writes to the graph or its
-database. A follower that cannot keep up (`QUEUE` events behind) is dropped, and its page reconnects."""
+Kept in memory only, on each node: what a run should keep beyond that it writes to the graph or its database. With a
+shared Redis, every node's events reach every node (rrotord/relay.py), so a page on any node follows them all. A
+follower that cannot keep up (`QUEUE` events behind) is dropped, and its page reconnects."""
 
 from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import itertools
 import json
+import time
 from collections import deque
-from collections.abc import AsyncGenerator, Iterable
+from collections.abc import AsyncGenerator, Callable, Iterable
 from typing import Any
 
 from rrotord.errors import BadRequest
@@ -40,21 +41,38 @@ def check(topic: Any, data: Any) -> tuple[str, Any]:
 
 
 class Streams:
-    def __init__(self) -> None:
+    def __init__(self, clock: Callable[[], float] = time.time) -> None:
         self.kept: dict[str, deque[dict[str, Any]]] = {}
         self.followers: set[tuple[frozenset[str], asyncio.Queue[dict[str, Any] | None]]] = set()
-        self._ids = itertools.count(1)
+        self.clock = clock
+        self.last = 0
+        self.relay: Callable[[dict[str, Any]], None] | None = None  # the other nodes told (rrotord/relay.py)
+
+    def _id(self) -> int:
+        """An id that rises on this node and, by the clock, across nodes: microseconds since the epoch, one more
+        than the last when the clock has not moved on."""
+        self.last = max(self.last + 1, int(self.clock() * 1_000_000))
+        return self.last
 
     def emit(self, program: str, run_id: str, topic: Any, data: Any) -> dict[str, Any]:
         topic, data = check(topic, data)
         event = {
-            "id": next(self._ids),
+            "id": self._id(),
             "at": dt.datetime.now(dt.UTC).isoformat(timespec="milliseconds"),
             "program": program,
             "run_id": run_id,
             "topic": topic,
             "data": data,
         }
+        self.deliver(event)
+        if self.relay is not None:
+            self.relay(event)
+        return event
+
+    def deliver(self, event: dict[str, Any]) -> None:
+        """An event kept and handed to the followers of its program: one emitted here, or on another node."""
+        program = event["program"]
+        self.last = max(self.last, int(event["id"]))
         self.kept.setdefault(program, deque(maxlen=KEPT)).append(event)
         for follower in list(self.followers):
             programs, queue = follower
@@ -65,7 +83,6 @@ class Streams:
                 queue.put_nowait(None)  # the follower ends: its page reconnects
             else:
                 queue.put_nowait(event)
-        return event
 
     def recent(self, programs: Iterable[str], after: int = 0) -> list[dict[str, Any]]:
         """The kept events of these programs after an id, the oldest first."""
@@ -82,9 +99,9 @@ class Streams:
         follower = (names, queue)
         self.followers.add(follower)
         try:
-            last = after
+            sent = set()  # the kept ones already sent: one that came in meanwhile is not sent twice
             for event in self.recent(names, after):
-                last = event["id"]
+                sent.add(event["id"])
                 yield event
             while True:
                 try:
@@ -94,7 +111,7 @@ class Streams:
                     continue
                 if new is None:
                     return
-                if new["id"] > last:
+                if new["id"] not in sent:
                     yield new
         finally:
             self.followers.discard(follower)

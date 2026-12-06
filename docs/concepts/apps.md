@@ -142,8 +142,10 @@ version (a draft is never shown to a visitor). A visitor may call only the funct
 (each one of `app.functions`; 403 `E_APP_FUNCTION` for any other), never answers a waiting run (403
 `E_APP_FORBIDDEN`), and each address may ask `RROTOR_PUBLIC_CALLS_PER_MINUTE` (30) things of the public apps a
 minute (429 `E_RATE` past it). At most `RROTOR_PUBLIC_CALLS_AT_ONCE` (6) visitors' calls run at once, every
-visitor together, and two for one address: each is a run in its own process, and a call past either is refused at
-once (503 `E_BUSY`, `Retry-After: 5`), so a burst of visitors costs refusals, never the machine's memory. A
+visitor together, and two for one address: each is a run in its own process, and a call past either waits in line,
+addresses taking turns. At most `RROTOR_PUBLIC_QUEUE` (200) wait, four for one address, each for
+`RROTOR_PUBLIC_WAIT` (20) seconds; past those a call is refused (503 `E_BUSY`, `Retry-After: 5`), so a burst of
+visitors waits a moment, never runs the machine out of memory. A
 visitor's run has no subject: its functions run as the program, with nobody's CLIs,
 and are on record as any run. Signed-in viewers see a public app as before, by its roles.
 
@@ -153,9 +155,23 @@ A run tells the pages following its program what is happening with `ctx.emit(top
 most; secrets masked). A page follows `GET /apps/{name}/events` (`GET /events` at the root), server-sent events from
 its own program and the programs `app.streams` names: the last 100 each kept (after `Last-Event-ID`, when the page
 reconnects), then each new one as `id: <n>`, `event: <topic>`, `data: {id, at, program, run_id, topic, data}`; a
-comment every 15 seconds of quiet. In a page: `new EventSource("events")`. Events live in memory on the node that ran
-the run: what should last, a program writes to the graph or its database. A page that falls 500 events behind is
+comment every 15 seconds of quiet. In a page: `new EventSource("events")`. Events live in memory, and with a shared
+Redis every node's events reach every node, so a page on any node follows them all: what should last, a program
+writes to the graph or its database. A page that falls 500 events behind is
 dropped and reconnects.
+
+## Reads that cost no run
+
+Every call is a run, a sandboxed process of its own; a page many people open must not start one each time it reads.
+Two ways ([the app server](../specs/app-server.md)):
+
+- **Published state.** A run publishes a JSON document with `ctx.publish(key, data, seconds=None)` (1 MB at most);
+  the page reads `GET ./state/<key>` (or `./state/<program>/<key>` for a program `app.streams` names) with no run at
+  all, an `ETag` (304 to `If-None-Match`), and for a public app `Cache-Control: public, max-age=<seconds or 5>` so a
+  CDN can hold it. Publishing emits `state` with its key on the program's stream, so a page that follows events reads
+  again only when it changed. Kept under `/data/state/<program>/` until published again or the program is removed.
+- **Cached functions.** A function whose manifest says `cache` ([manifest](../reference/manifest.md)) is run once
+  for everyone within its `seconds`, and the rest are answered from the cache (Redis, bundled in the image).
 
 ## Libraries and packages
 

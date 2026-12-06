@@ -811,6 +811,7 @@ class Harness:
         self.today = today
         self.state = RunState()
         self.logs: list[dict[str, Any]] = []
+        self.published: dict[str, Any] = {}  # what the program published (ctx.publish), by key: the last of each
         self.function = ""
         self.inputs: dict[str, Any] = {}
         self.pending: dict[str, str] | None = None
@@ -820,6 +821,8 @@ class Harness:
         def sink(op: str, data: dict[str, Any]) -> None:
             if op == "log":
                 self.logs.append(data)
+            elif op == "publish":
+                self.published[data["key"]] = data["data"]
 
         return Ctx(
             inputs=self.inputs,

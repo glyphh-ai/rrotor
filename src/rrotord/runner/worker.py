@@ -95,6 +95,21 @@ class Worker:
         reader, writer = await asyncio.open_connection(sock=parent, limit=16 * 1024 * 1024)
         return cls(proc, reader, writer, note, serve, graph, ada, duck, catalog, connection)
 
+    def bind(
+        self,
+        note: Note,
+        serve: Serve,
+        graph: Serve,
+        ada: Serve,
+        duck: Serve,
+        catalog: Serve,
+        connection: Serve,
+    ) -> None:
+        """A worker started ahead (rrotord/runner/warm.py), given to the run that takes it."""
+        self.note = note
+        self.serves = {"cli": serve, "graph": graph, "ada": ada, "duck": duck, "catalog": catalog}
+        self.serves["connection"] = connection
+
     async def _served(self, message: dict[str, Any]) -> None:
         """A program's ctx.cli, ctx.graph or ctx.ada, answered with its Result (its id, so the worker knows which)."""
         op = str(message["op"])
@@ -114,7 +129,7 @@ class Worker:
                 if not isinstance(message, dict):
                     self.note({"worker": "unreadable message"})
                     continue
-                if message.get("op") in ("checkpoint", "log", "emit"):
+                if message.get("op") in ("checkpoint", "log", "emit", "publish"):
                     self.note(message)
                 elif message.get("op") in ERRORS:
                     self.tasks.append(asyncio.create_task(self._served(message)))
