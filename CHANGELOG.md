@@ -10,6 +10,13 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+### Added
+
+- An app may ask for the microphone (`app.permissions: ["microphone"]`, a dependency the admin approves). On a
+  rrotor Glyphh hosts, its page is served on a host of its own, `<slug>--<app>.glyphh.app`, unsandboxed with
+  `Permissions-Policy: microphone=(self)`, so voice input works; that host answers the app's pass paths alone
+  (docs/concepts/apps.md, passes).
+
 ## [1.5.0] - 2026-12-06
 
 ### Added

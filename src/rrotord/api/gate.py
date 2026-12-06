@@ -49,7 +49,7 @@ from rrotord.config import Config
 from rrotord.errors import Forbidden, RrotorError, Unauthorized
 from rrotord.introspect import NOBODY, Identity, Introspector
 from rrotord.licence import HOW
-from rrotord.passes import Passes
+from rrotord.passes import Passes, bare, own_host, rrotor_of
 from rrotord.passes import under as under_pass
 from rrotord.route import Router, under
 
@@ -125,16 +125,19 @@ def moved(request: web.Request, host: str) -> web.Response:
 async def route_self(request: web.Request, config: Config, router: Router | None) -> web.Response | None:
     """A self-hosted rrotor: nothing for its own host; for another host under its domain, on Fly, a redirect to where
     the Cloud says a renamed rrotor is now, else a replay to the machine the Cloud names for it (once: never a request
-    Fly replayed already); 421 for anything else."""
+    Fly replayed already); 421 for anything else. An app's own host (rrotord/passes.py) is its rrotor's: served here
+    for this rrotor's, and another's asked of the Cloud by that rrotor's host."""
     name = request.host.rsplit(":", 1)[0].lower().rstrip(".")
-    if name == config.public_host:
+    rrotor = rrotor_of(name, config.public_domain)
+    if name == config.public_host or (rrotor is not None and rrotor == config.public_host):
         return None
     host = under(name, config.public_domain) if router is not None else None
     if router is not None and host is not None:
-        now = await router.moved(host)
+        asked = rrotor or host
+        now = await router.moved(asked)
         if now is not None:
             return moved(request, now)
-        machine = await router.machine(host) if REPLAYED not in request.headers else None
+        machine = await router.machine(asked) if REPLAYED not in request.headers else None
         if machine is not None and machine != config.machine_id:
             return replay(machine, host)
     raise misdirected(request.host)
@@ -338,6 +341,21 @@ def gate(
         if origin is not None and origin != public_url(request, config.public_host):
             raise Forbidden("Only this runtime's own pages call it.", code="E_ORIGIN")
 
+    async def apart(request: web.Request, handler: Handler) -> web.StreamResponse:
+        """A request at an app's own host (rrotord/passes.py): that app's paths under its pass, and nothing else (no
+        API, no other app, no session). Its door is the rrotor's host's, where the viewer is let in: one asked for
+        here (a page whose pass ran out reopens there) is sent there."""
+        name = request.match_info.get("name") or root()
+        mine = name is not None and own_host(config.public_host, config.public_domain, name) == bare(request.host)
+        if mine and paged(request, root):
+            if "token" not in request.match_info and request.method == "GET":
+                raise web.HTTPFound(f"https://{config.public_host}{request.path_qs}")
+            viewer = by_pass(request, root, passes)
+            if viewer is not None:
+                admit(request, viewer)
+                return await handler(request)
+        raise misdirected(request.host)
+
     @web.middleware
     async def hosted(request: web.Request, handler: Handler) -> web.StreamResponse:
         if request.path in OPEN or preflight(request):
@@ -349,6 +367,8 @@ def gate(
         )
         if elsewhere is not None:
             return elsewhere
+        if bare(request.host) != config.public_host and rrotor_of(request.host, config.public_domain) is not None:
+            return await apart(request, handler)
         if welcoming(request, config, root):
             return await handler(request)
         if request.path in SIGN_IN or request.path.startswith("/auth/"):

@@ -285,6 +285,12 @@ async def test_a_rrotor_glyphh_hosts_on_fly_replays_another_rrotors_host_to_its_
             assert res.status == 421 and "fly-replay" not in res.headers, host
         assert hosts.asked[2:] == ["gone.glyphh.app", "acme2.glyphh.app"]
         assert (await client.get("/healthz", headers={"Host": "beta.glyphh.app"})).status == 200
+        # an app's own host (rrotord/passes.py) is its rrotor's: another's asked by that rrotor's host, replayed
+        res = await client.get("/apps/board/", headers={"Host": "beta--board.glyphh.app"})
+        assert res.status == 200 and res.headers["fly-replay"] == "instance=a1b2c3d4e5f6a7"
+        assert res.headers["fly-replay-cache"] == "beta--board.glyphh.app/*" and hosts.asked[-1] == "beta.glyphh.app"
+        res = await client.get("/v1/health", headers=self_hosted.auth(Host="acme--board.glyphh.app"))
+        assert res.status == 421 and "fly-replay" not in res.headers  # this rrotor's: served here, its API never
     finally:
         await client.close()
 
