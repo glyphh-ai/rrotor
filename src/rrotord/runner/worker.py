@@ -10,7 +10,7 @@ import os
 import signal
 import socket
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Self
 
 from rrotord.runner.launch import Launcher, Spec
 
@@ -83,7 +83,7 @@ class Worker:
         duck: Serve = _no_duck,
         catalog: Serve = _no_catalog,
         connection: Serve = _no_connection,
-    ) -> Worker:
+    ) -> Self:
         parent, child = socket.socketpair()
         try:
             proc = await launcher.spawn(spec_for(child.fileno()))

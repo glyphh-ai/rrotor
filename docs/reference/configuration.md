@@ -33,6 +33,8 @@ is required, or malformed, stops it at start with `E_CONFIG`, naming the variabl
 | `RROTOR_PUBLIC_QUEUE` | `200` | The public calls that may wait for room, every address together (four for one address); one past it is refused 503 `E_BUSY` |
 | `RROTOR_PUBLIC_WAIT` | `20` | The seconds a public call may wait its turn before it is refused 503 `E_BUSY` |
 | `RROTOR_WARM` | `2` | The workers started ahead for each program version called in the last ten minutes, in their sandbox with the program imported, so a run skips the start (0 to 16; 0: none). Each still serves one run |
+| `RROTOR_LIVE` | `60` | The seconds a program version's live worker is kept with no call: started on its first call, it serves every call of that version on threads and stops once idle this long (0 to 3600; 0: none kept live, a process for each run) ([live programs](../concepts/sandbox.md#live-programs)) |
+| `RROTOR_LIVE_THREADS` | `16` | The runs one live worker serves at once; past it another is started, four a version at most (1 to 64) |
 | `RROTOR_ADMIN_KEYS_SHA256` | none | The runtime keys that are the admin's, by their SHA-256, comma-separated; none: every runtime key is |
 | `RROTOR_FOLDERS` | none | The folders of this machine a run may be given, absolute paths joined by `:` ([the machine's folders](../concepts/folders.md)) |
 | `RROTOR_PLATFORM_ORIGIN` | none | The one web origin whose pages may read this rrotor from a browser (`GET /v1/folders`, `/v1/work`) |
@@ -78,7 +80,8 @@ With none of these set, rrotor has no link and calls nobody.
 | Variable | Default | Meaning |
 |---|---|---|
 | `RROTOR_AUDIT_RETENTION_DAYS` | `90` | Days of audit log kept |
-| `RROTOR_AUDIT_MAX_MB` | `1024` | The most the audit log may take on disk; the oldest day goes first, never today's |
+| `RROTOR_AUDIT_MAX_MB` | `1024` | The most the audit log may take on disk; the oldest day goes first, never today's, and once today's alone is this size nothing more is kept that day. The same refusal of the same caller is kept once a minute, with how many came between (`repeated`) |
+| `RROTOR_CLIENT_HEADER` | `Fly-Client-IP` on Fly, else none | The header the proxy in front sets to the caller's address, taken over `X-Forwarded-For`'s last hop, for the audit and the per-address limits |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` (and the per-signal `…_LOGS_ENDPOINT`, `…_METRICS_ENDPOINT`, `…_TRACES_ENDPOINT`) | none | Your OpenTelemetry collector. No endpoint, no drain. OTLP over HTTP with protobuf only: `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` is `E_CONFIG` |
 | `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG`, other `OTEL_EXPORTER_OTLP_*` | OpenTelemetry's | As OpenTelemetry defines them. The service name defaults to `rrotor`, the sampler to `parentbased_always_on` |
 | `RROTOR_DRAIN_SIGNALS` | all four | A comma-separated list of `logs`, `metrics`, `traces`, `audit` |

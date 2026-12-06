@@ -5,6 +5,7 @@ refusal as a page instead, with the same status, headers and code (rrotord/api/p
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -31,7 +32,12 @@ def denied(request: web.Request, err: RrotorError) -> None:
         actor = {"type": "anonymous", "key_sha256": digest(sent) if sent else None}
         who = Who(actor, client_of(request), "mcp" if request.path == "/mcp" else "rest")
     outcome = {"status": err.status, "code": err.code}
-    audit.emit("access.denied", who=who, method=request.method, path=request.path, outcome=outcome)
+    route = request.match_info.route.name or request.path
+    skipped = audit.again((who.client, json.dumps(who.actor, sort_keys=True), request.method, route, err.code))
+    if skipped is None:  # the same refusal of the same caller within the minute: counted in the next one kept
+        return
+    detail: dict[str, Any] = {"repeated": skipped} if skipped else {}
+    audit.emit("access.denied", who=who, method=request.method, path=request.path, outcome=outcome, **detail)
 
 
 @web.middleware

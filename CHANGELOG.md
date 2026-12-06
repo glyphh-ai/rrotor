@@ -10,6 +10,44 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-06
+
+### Added
+
+- Live programs. A program version's first call starts its worker, locked down with the program imported, and
+  every call after it is a thread in that worker, so a call starts nothing: no sandbox, no interpreter, no import.
+  Each run keeps its own ctx, caller, inputs, state, log and output. A worker idle for `RROTOR_LIVE` seconds (60; 0:
+  off) is stopped, so memory goes only to the programs being called; `RROTOR_LIVE_THREADS` (16) runs share one at
+  once, then another is started, 4 a version at most; a worker is recycled after an hour
+  ([live programs](docs/concepts/sandbox.md#live-programs)).
+- `"reuse": false` in `glyphh.json`: a process for each run, as before.
+- `RROTOR_CLIENT_HEADER`: the header the proxy in front sets to the caller's address; on Fly it is `Fly-Client-IP`
+  by itself, so the audit, the per-address limits and the admission line see each visitor instead of Fly's edge.
+
+### Fixed
+
+- A page left open no longer floods its rrotor once its app pass runs out (after 12 hours). The browser's preflight
+  under a pass is answered, never refused, so the page's call gets a 401 `E_APP_PASS` it can read, and the script
+  rrotor puts in every app page reopens the page at its door then, once, under a new pass. Before, the refused
+  preflight failed every call with nothing readable, a page retried for ever (Nous saw 3,500 a minute), and each
+  refusal was an audit event written and fsynced on the event loop until the volume filled and the runtime hung.
+- The same refusal of the same caller is one `access.denied` event a minute, with `repeated`: how many came between.
+- Audit events are synced to disk once a second at most, not each on the event loop. Once today's file alone is
+  `RROTOR_AUDIT_MAX_MB`, no more events are kept that day (said once in the logs, and how many were not kept once
+  the next day begins), instead of the folder growing without bound and being scanned again at every event.
+
+### Changed
+
+- A run past its seconds, or cancelled, is stopped by an exception in its thread; one blocked in C is answered
+  cancelled after two seconds and its worker retired. A waiting run gives its thread back and starts again on its
+  answer, from its checkpoints.
+
+### Migration
+
+- A program's runs now share its module's globals and its `memory_mb`, and cannot install signal handlers. A
+  program that keeps one call's things in its globals, relies on a fresh process per run, or uses `signal`, says
+  `"reuse": false`; `RROTOR_LIVE=0` turns live workers off for the whole rrotor.
+
 ## [1.4.1] - 2026-12-05
 
 ### Added

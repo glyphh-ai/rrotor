@@ -18,6 +18,7 @@ import aiohttp
 from aiohttp import web
 
 from rrotord import VERSION
+from rrotord import audit as audits
 from rrotord import log as logs
 from rrotord.access import Access
 from rrotord.ada import Ada
@@ -58,6 +59,7 @@ from rrotord.route import Router, routes
 from rrotord.rules import Rules
 from rrotord.runner.engine import Runner
 from rrotord.runner.launch import Launcher, SandboxLauncher
+from rrotord.runner.live import Pool
 from rrotord.runner.record import Records
 from rrotord.sandbox.probe import Layers, container_needs, probe
 from rrotord.scheduler import Scheduler
@@ -128,6 +130,7 @@ class Daemon:
         programs = Programs(c.data)
         self.deployer = Deployer(programs, c.run_dir / "deploy")
         self.parts = Parts(c.data, public_key(c.release_key) if c.release_key else None)
+        audits.CLIENT_HEADER = c.client_header  # every caller's address, as the proxy in front saw it
         self.audit = Audit(
             c.data / "audit",
             c.node_id,
@@ -209,6 +212,7 @@ class Daemon:
             call_runs=c.call_runs,
             call_seconds=float(c.call_seconds),
             warm=c.warm,
+            live=Pool(idle=float(c.live), threads=c.live_threads),
         )
         # the inference the keyed hosts answer, metered at the proxy and held to the budgets (rrotord/inference.py)
         self.runner.inference = Inference(c.data, c.inference_daily, c.inference_person_daily, c.inference_run)

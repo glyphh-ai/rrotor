@@ -109,6 +109,20 @@ async def test_deploys_and_their_failures_are_audited(audited, tmp_path):
     ]
 
 
+async def test_the_same_refusal_again_and_again_is_one_event_a_minute(audited, monkeypatch):
+    api = audited
+    now = [1000.0]
+    monkeypatch.setattr("rrotord.audit.time.monotonic", lambda: now[0])
+    for _ in range(50):  # a page asking with no credential, over and over
+        assert (await api.client.get("/v1/programs")).status == 401
+    denied = [e for e in events(api) if e["kind"] == "access.denied"]
+    assert len(denied) == 1 and "repeated" not in denied[0]
+    now[0] += 61
+    assert (await api.client.get("/v1/programs")).status == 401
+    denied = [e for e in events(api) if e["kind"] == "access.denied"]
+    assert len(denied) == 2 and denied[1]["repeated"] == 49
+
+
 async def test_every_401_and_403_is_an_audit_event_without_the_bearer(audited):
     api = audited
     wrong = token()
