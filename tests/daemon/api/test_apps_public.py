@@ -183,7 +183,7 @@ async def test_a_page_follows_what_its_program_and_the_ones_it_names_emit(local:
     status, made = await send(local, "POST", "/v1/apps", json=body)
     assert status == 201, made
     runner = local.services.runner
-    runner.streams.emit("nous_heartbeat", "r0", "beat", {"n": 1})
+    beat = runner.streams.emit("nous_heartbeat", "r0", "beat", {"n": 1})
     runner.streams.emit("elsewhere", "r0", "beat", {"n": 2})
     at = under(await local.client.get("/apps/board/"))
     answer = await (await local.client.post(f"{at}call/tell", json={"state": "curious"})).json()
@@ -194,7 +194,7 @@ async def test_a_page_follows_what_its_program_and_the_ones_it_names_emit(local:
     runner.hidden[run.id] = ["s3cret-value"]
     runner._note(run, {"op": "emit", "topic": "said", "data": {"text": "the key is s3cret-value"}})
     assert "s3cret-value" not in json.dumps(runner.streams.recent(["board"]))
-    res = await local.client.get(f"{at}events", headers={"Last-Event-ID": "1"})
+    res = await local.client.get(f"{at}events", headers={"Last-Event-ID": str(beat["id"])})
     assert res.status == 200 and res.content_type == "text/event-stream"
     also = await local.client.get(f"{at}events")  # a second tab from the same address
     assert also.status == 200

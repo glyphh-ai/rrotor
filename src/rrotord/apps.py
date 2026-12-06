@@ -41,6 +41,7 @@ from typing import Any
 from urllib.parse import quote
 
 from rrotord import manifest as manifests
+from rrotord.cache import Cache
 from rrotord.catalogue import Catalogue
 from rrotord.errors import BadRequest, RrotorError
 from rrotord.programs import Programs, Version
@@ -360,8 +361,22 @@ class Limiter:
         while asked and asked[0] <= at - 60:
             asked.popleft()
         if len(asked) >= self.per_minute:
-            raise RrotorError("Too many requests from this address: try again in a minute.", code="E_RATE", status=429)
+            raise too_many()
         asked.append(at)
+
+    async def take_shared(self, cache: Cache, address: str, now: Callable[[], float] = time.time) -> None:
+        """One ask by this address, counted on every node while the cache is shared (Redis: a fixed minute, a key
+        that ends with it); else on this node (`take`)."""
+        if not cache.shared:
+            return self.take(address)
+        minute = str(int(now() // 60))
+        if await cache.hit(cache.key("rate", self.key(address), minute), 60) > self.per_minute:
+            raise too_many()
+        return None
+
+
+def too_many() -> RrotorError:
+    return RrotorError("Too many requests from this address: try again in a minute.", code="E_RATE", status=429)
 
 
 def content_type(path: str) -> str:

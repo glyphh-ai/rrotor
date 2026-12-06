@@ -17,7 +17,7 @@ import contextlib
 import logging
 import secrets
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -25,6 +25,7 @@ from typing import Any, Protocol
 log = logging.getLogger("rrotor.cache")
 
 RETRY = 5.0  # seconds after Redis failed before it is tried again
+LISTEN = 1.0  # seconds a listener waits for a message before it looks again
 
 
 class Store(Protocol):
@@ -131,6 +132,18 @@ class RedisStore:
     async def publish(self, channel: str, data: bytes) -> None:
         await self.client.publish(channel, data)
 
+    async def listen(self, channel: str) -> AsyncGenerator[bytes]:
+        """What every node publishes on `channel`, as it comes, until Redis goes away (an error)."""
+        pubsub = self.client.pubsub(ignore_subscribe_messages=True)
+        try:
+            await pubsub.subscribe(channel)
+            while True:
+                message = await pubsub.get_message(timeout=LISTEN)
+                if message is not None and message.get("type") == "message":
+                    yield bytes(message["data"])
+        finally:
+            await pubsub.aclose()
+
 
 class Cache:
     """What the app server reads and writes through: Redis when it answers, memory when it does not."""
@@ -172,6 +185,22 @@ class Cache:
 
     async def publish(self, channel: str, data: bytes) -> None:
         await self._do(lambda s: s.publish(channel, data))
+
+    async def listen(
+        self, channel: str, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+    ) -> AsyncGenerator[bytes]:
+        """What other nodes publish on `channel`, for as long as the caller reads: through Redis while it answers,
+        listened to again `RETRY` seconds after it fails. With no Redis there is no other node: nothing comes."""
+        redis = self.redis
+        while not isinstance(redis, RedisStore):
+            await asyncio.Event().wait()  # never set: it waits until the caller stops
+        while True:
+            try:
+                async for data in redis.listen(channel):
+                    yield data
+            except Exception as err:  # noqa: BLE001 - Redis gone: listened to again shortly, never a failure
+                log.warning("redis stopped carrying %s: %s; listening again shortly", channel, err)
+            await sleep(RETRY)
 
     @contextlib.asynccontextmanager
     async def locked(self, key: str, seconds: float) -> AsyncIterator[bool]:

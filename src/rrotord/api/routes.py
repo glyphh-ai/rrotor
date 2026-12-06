@@ -525,11 +525,12 @@ def setup(app: web.Application, s: Services) -> None:
     kept = Served(cache)  # the answers of functions that say `cache`, served again (rrotord/served.py)
     following: dict[str, int] = {}  # the streams a visitor's address holds open
 
-    def visiting(request: web.Request) -> bool:
-        """Whether the caller is a visitor nobody signed in (a public app's), counted against their address."""
+    async def visiting(request: web.Request) -> bool:
+        """Whether the caller is a visitor nobody signed in (a public app's), counted against their address (on
+        every node, when the cache is shared)."""
         if current().actor.get("type") != "public":
             return False
-        limiter.take(client_of(request) or "unknown")
+        await limiter.take_shared(cache, client_of(request) or "unknown")
         return True
 
     def app_of(request: web.Request) -> str:
@@ -556,7 +557,7 @@ def setup(app: web.Application, s: Services) -> None:
         asked, roles = request.query.get("version"), viewer_roles(current().actor)
         public = current().actor.get("type") == "public"
         try:
-            visiting(request)
+            await visiting(request)
             if asked is not None and not asked.isdigit():
                 raise BadRequest("version is a number.", code="E_INPUTS")
             name = app_of(request)
@@ -586,7 +587,7 @@ def setup(app: web.Application, s: Services) -> None:
         path = request.match_info.get("path", "")
         roles, public = viewer_roles(current().actor), current().actor.get("type") == "public"
         try:
-            visiting(request)
+            await visiting(request)
             version = served().serving(app_of(request), roles, passed(request), public)
             data, kind = apps.Apps.file(version, path)
         except apps.AppError as err:
@@ -618,7 +619,7 @@ def setup(app: web.Application, s: Services) -> None:
     async def app_call(request: web.Request) -> web.Response:
         """The page's call into one of the app's functions, as the viewer: the run's first Result."""
         name, function = app_of(request), request.match_info["function"]
-        public = visiting(request)
+        public = await visiting(request)
         version = served().serving(name, viewer_roles(current().actor), passed(request), public)
         apps.Apps.check_call(version, function, public)
         inputs = apps.Apps.inputs_of(await request.read())
@@ -643,7 +644,7 @@ def setup(app: web.Application, s: Services) -> None:
     async def app_state(request: web.Request) -> web.Response:
         """A document the app's program, or one its `streams` names, published (ctx.publish): with no run, an ETag,
         and for a public app a time a CDN may hold it (rrotord/state.py)."""
-        public = visiting(request)
+        public = await visiting(request)
         version = served().serving(app_of(request), viewer_roles(current().actor), passed(request), public)
         program = request.match_info.get("program") or version.program
         published = (
@@ -661,7 +662,7 @@ def setup(app: web.Application, s: Services) -> None:
     async def app_events(request: web.Request) -> web.StreamResponse:
         """What the app's program and the programs its `streams` names emit, as server-sent events: the last ones
         kept (after `Last-Event-ID`, when the page reconnects), then each new one (rrotord/streams.py)."""
-        public = visiting(request)
+        public = await visiting(request)
         version = served().serving(app_of(request), viewer_roles(current().actor), passed(request), public)
         address = apps.Limiter.key(client_of(request) or "unknown")
         if public and following.get(address, 0) >= streams.PER_ADDRESS:

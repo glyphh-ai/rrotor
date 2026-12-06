@@ -52,6 +52,7 @@ from rrotord.parts import Parts
 from rrotord.policy import Policy
 from rrotord.programs import Programs
 from rrotord.proxy import EgressProxy
+from rrotord.relay import Relay
 from rrotord.reviews import Reviews
 from rrotord.route import Router, routes
 from rrotord.rules import Rules
@@ -115,6 +116,7 @@ class Daemon:
     session: aiohttp.ClientSession | None = None
     cache: Cache = field(init=False)  # what reads are served from (docs/specs/app-server.md): Redis, or memory
     redis: RedisServer | None = field(init=False)  # the bundled Redis rrotord supervises; None: one elsewhere, or none
+    relay: Relay = field(init=False)  # live events to and from the other nodes (rrotord/relay.py)
 
     def __post_init__(self) -> None:
         c = self.config
@@ -210,6 +212,9 @@ class Daemon:
         )
         # the inference the keyed hosts answer, metered at the proxy and held to the budgets (rrotord/inference.py)
         self.runner.inference = Inference(c.data, c.inference_daily, c.inference_person_daily, c.inference_run)
+        # what the runs emit, carried to every node through the shared Redis (rrotord/relay.py)
+        self.relay = Relay(self.cache, self.runner.streams, c.node_id)
+        self.runner.streams.relay = self.relay.send
         leading = self._leading
         # the events functions run on, kept on the volume (rrotord/triggers.py); a publication applied is one
         self.triggers = Triggers(
@@ -511,6 +516,7 @@ class Daemon:
             asyncio.create_task(self._usage()),
             asyncio.create_task(self.scheduler.run()),
             asyncio.create_task(self.triggers.run()),
+            asyncio.create_task(self.relay.run()),
         ]
         if self.drain is not None:
             tasks.append(asyncio.create_task(self.drain.run()))

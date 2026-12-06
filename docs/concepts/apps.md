@@ -155,8 +155,9 @@ A run tells the pages following its program what is happening with `ctx.emit(top
 most; secrets masked). A page follows `GET /apps/{name}/events` (`GET /events` at the root), server-sent events from
 its own program and the programs `app.streams` names: the last 100 each kept (after `Last-Event-ID`, when the page
 reconnects), then each new one as `id: <n>`, `event: <topic>`, `data: {id, at, program, run_id, topic, data}`; a
-comment every 15 seconds of quiet. In a page: `new EventSource("events")`. Events live in memory on the node that ran
-the run: what should last, a program writes to the graph or its database. A page that falls 500 events behind is
+comment every 15 seconds of quiet. In a page: `new EventSource("events")`. Events live in memory, and with a shared
+Redis every node's events reach every node, so a page on any node follows them all: what should last, a program
+writes to the graph or its database. A page that falls 500 events behind is
 dropped and reconnects.
 
 ## Reads that cost no run
