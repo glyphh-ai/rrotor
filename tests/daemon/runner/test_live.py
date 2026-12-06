@@ -93,10 +93,11 @@ async def test_what_a_run_let_go_asks_is_refused_and_what_it_says_dropped(env):
 
 
 async def test_an_idle_worker_is_stopped(env):
-    env.runner.live = Pool(idle=0.1)
+    env.runner.live = Pool(idle=60)
     env.deploy(PROGRAM)
     await call(env)
     proc = lives(env)[0].worker.proc
+    env.runner.live.idle = 0.1  # only once it is held here: a loaded machine could retire it before
     await until(lambda: env.runner.live.count() == 0)
     await until(lambda: proc.returncode is not None)
     assert outcome(await call(env))["status"] == "done" and len(env.launcher.specs) == 2
