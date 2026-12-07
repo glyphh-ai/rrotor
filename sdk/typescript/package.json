@@ -1,0 +1,47 @@
+{
+  "name": "@glyphh-ai/glyphh",
+  "version": "7.0.1",
+  "description": "Clients for a rrotor you host yourself, for TypeScript and JavaScript: Ada, typed decisions from your own precedents, kept on your rrotor; and Runtime, for the programs and CLIs it runs.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "glyphh",
+    "ada",
+    "typed",
+    "deterministic",
+    "precedent",
+    "decision"
+  ],
+  "homepage": "https://glyphh.ai",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/glyphh-ai/rrotor.git",
+    "directory": "sdk/typescript"
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0"
+  }
+}

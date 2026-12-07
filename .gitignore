@@ -7,3 +7,6 @@ coverage.xml
 .ruff_cache/
 .pytest_cache/
 dist/
+.DS_Store
+node_modules/
+*.egg-info/
