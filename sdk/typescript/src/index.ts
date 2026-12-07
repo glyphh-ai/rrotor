@@ -641,8 +641,9 @@ export const TYPED: Record<string, typeof AdaError> = {
 
 const BY_STATUS: Record<number, string> = { 401: "E_AUTH", 402: "E_LIMIT", 404: "E_NOT_FOUND", 429: "E_RATE" };
 const TRANSIENT = ["E_UNREACHABLE", "E_UNAVAILABLE", "E_TIMEOUT"];
-/** Refusals that asking again cannot change: a kernel this deploy lacks (503), a server newer than the SDK. */
-const NEVER_AGAIN = ["E_ADA_UNAVAILABLE", "E_CLIENT_TOO_OLD"];
+/** Refusals that asking again cannot change: a kernel this deploy lacks (503), a server newer than the SDK, a rrotor
+ * that keeps no tail (503). */
+const NEVER_AGAIN = ["E_ADA_UNAVAILABLE", "E_CLIENT_TOO_OLD", "E_LOGS_OFF"];
 
 /** The refusal to read a newer contract than this SDK's, or undefined. */
 export function tooOld(contract: unknown): ClientTooOldError | undefined {
@@ -2145,4 +2146,71 @@ export class Runtime {
     const id = typeof event === "number" ? event : event.id;
     return this.request("POST", `/v1/dead/${id}/replay`, {});
   }
+
+  /** The rrotor's log lines, the admin's alone: the daemon's lines, its runs' log lines and its audit events (`stream`:
+   * daemon, run, audit), oldest first, each with its cursor `seq`. Narrowed by `program`, `run` (a run's id), `level`
+   * (at least: debug, info, warning, error, critical; a run's and an audit's lines count as info), `origin` (the
+   * initiator's id: who started the work), `stream`; `since` a cursor (the lines after it), `limit` the newest so many
+   * (100; 1000 at most). With `follow`, it goes on, asking for the lines after the last (up to 1000 at a time, `limit`
+   * being the first read's alone) and waiting `poll` seconds when none came, until you stop iterating (`break`).
+   * rrotor 1.7.0 and later. No lines kept: E_LOGS_OFF; an ask it does not take: E_LOGS; not the admin: E_ADMIN. */
+  async *logs(options: LogsOptions = {}): AsyncGenerator<LogLine, void, undefined> {
+    const { follow = false, poll = LOGS_POLL, since, ...given } = options;
+    let cursor = since;
+    let filters: Omit<LogsOptions, "follow" | "poll" | "since"> = given;
+    for (;;) {
+      const asked = Object.entries({ ...filters, since: cursor }).filter(([, v]) => v !== undefined);
+      const query = asked.map(([k, v]) => `${k}=${q(String(v))}`).join("&");
+      const said = await this.request<{ lines: LogLine[]; next: number }>("GET", "/v1/logs" + (query ? `?${query}` : ""));
+      yield* said.lines;
+      if (!follow) return;
+      // From here on every line after the cursor is wanted, not the newest few: a burst between two asks is read
+      // whole, a thousand at a time, with no wait while they keep coming.
+      cursor = said.next;
+      filters = { ...given, limit: LOGS_MAX };
+      if (said.lines.length === 0) await this.#clock.sleep(poll);
+    }
+  }
+}
+
+/** `Runtime` by the product's name: `new Rrotor({ url, token }).logs({ follow: true })`. */
+export const Rrotor = Runtime;
+export type Rrotor = Runtime;
+
+/** Seconds `Runtime.logs({ follow: true })` waits before it asks again when no line came. */
+export const LOGS_POLL = 1;
+
+/** The most lines a rrotor answers at once (`GET /v1/logs`'s `limit`): what a follow asks for after its first read. */
+export const LOGS_MAX = 1000;
+
+/** One of a rrotor's log lines: `seq` its cursor, `stream` daemon, run or audit; the rest is the line's own. A daemon
+ * line has `at`, `level`, `logger`, `message`; a run's line `at` and what the run logged; an audit event `kind` and
+ * `actor`; one written while a run is handled carries `run_id`, `program` and `initiator`. */
+export interface LogLine {
+  seq: number;
+  stream: "daemon" | "run" | "audit";
+  at?: string;
+  level?: string;
+  logger?: string;
+  message?: string;
+  event?: string;
+  kind?: string;
+  actor?: Record<string, unknown>;
+  run_id?: string;
+  program?: string;
+  initiator?: { type?: string; id?: string; [key: string]: unknown };
+  [key: string]: unknown;
+}
+
+/** What `Runtime.logs` reads: the filters, the cursor to start after, and whether to follow. */
+export interface LogsOptions {
+  program?: string;
+  run?: string;
+  level?: "debug" | "info" | "warning" | "error" | "critical";
+  origin?: string;
+  stream?: "daemon" | "run" | "audit";
+  since?: number;
+  limit?: number;
+  follow?: boolean;
+  poll?: number;
 }

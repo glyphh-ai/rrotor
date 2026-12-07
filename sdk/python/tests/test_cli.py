@@ -12,6 +12,7 @@ from typing import Any, List
 import pytest
 
 import glyphh.client
+import glyphh.runtime
 from glyphh import cli
 from glyphh.credentials import credentials_path, read_key, read_url, save_key
 
@@ -212,3 +213,64 @@ def test_a_bad_json_argument_is_a_usage_mistake(home, capsys):
     with pytest.raises(SystemExit) as caught:
         cli.main(["decide", "tickets", "{not json"])
     assert caught.value.code == 2 and "not JSON" in capsys.readouterr().err
+
+
+class Rrotor(Api):
+    """A rrotor answered in turn; once out of answers, the person presses Ctrl-C."""
+
+    def __call__(self, method, url, headers, raw):
+        if not self.answers:
+            self.calls.append((method, url, headers, None))
+            raise KeyboardInterrupt
+        return super().__call__(method, url, headers, raw)
+
+
+@pytest.fixture
+def rrotor(monkeypatch, home):
+    """The real Runtime behind the command, with the address and key the command gave it."""
+    holder: List[Rrotor] = []
+    given: List[Any] = []
+    real = glyphh.runtime.Runtime.__init__
+    for name in ("RROTOR_URL", "RROTOR_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+
+    def init(self, url=None, token=None, **kw):
+        given.append((url, token))
+        real(self, url, token or "local-token", transport=holder[-1], retry_deadline=0)
+
+    monkeypatch.setattr(glyphh.runtime.Runtime, "__init__", init)
+    monkeypatch.setattr(glyphh.client, "_sleep", lambda _: None)
+
+    def use(*answers):
+        holder.append(Rrotor(*answers))
+        return holder[-1], given
+
+    return use
+
+
+def test_rrotor_logs_prints_one_json_line_each_and_follows_until_stopped(rrotor, capsys, monkeypatch):
+    line = {"seq": 3, "stream": "run", "level": "info", "message": "fetched", "program": "sales_sync"}
+    fake, given = rrotor((200, {"lines": [line], "next": 3}))
+    assert cli.main(["rrotor", "logs", "--program", "sales_sync", "--url", "https://rrotor.example.com", "--token", "k"]) == 0
+    assert [json.loads(x) for x in capsys.readouterr().out.splitlines()] == [line]
+    assert given == [("https://rrotor.example.com", "k")]
+    assert fake.calls[0][1] == "https://rrotor.example.com/v1/logs?program=sales_sync"
+    monkeypatch.setenv("RROTOR_URL", "https://mine.example.com")  # no --url: the address is RROTOR_URL's
+    fake, _ = rrotor((200, {"lines": [line], "next": 3}), (200, {"lines": [], "next": 3}))
+    assert cli.main(["rrotor", "logs", "-f", "--run", "r-1", "--level", "warning", "--since", "2"]) == 130
+    assert len(capsys.readouterr().out.splitlines()) == 1
+    assert given[-1] == (None, None) and fake.calls[0][1].startswith("https://mine.example.com/v1/")
+    asks = [c[1].split("/v1/")[1] for c in fake.calls]
+    assert asks == ["logs?run=r-1&level=warning&since=2"] + ["logs?run=r-1&level=warning&limit=1000&since=3"] * 2
+
+
+def test_rrotor_logs_refused_is_json_on_stderr(rrotor, capsys):
+    rrotor((503, {"error": {"code": "E_LOGS_OFF", "message": "This rrotor keeps no log lines to tail."}}))
+    assert cli.main(["rrotor", "logs", "--url", "https://rrotor.example.com"]) == 1
+    assert json.loads(capsys.readouterr().err)["error"]["code"] == "E_LOGS_OFF"
+
+
+def test_rrotor_logs_needs_an_address_and_assumes_none(rrotor, capsys):
+    fake, _ = rrotor()
+    assert cli.main(["rrotor", "logs", "-f"]) == 1  # no --url, no RROTOR_URL: nothing is asked anywhere
+    assert json.loads(capsys.readouterr().err)["error"]["code"] == "E_CONFIG" and fake.calls == []

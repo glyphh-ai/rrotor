@@ -651,7 +651,7 @@ def test_the_docs_tell_the_self_hosted_story():
         assert gone not in readme, gone
     for told in ("RROTOR_URL", "GLYPHH_API_KEY", "glyphh login --url", "ConfigError", "github.com/glyphh-ai/rrotor"):
         assert told in readme, told
-    assert glyphh.__version__ == "7.0.1" and 'version = "7.0.1"' in (PACKAGE / "pyproject.toml").read_text()
+    assert glyphh.__version__ == "7.1.0" and 'version = "7.1.0"' in (PACKAGE / "pyproject.toml").read_text()
 
 
 # Ada versions (contract 5)

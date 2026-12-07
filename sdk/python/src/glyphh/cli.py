@@ -10,6 +10,7 @@ keeps for this machine; there is no default) and an API key (GLYPHH_API_KEY, or 
     glyphh decide tickets '{"ticket": {"what": {"plan": "pro", "text": "charged twice"}}}'
     glyphh beam "card lost" --hops @hops.json --width 5       (a chain of models: one's outcome, the next's question)
     glyphh record tickets @case.json --outcome refund
+    glyphh rrotor logs -f --program sales_sync --level warning    (a rrotor's log lines, as they come)
 
 A JSON argument is the JSON itself, `@file` for a file's, or `-` for stdin's."""
 
@@ -28,6 +29,7 @@ from . import __version__
 from .client import Ada, AdaVersions, Beam, Decision, Job, Usage
 from .credentials import KEY_PREFIX, credentials_path, forget_key, read_key, save_key
 from .errors import AdaError
+from .runtime import Runtime
 
 
 def _json(text: str) -> Any:
@@ -234,6 +236,13 @@ def cancel(a: argparse.Namespace) -> None:
     _out(Ada().cancel_job(a.id))
 
 
+def rrotor_logs(a: argparse.Namespace) -> None:
+    """One compact JSON line per log line, flushed as it comes, so `-f` can be piped (jq, grep)."""
+    asked = {k: getattr(a, k) for k in ("program", "level", "origin", "stream", "since", "limit")}
+    for line in Runtime(a.url, a.token).logs(follow=a.follow, run=a.run_id, **asked):
+        print(json.dumps(line, default=str), flush=True)
+
+
 def usage(_: argparse.Namespace) -> None:
     _out(Ada().usage())
 
@@ -349,6 +358,22 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--quiet", "-q", action="store_true", help="no progress on stderr")
     p = cmd("cancel", cancel, "Stop a job: one not started at once, a running one at its next step", model_arg=False)
     p.add_argument("id", help="the job's id")
+
+    on = sub.add_parser("rrotor", help="A rrotor itself, as its admin: the one at --url, else RROTOR_URL", description="A rrotor")
+    tail = on.add_subparsers(dest="rrotor", required=True, metavar="command")
+    about = "The rrotor's log lines (daemon, run, audit), one JSON line each; the admin's alone"
+    p = tail.add_parser("logs", help=about, description=about)
+    p.add_argument("--follow", "-f", action="store_true", help="go on printing new lines until stopped")
+    p.add_argument("--program", help="one program's lines")
+    p.add_argument("--run", dest="run_id", help="one run's lines, by its id")
+    p.add_argument("--level", help="at least: debug, info, warning, error, critical")
+    p.add_argument("--origin", help="the work one person or caller started, by their id")
+    p.add_argument("--stream", help="daemon, run or audit")
+    p.add_argument("--since", type=int, help="the lines after this cursor (a line's seq)")
+    p.add_argument("--limit", type=int, help="the newest so many first (default 100, at most 1000)")
+    p.add_argument("--url", help="the rrotor's address (else RROTOR_URL; there is no default)")
+    p.add_argument("--token", help="its key (else RROTOR_TOKEN, else the local token kept in ~/.glyphh/rrotor/token)")
+    p.set_defaults(run=rrotor_logs)
     return top
 
 

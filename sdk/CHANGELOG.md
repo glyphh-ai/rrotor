@@ -2,6 +2,28 @@
 
 Both packages carry one version; a tag `sdk-v<version>` publishes both.
 
+## 7.1.0 — 2026-12-07
+
+A rrotor's logs, tailed, in Python, TypeScript and the `glyphh` command (rrotor's tail: `GET /v1/logs`, rrotor 1.7.0
+and later).
+
+- `Runtime.logs(follow=, program=, run=, level=, origin=, stream=, since=, limit=, poll=)`: an iterator (TypeScript:
+  an async iterator, `logs({ ... })`) over the rrotor's log lines, the admin's alone: the daemon's lines, its runs'
+  log lines and its audit events, oldest first, each with its cursor `seq`. `limit` is the newest so many (100; 1000
+  at most), `level` at least that level (`debug`, `info`, `warning`, `error`, `critical`), `origin` the id of who
+  started the work. With `follow`, it goes on with every line after the last, up to 1000 an ask (`LOGS_MAX`; `limit`
+  is the first read's alone), waiting `poll` seconds (`LOGS_POLL`, 1) only when none came, until you stop iterating.
+- A line is the rrotor's own, a dict (TypeScript: `LogLine`): a daemon line has `at`, `level`, `logger`, `message`; an
+  audit event `kind` and `actor`; one written while a run is handled carries `run_id`, `program` and `initiator`
+  (`{type, id}`).
+- `glyphh rrotor logs [-f] [--program --run --level --origin --stream --since --limit] [--url --token]`: one compact
+  JSON line per log line, flushed as it comes; Ctrl-C ends a follow (exit 130). The address is `--url`, else
+  `RROTOR_URL`, and there is no default (`E_CONFIG`, exit 1, with neither); the key is `--token`, else `RROTOR_TOKEN`,
+  else `~/.glyphh/rrotor/token`.
+- `Rrotor`: `Runtime` by the product's name, in both packages.
+- `E_LOGS_OFF` (503, a rrotor keeping no lines) is not sent again; `E_LOGS` (400, an ask the tail does not take) is a
+  `RrotorError`. `contract/runtime.json` carries the route, the `logs` schema and both codes, with fixtures.
+
 ## 7.0.1 — 2026-12-07
 
 Moved to glyphh-ai/rrotor; no code change.

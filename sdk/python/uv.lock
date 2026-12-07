@@ -40,7 +40,7 @@ wheels = [
 
 [[package]]
 name = "glyphh"
-version = "7.0.1"
+version = "7.1.0"
 source = { editable = "." }
 
 [package.optional-dependencies]

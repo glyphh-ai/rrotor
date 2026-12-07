@@ -28,7 +28,7 @@ import threading
 import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Union
 
 from . import client as _client
 from .client import CLUSTER_SEQ, FINAL, MIN_SEQ, POLL, RETRY_DEADLINE, WAITING, Ada, Transport, _parsed, _retryable, _urllib
@@ -39,6 +39,10 @@ SHA = re.compile(r"^[0-9a-f]{40}$")
 RUN_TIMEOUT = 1200.0
 #: The values `GET /v1/visibility` answers. Glyphh keeps no accounts now: see `Runtime.visibility`.
 VISIBILITIES = ("private", "public")
+#: How long, in seconds, `Runtime.logs(follow=True)` waits before it asks again when no line came.
+LOGS_POLL = 1.0
+#: The most lines a rrotor answers at once (`GET /v1/logs`'s `limit`): what a follow asks for after its first read.
+LOGS_MAX = 1000
 
 
 def token_path(home: Optional[Path] = None) -> Path:
@@ -876,6 +880,45 @@ class Runtime:
         their chain refused (MCP's runs_dead)."""
         path = "/v1/dead" + (f"?program={_q(program)}" if program is not None else "")
         return [DeadEvent.of(e) for e in self._call("GET", path)["dead"]]
+
+    def logs(
+        self,
+        *,
+        follow: bool = False,
+        program: Optional[str] = None,
+        run: Optional[str] = None,
+        level: Optional[str] = None,
+        origin: Optional[str] = None,
+        stream: Optional[str] = None,
+        since: Optional[int] = None,
+        limit: Optional[int] = None,
+        poll: float = LOGS_POLL,
+    ) -> Iterator[Dict[str, Any]]:
+        """The rrotor's log lines, the admin's alone (the local token, or an admin's key): the daemon's lines, its
+        runs' log lines and its audit events (`stream`: daemon, run, audit), oldest first, each with its cursor `seq`.
+        A line is a dict, its stream's own: a daemon line has `at`, `level`, `logger`, `message`; a run's line `at`
+        and what the run logged; an audit event `kind` and `actor`; one written while a run is handled carries
+        `run_id`, `program` and `initiator` (`{type, id}`). Narrowed by `program`, `run` (a run's id), `level` (at
+        least: debug, info, warning, error, critical; a run's and an audit's lines count as info), `origin` (the
+        initiator's id: who started the work), `stream`; `since` a cursor (the lines after it), `limit` the newest so
+        many (100; 1000 at most). With `follow`, it goes on, asking for the lines after the last (up to 1000 at a
+        time, `limit` being the first read's alone) and waiting `poll` seconds when none came, until you stop
+        iterating. rrotor 1.7.0 and later. A rrotor keeping no lines: E_LOGS_OFF; an ask it does not take: E_LOGS;
+        not the admin: E_ADMIN."""
+        filters = {"program": program, "run": run, "level": level, "origin": origin, "stream": stream, "limit": limit}
+        cursor = since
+        while True:
+            asked = {k: v for k, v in {**filters, "since": cursor}.items() if v is not None}
+            said = self._call("GET", "/v1/logs" + ("?" + urllib.parse.urlencode(asked) if asked else ""))
+            lines = list(said["lines"])
+            yield from lines
+            if not follow:
+                return
+            # From here on every line after the cursor is wanted, not the newest few: a burst between two asks is
+            # read whole, a thousand at a time, with no wait while they keep coming.
+            cursor, filters["limit"] = int(said["next"]), LOGS_MAX
+            if not lines:
+                _client._sleep(poll)
 
     def replay(self, event: Union[int, DeadEvent]) -> DeadEvent:
         """A dead event run again from the queue, as a fresh chain with its attempts from 0 (MCP's run_replay). The

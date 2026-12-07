@@ -1,6 +1,6 @@
 {
   "name": "@glyphh-ai/glyphh",
-  "version": "7.0.1",
+  "version": "7.1.0",
   "description": "Clients for a rrotor you host yourself, for TypeScript and JavaScript: Ada, typed decisions from your own precedents, kept on your rrotor; and Runtime, for the programs and CLIs it runs.",
   "type": "module",
   "main": "./dist/index.js",

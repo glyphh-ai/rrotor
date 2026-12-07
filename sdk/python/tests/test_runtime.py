@@ -312,6 +312,38 @@ def test_a_hook_carries_its_event_id_and_the_dead_letter_is_read_and_replayed():
     assert caught.value.code == "E_HOOK" and len(fake.calls) == 3
 
 
+def test_the_logs_are_read_once_or_followed_from_the_cursor_waiting_only_when_none_came(clock):
+    rt, fake = runtime(answered("the logs"))
+    lines = list(rt.logs(program="sales_sync", level="info"))
+    asked(fake, "the logs", 0)
+    assert [x["seq"] for x in lines] == [41, 42] and lines[0]["initiator"]["id"] == "key:9f2c41d07ab3" and clock == []
+    assert lines[1]["kind"] == "run.end" and "level" not in lines[1]  # an audit event, as rrotor keeps it
+    rt, fake = runtime(answered("the logs"), answered("the logs after a cursor, none yet"), answered("the logs after a cursor"))
+    followed = rt.logs(follow=True, program="sales_sync", level="info", poll=0.5)
+    got = [next(followed)["seq"] for _ in range(3)]
+    asked(fake, "the logs after a cursor, none yet", 1)
+    asked(fake, "the logs after a cursor", 2)
+    assert got == [41, 42, 43] and clock == [0.5]
+    followed.close()
+    rt, fake = runtime((200, {"lines": [], "next": 7}))
+    assert list(rt.logs(since=7, limit=5, stream="audit", run="r-1", origin="o")) == []
+    assert fake.calls[0][1] == "/v1/logs?run=r-1&origin=o&stream=audit&limit=5&since=7"
+    # A follow's limit is its first read's alone: after it, every line past the cursor, a thousand at a time.
+    rt, fake = runtime((200, {"lines": [{"seq": 9, "stream": "run"}], "next": 9}), (200, {"lines": [{"seq": 10, "stream": "run"}], "next": 10}))
+    followed = rt.logs(follow=True, limit=1)
+    assert [next(followed)["seq"] for _ in range(2)] == [9, 10] and clock == [0.5]
+    followed.close()
+    assert [c[1] for c in fake.calls] == ["/v1/logs?limit=1", "/v1/logs?limit=1000&since=9"]
+
+
+def test_a_rrotor_without_the_tail_is_refused_at_once(clock):
+    rt, fake = runtime(answered("the tail off"))
+    with pytest.raises(RrotorError) as caught:
+        list(rt.logs(follow=True))
+    asked(fake, "the tail off")
+    assert caught.value.code == "E_LOGS_OFF" and clock == [] and glyphh.Rrotor is Runtime
+
+
 def test_the_visibility_is_read_and_set_by_the_admin_alone():
     rt, fake = runtime(
         answered("the visibility"),

@@ -547,8 +547,9 @@ def _retryable(err: AdaError, safe: bool) -> bool:
     return safe and (err.code in TRANSIENT or err.status in (502, 503, 504))
 
 
-#: Refusals that asking again cannot change: a kernel this deploy lacks (503), a server newer than the SDK.
-NEVER_AGAIN = ("E_ADA_UNAVAILABLE", "E_CLIENT_TOO_OLD")
+#: Refusals that asking again cannot change: a kernel this deploy lacks (503), a server newer than the SDK, a rrotor
+#: that keeps no tail (503).
+NEVER_AGAIN = ("E_ADA_UNAVAILABLE", "E_CLIENT_TOO_OLD", "E_LOGS_OFF")
 
 
 def _result(body: Mapping[str, Any]) -> Result:
