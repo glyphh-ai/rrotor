@@ -57,9 +57,8 @@ uv run python -m pytest -q -p no:cacheprovider
 ## Licence
 
 By contributing you agree that your contribution is licensed under the licence of the part you change. That is the
-Apache License 2.0 ([LICENSE](LICENSE)) for everything except three folders that carry their own `LICENSE` file:
-`sdk/` and `contract/` are MIT ([sdk/python/LICENSE](sdk/python/LICENSE), [contract/LICENSE](contract/LICENSE)), and
-`plugins/rrotor` is under the Glyphh terms in [plugins/rrotor/LICENSE](plugins/rrotor/LICENSE).
+Apache License 2.0 ([LICENSE](LICENSE)) for everything except two folders that carry their own `LICENSE` file:
+`sdk/` and `contract/` are MIT ([sdk/python/LICENSE](sdk/python/LICENSE), [contract/LICENSE](contract/LICENSE)).
 
 ## The plugin, the SDKs and the contract
 

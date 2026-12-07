@@ -489,6 +489,5 @@ see [SECURITY.md](SECURITY.md). Questions: support@glyphh.ai.
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Copyright 2026 Chris Timmerman / Glyphh AI LLC. More
 about it: https://glyphh.ai/projects/rrotor
 
-Three folders carry their own `LICENSE` file: [`sdk/`](sdk) and [`contract/`](contract) are MIT, and the Claude Code
-plugin in [`plugins/rrotor`](plugins/rrotor) is under the Glyphh terms in its
-[LICENSE](plugins/rrotor/LICENSE).
+Two folders carry their own `LICENSE` file: [`sdk/`](sdk) and [`contract/`](contract) are MIT. The Claude Code plugin
+in [`plugins/rrotor`](plugins/rrotor) is Apache-2.0 like the rest.
