@@ -113,6 +113,7 @@ async def test_the_same_refusal_again_and_again_is_one_event_a_minute(audited, m
     api = audited
     now = [1000.0]
     monkeypatch.setattr("rrotord.audit.time.monotonic", lambda: now[0])
+    monkeypatch.setattr("rrotord.api.errors.HOLD", 0)  # past 30 it is a flood, held (test_floods.py): counted still
     for _ in range(50):  # a page asking with no credential, over and over
         assert (await api.client.get("/v1/programs")).status == 401
     denied = [e for e in events(api) if e["kind"] == "access.denied"]
