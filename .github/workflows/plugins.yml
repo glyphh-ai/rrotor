@@ -1,0 +1,85 @@
+# The plugins' checks on every push to main and every pull request that touches them: the marketplace
+# (.claude-plugin/marketplace.json) and each plugin under plugins/. A plugin whose hooks/hooks.json names a hooks
+# module ("modules") has its function-hook tests run (claude plugin test); every plugin is validated, warnings as
+# errors. Nothing is published: this repository is the marketplace (`/plugin marketplace add glyphh-ai/rrotor`), and a
+# merge to main is the release. rrotor's own checks (lint, types, the coverage gate, the image) are ci.yml's and do
+# not cover plugins/.
+name: plugins
+
+on:
+  push:
+    branches: [main]
+    paths: ["plugins/**", ".claude-plugin/**", ".github/workflows/plugins.yml"]
+  pull_request:
+    paths: ["plugins/**", ".claude-plugin/**", ".github/workflows/plugins.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  plugins:
+    runs-on: macos-latest
+    env:
+      CLAUDE_CODE_ENABLE_FUNCTION_HOOKS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+      - name: The marketplace
+        run: claude plugin validate --strict .
+      - name: Each plugin's tests and validation
+        run: |
+          for dir in plugins/*/; do
+            [ -d "$dir" ] || continue
+            echo "::group::${dir}"
+            if grep -qs '"modules"' "$dir/hooks/hooks.json"; then claude plugin test "$dir"; else echo "no hooks module: command hooks or a skill-only plugin, no function-hook tests to run"; fi
+            claude plugin validate --strict "$dir"
+            echo "::endgroup::"
+          done
+      - name: The rrotor release is pinned once, the same everywhere
+        run: |
+          script=$(sed -n 's/^PINNED_VERSION="\([0-9.]*\)".*/\1/p' plugins/rrotor/skills/rrotor/scripts/rrotor.sh)
+          hooks=$(sed -n "s/^export const RROTOR_PINNED = '\([0-9.]*\)'.*/\1/p" plugins/rrotor/hooks/rrotor/rrotor.ts)
+          echo "script=$script hooks=$hooks"
+          [ -n "$script" ] && [ "$script" = "$hooks" ] || { echo "::error::the rrotor pin differs: rrotor.sh PINNED_VERSION and hooks/rrotor/rrotor.ts RROTOR_PINNED must agree"; exit 1; }
+      - name: Each marketplace entry is its plugin's name and version
+        run: |
+          node -e '
+            const fs = require("fs")
+            const m = JSON.parse(fs.readFileSync(".claude-plugin/marketplace.json", "utf8"))
+            let bad = 0
+            for (const e of m.plugins) {
+              const p = JSON.parse(fs.readFileSync(`${e.source}/.claude-plugin/plugin.json`, "utf8"))
+              if (p.name !== e.name || p.version !== e.version) { console.log(`${e.name}: marketplace ${e.version}, plugin.json ${p.name} ${p.version}`); bad = 1 }
+            }
+            process.exit(bad)'
+      - name: "rrotor: the ledger's command hooks"
+        working-directory: plugins/rrotor
+        run: |
+          python3 -m py_compile hooks/ledger.py
+          export GLYPHH_HOME="$RUNNER_TEMP/ledger-home"
+          echo '{"session_id":"ci","tool_name":"Edit","tool_input":{"file_path":"/src/app.py","old_string":"a","new_string":"b"}}' | python3 hooks/ledger.py record
+          echo '{"session_id":"ci","tool_input":{"file_path":"/src/app.py"}}' | python3 hooks/ledger.py recall | grep -q 'replaced \\"a\\" with \\"b\\"'
+          echo '{"session_id":"ci"}' | python3 hooks/ledger.py prompt | grep -q '/src/app.py'
+      - name: "rrotor: no Glyphh service and no rrotor address anywhere in the plugin"
+        run: sh plugins/rrotor/tests/no-services.sh
+      - name: "rrotor: the rrotor script has no default address: it is told the port, or RROTOR_URL, or it says how"
+        working-directory: plugins/rrotor
+        run: |
+          s=skills/rrotor/scripts/rrotor.sh
+          export GLYPHH_HOME="$RUNNER_TEMP/rrotor-home"
+          unset RROTOR_URL RROTOR_TOKEN
+          sh -n "$s"
+          if sh "$s" install > "$RUNNER_TEMP/install.out"; then echo "::error::install ran without a port"; exit 1; fi
+          grep -q 'install --port <port>' "$RUNNER_TEMP/install.out"
+          for cmd in status connect mcp-command; do
+            if sh "$s" "$cmd" > "$RUNNER_TEMP/$cmd.out"; then echo "::error::$cmd ran without an address"; exit 1; fi
+            grep -q 'No rrotor address is set' "$RUNNER_TEMP/$cmd.out"
+          done
+          test ! -e "$GLYPHH_HOME/rrotor/url"
+          RROTOR_URL=https://rrotor.example.test RROTOR_TOKEN=t sh "$s" mcp-command | grep -q ' rrotor https://rrotor.example.test/mcp '
+          mkdir -p "$GLYPHH_HOME/rrotor" && echo 'http://127.0.0.1:8123' > "$GLYPHH_HOME/rrotor/url"
+          sh "$s" mcp-command | grep -q ' rrotor http://127.0.0.1:8123/mcp '
