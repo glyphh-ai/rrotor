@@ -1,0 +1,2124 @@
+{
+  "contract": 5,
+  "description": "Ada Cloud's requests and answers, recorded from a local server built from glyphh-ai/server's ada-cloud-connector (sdk/integration/run.sh with ADA_LIVE_DIR; each run checks every live answer against its fixture's schema and keys), the usage and the plan's refusals (429 E_RATE with its Retry-After, 403 E_LIMIT requests) included. Receipts, facts, ids and refusals cut to a few; signed links shortened. The two refusals a local run does not reach (past a plan's precedents, Free's 1,000; a model over 100,000) are written from the server's code. Contract 5's Ada versions (ada-cloud.md 12): `ada` on decisions, models, versions and backtests, the version list, an upgrade, the headers (`headers`: Glyphh-Contract, Glyphh-Ada, Glyphh-Ada-Notice) and the E_ADA_* refusals, checked against and taken from a local server built from glyphh-ai/server's ada-versions branch (its notes, messages, notices and job args as it answers them; models, ids and numbers kept to the story told); a deprecated, moved or retired Ada, a closed beta and a kernel the deploy lacks are never reached by a local run (the registry lists ada-1-0, stable, and ada-1-1-beta, open), so those stay written. The beam (POST /v1/beam, SDK 3.10) is written to the server's beam branch as it answers: two hops, tickets then routing, and a hop naming a model the key does not own.",
+  "cases": [
+    {
+      "name": "a model made from its spec",
+      "schema": "model",
+      "request": {
+        "method": "POST",
+        "path": "/v1/models",
+        "body": {
+          "name": "routing",
+          "spec": {
+            "name": "routing",
+            "seed": 4,
+            "dimension": 1024,
+            "layers": [
+              {
+                "name": "t",
+                "segments": [
+                  {
+                    "name": "w",
+                    "roles": [
+                      {
+                        "name": "product"
+                      },
+                      {
+                        "name": "text",
+                        "text_encoding": "bag_of_words"
+                      },
+                      {
+                        "name": "ref",
+                        "key_part": true,
+                        "similarity_weight": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "outputs": {
+              "team": {
+                "values": [
+                  "billing",
+                  "tech"
+                ]
+              },
+              "urgent": {
+                "values": [
+                  "yes",
+                  "no"
+                ]
+              }
+            },
+            "settings": {
+              "rare": 1
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "name": "routing",
+          "id": "a1400fbd-6139-4b28-bd61-0541d8ddc904",
+          "version": 1,
+          "precedents": 0,
+          "created_at": "2026-10-22 04:42:44.094847+00:00",
+          "ada": "ada-1-0",
+          "ada_status": "stable",
+          "ada_notice": {
+            "kind": "beta",
+            "message": "ada-1-1-beta is available to try (beta).",
+            "to": "ada-1-1-beta"
+          },
+          "spec": {
+            "name": "routing",
+            "seed": 4,
+            "layers": [
+              {
+                "name": "t",
+                "segments": [
+                  {
+                    "name": "w",
+                    "roles": [
+                      {
+                        "name": "product"
+                      },
+                      {
+                        "name": "text",
+                        "text_encoding": "bag_of_words"
+                      },
+                      {
+                        "name": "ref",
+                        "key_part": true,
+                        "similarity_weight": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "outputs": {
+              "team": {
+                "values": [
+                  "billing",
+                  "tech"
+                ]
+              },
+              "urgent": {
+                "values": [
+                  "yes",
+                  "no"
+                ]
+              }
+            },
+            "settings": {
+              "rare": 1
+            },
+            "dimension": 1024
+          }
+        }
+      }
+    },
+    {
+      "name": "a decision",
+      "schema": "decision",
+      "request": {
+        "method": "POST",
+        "path": "/v1/decide",
+        "body": {
+          "model": "tickets",
+          "data": {
+            "t": {
+              "s": {
+                "plan": "free",
+                "channel": "chat",
+                "age": 21,
+                "text": "refund late",
+                "owner": "o1"
+              }
+            }
+          },
+          "include": [
+            "facts"
+          ],
+          "clearance": 0.5
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "outcome": "keep",
+          "expected_cost": 0.0,
+          "probabilities": {
+            "keep": 1.0
+          },
+          "ask": false,
+          "receipts": [
+            {
+              "id": "baff85d87312",
+              "sim": 1.0,
+              "outcome": "keep",
+              "hash": "d3b0a55e8ed3268d",
+              "author": "830f6127-f0e3-4ced-8105-ad2037ba26af"
+            },
+            {
+              "id": "6ca58952bcb8",
+              "sim": 1.0,
+              "outcome": "keep",
+              "hash": "6d4f58931d302436",
+              "author": "830f6127-f0e3-4ced-8105-ad2037ba26af"
+            }
+          ],
+          "facts": [
+            {
+              "id": "f6943b8762de",
+              "outcome": "keep",
+              "probability": 1.0,
+              "score": 1.0,
+              "sim": 0.4512,
+              "author": "830f6127-f0e3-4ced-8105-ad2037ba26af",
+              "ts": 1792644121.3098993,
+              "hash": "cff0d319bd51f441",
+              "tree": {
+                "key": "",
+                "weight": 1.0,
+                "score": 1.0,
+                "share": 1.0,
+                "sim": 1.0,
+                "status": "both",
+                "children": [
+                  {
+                    "key": "t",
+                    "weight": 1.0,
+                    "score": 1.0,
+                    "share": 0.7858,
+                    "sim": 1.0,
+                    "status": "both",
+                    "children": [
+                      {
+                        "key": "s",
+                        "weight": 1.0,
+                        "score": 1.0,
+                        "share": 1.0,
+                        "sim": 1.0,
+                        "status": "both",
+                        "children": [
+                          {
+                            "key": "age",
+                            "weight": 0.9386384,
+                            "score": 1.0,
+                            "share": 0.4606,
+                            "sim": 1.0,
+                            "status": "both",
+                            "query": [
+                              "0",
+                              "3",
+                              "6",
+                              "9",
+                              "12",
+                              "15",
+                              "18",
+                              "21"
+                            ],
+                            "record": [
+                              "0",
+                              "3",
+                              "6",
+                              "9",
+                              "12",
+                              "15",
+                              "18",
+                              "21"
+                            ]
+                          },
+                          {
+                            "key": "channel",
+                            "weight": 0.0324,
+                            "score": 1.0,
+                            "share": 0.0159,
+                            "sim": 1.0,
+                            "status": "both",
+                            "query": "chat",
+                            "record": "chat"
+                          },
+                          {
+                            "key": "id",
+                            "weight": 0.0,
+                            "score": 0.0,
+                            "share": 0.0,
+                            "sim": 0.0,
+                            "status": "record_only",
+                            "record": "c21"
+                          },
+                          {
+                            "key": "plan",
+                            "weight": 0.0668,
+                            "score": 1.0,
+                            "share": 0.0328,
+                            "sim": 1.0,
+                            "status": "both",
+                            "query": "free",
+                            "record": "free"
+                          },
+                          {
+                            "key": "text",
+                            "weight": 1.0,
+                            "score": 1.0,
+                            "share": 0.4907,
+                            "sim": 1.0,
+                            "status": "both",
+                            "query": [
+                              [
+                                "late",
+                                1.0
+                              ],
+                              [
+                                "refund",
+                                1.0
+                              ]
+                            ],
+                            "record": [
+                              [
+                                "late",
+                                1.0
+                              ],
+                              [
+                                "refund",
+                                1.0
+                              ]
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "model": "tickets",
+          "version": 1,
+          "ada": "ada-1-0"
+        }
+      }
+    },
+    {
+      "name": "a decision that asks a person",
+      "schema": "decision",
+      "request": {
+        "method": "POST",
+        "path": "/v1/decide",
+        "body": {
+          "model": "tickets",
+          "data": {
+            "t": {
+              "s": {
+                "channel": "chat"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "outcome": "keep",
+          "expected_cost": 0.44,
+          "probabilities": {
+            "keep": 0.56,
+            "refund": 0.44
+          },
+          "ask": true,
+          "receipts": [
+            {
+              "id": "41681b18a4a0",
+              "sim": 1.0,
+              "outcome": "keep",
+              "hash": "4848e701a5b70030",
+              "author": "830f6127-f0e3-4ced-8105-ad2037ba26af"
+            },
+            {
+              "id": "092241509520",
+              "sim": 1.0,
+              "outcome": "refund",
+              "hash": "4a13e294594a9256",
+              "author": "830f6127-f0e3-4ced-8105-ad2037ba26af"
+            }
+          ],
+          "model": "tickets",
+          "version": 3,
+          "ada": "ada-1-0"
+        }
+      }
+    },
+    {
+      "name": "a decision of several outputs",
+      "schema": "decision",
+      "request": {
+        "method": "POST",
+        "path": "/v1/decide",
+        "body": {
+          "model": "routing",
+          "data": {
+            "t": {
+              "w": {
+                "product": "app",
+                "text": "refund now"
+              }
+            }
+          },
+          "outputs": [
+            "team",
+            "urgent"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "outputs": {
+            "team": {
+              "outcome": "billing",
+              "expected_cost": 0.0,
+              "probabilities": {
+                "billing": 1.0,
+                "tech": 0.0
+              },
+              "ask": false,
+              "receipts": [
+                {
+                  "id": "4e402bc89c2d",
+                  "sim": 0.7451,
+                  "outcome": "billing",
+                  "hash": "7712ee390141adc1",
+                  "author": "830f6127-f0e3-4ced-8105-ad2037ba26af"
+                },
+                {
+                  "id": "1e5a4ed9f85f",
+                  "sim": 0.7451,
+                  "outcome": "billing",
+                  "hash": "5549fb52567c9484",
+                  "author": "830f6127-f0e3-4ced-8105-ad2037ba26af"
+                }
+              ]
+            },
+            "urgent": {
+              "outcome": "no",
+              "expected_cost": 0.2,
+              "probabilities": {
+                "no": 0.8,
+                "yes": 0.2
+              },
+              "ask": false,
+              "receipts": [
+                {
+                  "id": "4e402bc89c2d",
+                  "sim": 0.6182,
+                  "outcome": "no",
+                  "hash": "7712ee390141adc1",
+                  "author": "830f6127-f0e3-4ced-8105-ad2037ba26af"
+                },
+                {
+                  "id": "1e5a4ed9f85f",
+                  "sim": 0.6182,
+                  "outcome": "yes",
+                  "hash": "5549fb52567c9484",
+                  "author": "830f6127-f0e3-4ced-8105-ad2037ba26af"
+                }
+              ]
+            }
+          },
+          "model": "routing",
+          "version": 1,
+          "ada": "ada-1-0"
+        }
+      }
+    },
+    {
+      "name": "a beam",
+      "schema": "beam",
+      "request": {
+        "method": "POST",
+        "path": "/v1/beam",
+        "body": {
+          "start": "card lost",
+          "hops": [
+            {
+              "model": "tickets",
+              "role": "t.s.text",
+              "fixed": {
+                "t.s.plan": "pro",
+                "t.s.channel": "chat"
+              }
+            },
+            {
+              "model": "routing",
+              "role": "t.w.text",
+              "fixed": {
+                "t.w.product": "cards"
+              }
+            }
+          ],
+          "width": 5,
+          "values": [
+            "billing",
+            "fraud",
+            "support"
+          ],
+          "miss": 0.1,
+          "clearance": 0.5
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "glyphh-contract": "5",
+          "glyphh-ada": "ada-1-0"
+        },
+        "body": {
+          "outcome": "billing",
+          "p": 0.78,
+          "ends": {
+            "billing": 0.78,
+            "fraud": 0.22
+          },
+          "paths": [
+            {
+              "value": "billing",
+              "p": 0.78,
+              "trail_p": 0.62,
+              "steps": [
+                "card lost",
+                "refund",
+                "billing"
+              ]
+            },
+            {
+              "value": "fraud",
+              "p": 0.22,
+              "trail_p": 0.16,
+              "steps": [
+                "card lost",
+                "keep",
+                "fraud"
+              ]
+            }
+          ],
+          "lost": 0.04,
+          "hops": [
+            {
+              "model": "tickets",
+              "version": 1
+            },
+            {
+              "model": "routing",
+              "version": 2
+            }
+          ],
+          "ada": "ada-1-0"
+        }
+      }
+    },
+    {
+      "name": "an import, waiting for its file",
+      "schema": "job",
+      "request": {
+        "method": "POST",
+        "path": "/v1/models/routing/imports",
+        "body": {
+          "format": "csv",
+          "mapping": {
+            "product": "t.w.product",
+            "text": "t.w.text",
+            "ref": "t.w.ref",
+            "team": "outcome.team",
+            "urgent": "outcome.urgent"
+          }
+        }
+      },
+      "response": {
+        "status": 202,
+        "body": {
+          "id": "9bfaff33-5de1-4b5e-aca9-e32ed246e014",
+          "model": "routing",
+          "kind": "import",
+          "state": "awaiting",
+          "percent": 0.0,
+          "args": {
+            "cap": 1000,
+            "learn": true,
+            "format": "csv",
+            "mapping": {
+              "ref": "t.w.ref",
+              "team": "outcome.team",
+              "text": "t.w.text",
+              "urgent": "outcome.urgent",
+              "product": "t.w.product"
+            },
+            "partial": false
+          },
+          "result": null,
+          "error": null,
+          "created_at": "2026-10-22 04:42:45.051708+00:00",
+          "started_at": null,
+          "finished_at": null,
+          "made_by": "830f6127-f0e3-4ced-8105-ad2037ba26af",
+          "upload": {
+            "url": "https://ada.glyphh.ai/v1/uploads/eyJvIjoiNGM5Zi5leGFtcGxlIn0.c2lnbmVk",
+            "expires_at": 1792647765
+          }
+        }
+      }
+    },
+    {
+      "name": "the import's file, sent to its upload link",
+      "schema": "job",
+      "request": {
+        "method": "PUT",
+        "path": "/v1/uploads/eyJvIjoiNGM5Zi5leGFtcGxlIn0.c2lnbmVk",
+        "body": null,
+        "note": "the file's bytes, application/octet-stream, no key: the link is the credential"
+      },
+      "response": {
+        "status": 202,
+        "body": {
+          "id": "04211965-1a28-4079-9ee6-ca19f9f5f1df",
+          "model": "routing",
+          "kind": "import",
+          "state": "queued",
+          "percent": 0.0,
+          "args": {
+            "cap": 1000,
+            "learn": true,
+            "format": "csv",
+            "mapping": {
+              "ref": "t.w.ref",
+              "team": "outcome.team",
+              "text": "t.w.text",
+              "urgent": "outcome.urgent",
+              "product": "t.w.product"
+            },
+            "partial": false
+          },
+          "result": null,
+          "error": null,
+          "created_at": "2026-10-22 04:42:44.110471+00:00",
+          "started_at": null,
+          "finished_at": null,
+          "made_by": "830f6127-f0e3-4ced-8105-ad2037ba26af"
+        }
+      }
+    },
+    {
+      "name": "an import, done",
+      "schema": "job",
+      "request": {
+        "method": "GET",
+        "path": "/v1/jobs/04211965-1a28-4079-9ee6-ca19f9f5f1df",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "id": "04211965-1a28-4079-9ee6-ca19f9f5f1df",
+          "model": "routing",
+          "kind": "import",
+          "state": "done",
+          "percent": 100.0,
+          "args": {
+            "cap": 1000,
+            "learn": true,
+            "format": "csv",
+            "mapping": {
+              "ref": "t.w.ref",
+              "team": "outcome.team",
+              "text": "t.w.text",
+              "urgent": "outcome.urgent",
+              "product": "t.w.product"
+            },
+            "partial": false
+          },
+          "result": {
+            "rows": 60,
+            "added": 60,
+            "learned": {
+              "tau": {
+                "team": 0.01,
+                "urgent": 1.5
+              },
+              "learned": {
+                "team": {
+                  "pairs": [],
+                  "roles": {},
+                  "words": {
+                    "t.w.text": 5
+                  }
+                },
+                "urgent": {
+                  "pairs": [],
+                  "roles": {},
+                  "words": {}
+                }
+              },
+              "sampled": 60,
+              "precedents": 60
+            },
+            "refused": 0,
+            "seconds": {
+              "total": 0.73,
+              "recorded": 0.66
+            },
+            "recorded": 60,
+            "refusals": [],
+            "replaced": 0
+          },
+          "error": null,
+          "created_at": "2026-10-22 04:42:44.110471+00:00",
+          "started_at": "2026-10-22 04:42:44.843479+00:00",
+          "finished_at": "2026-10-22 04:42:44.858710+00:00",
+          "made_by": "830f6127-f0e3-4ced-8105-ad2037ba26af"
+        }
+      }
+    },
+    {
+      "name": "a backtest, done",
+      "schema": "job",
+      "result_schema": "backtest",
+      "request": {
+        "method": "GET",
+        "path": "/v1/jobs/27744c18-ea1c-4a91-a43e-a7b0a512bbd4",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "id": "27744c18-ea1c-4a91-a43e-a7b0a512bbd4",
+          "model": "tickets",
+          "kind": "backtest",
+          "state": "done",
+          "percent": 100.0,
+          "args": {
+            "holdout": {
+              "seed": 0,
+              "newest": 100
+            },
+            "clearance": 1.0,
+            "candidates": [
+              {
+                "name": "no word evidence",
+                "settings": {
+                  "word_evidence": 0
+                }
+              },
+              {
+                "settings": {
+                  "k": 5
+                }
+              }
+            ]
+          },
+          "result": {
+            "ada": "ada-1-0",
+            "active": {
+              "ada": "ada-1-0",
+              "n": 100,
+              "cost": 0.0,
+              "learn": true,
+              "accuracy": 1.0,
+              "ask_rate": 0.0,
+              "coverage": 1.0,
+              "log_loss": 0.0,
+              "mistakes": {},
+              "calibrate": true,
+              "candidate": {
+                "name": "active",
+                "settings": {}
+              },
+              "cost_mean": 0.0,
+              "top_accuracy": 1.0,
+              "accuracy_answered": 1.0,
+              "calibration_error": 0.0
+            },
+            "output": "default",
+            "trained": 1110,
+            "version": 1,
+            "held_out": 100,
+            "candidates": [
+              {
+                "ada": "ada-1-0",
+                "n": 100,
+                "cost": 0.0,
+                "learn": true,
+                "change": {
+                  "accuracy": 0.0,
+                  "ask_rate": 0.0,
+                  "log_loss": 0.0,
+                  "cost_mean": 0.0,
+                  "top_accuracy": 0.0,
+                  "calibration_error": 0.0
+                },
+                "accuracy": 1.0,
+                "ask_rate": 0.0,
+                "coverage": 1.0,
+                "log_loss": 0.0,
+                "mistakes": {},
+                "calibrate": true,
+                "candidate": {
+                  "name": "no word evidence",
+                  "settings": {
+                    "word_evidence": 0
+                  }
+                },
+                "cost_mean": 0.0,
+                "top_accuracy": 1.0,
+                "accuracy_answered": 1.0,
+                "calibration_error": 0.0
+              },
+              {
+                "ada": "ada-1-0",
+                "n": 100,
+                "cost": 0.0,
+                "learn": true,
+                "change": {
+                  "accuracy": 0.0,
+                  "ask_rate": 0.0,
+                  "log_loss": 0.0,
+                  "cost_mean": 0.0,
+                  "top_accuracy": 0.0,
+                  "calibration_error": 0.0
+                },
+                "accuracy": 1.0,
+                "ask_rate": 0.0,
+                "coverage": 1.0,
+                "log_loss": 0.0,
+                "mistakes": {},
+                "calibrate": true,
+                "candidate": {
+                  "settings": {
+                    "k": 5
+                  }
+                },
+                "cost_mean": 0.0,
+                "top_accuracy": 1.0,
+                "accuracy_answered": 1.0,
+                "calibration_error": 0.0
+              }
+            ]
+          },
+          "error": null,
+          "created_at": "2026-10-22 04:42:16.791325+00:00",
+          "started_at": "2026-10-22 04:42:23.451317+00:00",
+          "finished_at": "2026-10-22 04:42:23.452920+00:00",
+          "made_by": "830f6127-f0e3-4ced-8105-ad2037ba26af"
+        }
+      }
+    },
+    {
+      "name": "a settings change, live at once",
+      "schema": null,
+      "request": {
+        "method": "PATCH",
+        "path": "/v1/models/tickets/settings",
+        "body": {
+          "changes": {
+            "word_evidence": 0
+          },
+          "note": "fewer asks on the last 100",
+          "backtest": "27744c18-ea1c-4a91-a43e-a7b0a512bbd4"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "version": 2,
+          "active": true,
+          "job": null
+        }
+      }
+    },
+    {
+      "name": "an export, done, with its download link",
+      "schema": "job",
+      "request": {
+        "method": "GET",
+        "path": "/v1/jobs/9fe10349-18f0-46ab-a4ce-6cd5e86cc278",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "id": "9fe10349-18f0-46ab-a4ce-6cd5e86cc278",
+          "model": "tickets",
+          "kind": "export",
+          "state": "done",
+          "percent": 100.0,
+          "args": {
+            "format": "jsonl"
+          },
+          "result": {
+            "bytes": 31768,
+            "format": "jsonl",
+            "version": 3,
+            "filename": "tickets.v3.zip",
+            "precedents": 1210
+          },
+          "error": null,
+          "created_at": "2026-10-22 04:42:29.141975+00:00",
+          "started_at": "2026-10-22 04:42:29.168619+00:00",
+          "finished_at": "2026-10-22 04:42:29.170941+00:00",
+          "made_by": "830f6127-f0e3-4ced-8105-ad2037ba26af",
+          "download": {
+            "url": "https://ada.glyphh.ai/v1/downloads/eyJvIjoiNGM5Zi5leGFtcGxlIn0.c2lnbmVk",
+            "expires_at": 1792647749
+          }
+        }
+      }
+    },
+    {
+      "name": "the org's usage",
+      "schema": "usage",
+      "request": {
+        "method": "GET",
+        "path": "/v1/usage",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "plan": "Free",
+          "month": "2026-10",
+          "resets_at": "2026-11-01",
+          "models": 3,
+          "precedents": {
+            "used": 980,
+            "max": 1000
+          },
+          "requests": {
+            "used": 7,
+            "max": 5000,
+            "over": 0,
+            "overage": false
+          },
+          "requests_per_second": 5,
+          "ada": {
+            "latest_stable": "ada-1-0",
+            "contract": 5,
+            "versions": [
+              {
+                "name": "ada-1-1-beta",
+                "kernel": "3.13.0",
+                "status": "beta",
+                "beta": true,
+                "open": true,
+                "released": "2026-10-23",
+                "deprecated": null,
+                "ends": null,
+                "changes_answers": true,
+                "aliases": [],
+                "summary": "Learned pairs of roles stay out of a vote when the query's pair is one the model never learned.",
+                "notes": "A beta: chosen only by name, never the default. Kernel 3.13.0.",
+                "models": 0
+              },
+              {
+                "name": "ada-1-0",
+                "kernel": "3.12.2",
+                "status": "stable",
+                "beta": false,
+                "open": true,
+                "released": "2026-10-22",
+                "deprecated": null,
+                "ends": null,
+                "changes_answers": true,
+                "aliases": [],
+                "summary": "Ada Cloud's first version.",
+                "notes": "Kernel 3.12.2.",
+                "models": 3
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a query through POST /v1/runs, as SDK 3.0 calls it",
+      "schema": "result",
+      "data_schema": "answer",
+      "request": {
+        "method": "POST",
+        "path": "/v1/runs",
+        "body": {
+          "model": "tickets",
+          "function": "query",
+          "inputs": {
+            "data": {
+              "t": {
+                "s": {
+                  "plan": "free",
+                  "channel": "chat",
+                  "age": 21,
+                  "text": "refund late",
+                  "owner": "o1"
+                }
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "run_id": "8bd3791f0564",
+          "model": "tickets",
+          "version": 3,
+          "function": "query",
+          "status": "done",
+          "data": {
+            "sufficient": true,
+            "confidence": 1.0,
+            "support": 1.0,
+            "count": 15,
+            "top": "keep",
+            "outcomes": {
+              "keep": 1.0
+            },
+            "receipts": [
+              {
+                "id": "baff85d87312",
+                "sim": 1.0,
+                "outcome": "keep",
+                "hash": "d3b0a55e8ed3268d",
+                "author": "830f6127-f0e3-4ced-8105-ad2037ba26af"
+              },
+              {
+                "id": "6ca58952bcb8",
+                "sim": 1.0,
+                "outcome": "keep",
+                "hash": "6d4f58931d302436",
+                "author": "830f6127-f0e3-4ced-8105-ad2037ba26af"
+              }
+            ]
+          },
+          "step": null,
+          "prompt": null,
+          "seconds": 0.1236
+        }
+      }
+    },
+    {
+      "name": "the Ada versions",
+      "schema": "ada_versions",
+      "request": {
+        "method": "GET",
+        "path": "/v1/ada",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "glyphh-contract": "5"
+        },
+        "body": {
+          "latest_stable": "ada-1-0",
+          "contract": 5,
+          "versions": [
+            {
+              "name": "ada-1-1-beta",
+              "kernel": "3.13.0",
+              "status": "beta",
+              "beta": true,
+              "open": true,
+              "released": "2026-10-23",
+              "deprecated": null,
+              "ends": null,
+              "changes_answers": true,
+              "aliases": [],
+              "summary": "Learned pairs of roles stay out of a vote when the query's pair is one the model never learned.",
+              "notes": "When a model learns that two roles tell more together than apart (a pair, such as how long a loan runs and how much is saved), it weighs each combination of their values it has learned from. Until now, a query bringing a combination the model had never learned from still gave that pair its full weight, and since the combination matched nothing stored, the pair pulled the vote toward no one in particular.\n\nIn ada-1-1-beta such a pair weighs nothing for that query, so the two roles' own weights decide, as they would in a model that had learned no pair. Nothing stored changes, so moving to it and back is safe.\n\n**Who it changes:** only models that learned pairs (`interactions`, on by default), and only queries whose pair of values is new to the model. On German Credit it is within noise of ada-1-0 (deciding with costs: 70.5% right at a cost of 99, against 70.0% at 100). Backtest your own model against it before you upgrade.\n\n- A beta: chosen only by name, never the default.\n- Kernel 3.13.0.",
+              "models": 1
+            },
+            {
+              "name": "ada-1-0",
+              "kernel": "3.12.2",
+              "status": "stable",
+              "beta": false,
+              "open": true,
+              "released": "2026-10-22",
+              "deprecated": null,
+              "ends": null,
+              "changes_answers": true,
+              "aliases": [],
+              "summary": "Ada Cloud's first version.",
+              "notes": "The version Ada Cloud launched with: typed answers with calibrated probabilities, the expected cost of each choice, asking a person when the spec prices it or the confidence is under its bar, and the precedents behind every answer. Models learn their roles', values', words' and pairs' weights from their own precedents, and big models are read through a shortlist and re-ranked exactly.\n\n- Kernel 3.12.2.",
+              "models": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the org's models, each with its Ada",
+      "schema": "models",
+      "request": {
+        "method": "GET",
+        "path": "/v1/models",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "glyphh-contract": "5"
+        },
+        "body": {
+          "models": [
+            {
+              "name": "routing",
+              "id": "a1400fbd-6139-4b28-bd61-0541d8ddc904",
+              "version": 1,
+              "precedents": 60,
+              "created_at": "2026-10-22 04:42:44.094847+00:00",
+              "ada": "ada-1-0"
+            },
+            {
+              "name": "tickets",
+              "id": "4c9f51d2-7b1e-4f0a-9a43-1d2e3f4a5b6c",
+              "version": 4,
+              "precedents": 1210,
+              "created_at": "2026-10-22 04:18:43.000000+00:00",
+              "ada": "ada-1-1-beta"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a model and its Ada",
+      "schema": "model",
+      "request": {
+        "method": "GET",
+        "path": "/v1/models/tickets",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "glyphh-contract": "5",
+          "glyphh-ada": "ada-1-1-beta"
+        },
+        "body": {
+          "name": "tickets",
+          "id": "4c9f51d2-7b1e-4f0a-9a43-1d2e3f4a5b6c",
+          "version": 4,
+          "precedents": 1210,
+          "created_at": "2026-10-22 04:18:43.000000+00:00",
+          "spec": {
+            "name": "tickets",
+            "seed": 5,
+            "dimension": 2048,
+            "layers": [
+              {
+                "name": "t",
+                "segments": [
+                  {
+                    "name": "s",
+                    "roles": [
+                      {
+                        "name": "plan"
+                      },
+                      {
+                        "name": "channel"
+                      },
+                      {
+                        "name": "text",
+                        "text_encoding": "bag_of_words"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "output": {
+              "costs": {
+                "refund": {
+                  "keep": 3
+                },
+                "keep": {
+                  "refund": 1
+                }
+              },
+              "ask_below": 0.6
+            }
+          },
+          "ada": "ada-1-1-beta",
+          "ada_status": "beta",
+          "ada_notice": null
+        }
+      }
+    },
+    {
+      "name": "a model on a deprecated Ada",
+      "schema": "model",
+      "request": {
+        "method": "GET",
+        "path": "/v1/models/claims",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "glyphh-contract": "5",
+          "glyphh-ada": "ada-1-0",
+          "glyphh-ada-notice": "deprecated: claims runs ada-1-0, deprecated: it answers until 2027-04-21, then moves to the latest stable. Backtest and upgrade to ada-1-1 before then."
+        },
+        "body": {
+          "name": "claims",
+          "id": "0b6e2f7a-93c4-4d1e-8f25-6a7b8c9d0e1f",
+          "version": 2,
+          "precedents": 4810,
+          "created_at": "2026-10-20 11:02:13.000000+00:00",
+          "spec": {
+            "name": "claims",
+            "seed": 5,
+            "dimension": 2048,
+            "layers": [
+              {
+                "name": "t",
+                "segments": [
+                  {
+                    "name": "s",
+                    "roles": [
+                      {
+                        "name": "plan"
+                      },
+                      {
+                        "name": "channel"
+                      },
+                      {
+                        "name": "text",
+                        "text_encoding": "bag_of_words"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "output": {
+              "costs": {
+                "refund": {
+                  "keep": 3
+                },
+                "keep": {
+                  "refund": 1
+                }
+              },
+              "ask_below": 0.6
+            }
+          },
+          "ada": "ada-1-0",
+          "ada_status": "deprecated",
+          "ada_notice": {
+            "kind": "deprecated",
+            "message": "claims runs ada-1-0, deprecated: it answers until 2027-04-21, then moves to the latest stable. Backtest and upgrade to ada-1-1 before then.",
+            "to": "ada-1-1",
+            "ends": "2027-04-21"
+          }
+        }
+      }
+    },
+    {
+      "name": "a model's versions, each with its Ada",
+      "schema": "versions",
+      "request": {
+        "method": "GET",
+        "path": "/v1/models/tickets/versions",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "glyphh-contract": "5",
+          "glyphh-ada": "ada-1-1-beta"
+        },
+        "body": {
+          "versions": [
+            {
+              "version": 3,
+              "note": "every word as it is",
+              "made_by": "830f6127-f0e3-4ced-8105-ad2037ba26af",
+              "made_at": "2026-10-22 04:42:31.000000+00:00",
+              "active": false,
+              "backtest": null,
+              "ready": true,
+              "gone": false,
+              "retired_at": "2026-10-23 09:12:09.880412+00:00",
+              "reencoded": true,
+              "new_store": true,
+              "changes": [
+                {
+                  "path": "settings.word_weights",
+                  "from": true,
+                  "to": false,
+                  "restates": true
+                }
+              ],
+              "precedents_at": 1210,
+              "learned": null,
+              "scores": null,
+              "store": {
+                "status": "kept",
+                "drop_after": "2026-10-30 09:12:09.880412+00:00"
+              },
+              "ada": "ada-1-0",
+              "kernel": "3.12.2"
+            },
+            {
+              "version": 4,
+              "note": "ada-1-1-beta: 2 fewer wrong on the last 200",
+              "made_by": "830f6127-f0e3-4ced-8105-ad2037ba26af",
+              "made_at": "2026-10-23 09:12:01.204331+00:00",
+              "active": true,
+              "backtest": "6a1d0f4e-2c3b-4a59-8e7d-9f0a1b2c3d4e",
+              "ready": true,
+              "gone": false,
+              "retired_at": null,
+              "reencoded": true,
+              "new_store": true,
+              "changes": [],
+              "precedents_at": 1210,
+              "learned": null,
+              "scores": null,
+              "store": {
+                "status": "active",
+                "drop_after": null
+              },
+              "ada": "ada-1-1-beta",
+              "kernel": "3.13.0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a model made on a beta Ada",
+      "schema": "model",
+      "request": {
+        "method": "POST",
+        "path": "/v1/models",
+        "body": {
+          "name": "tickets-beta",
+          "spec": {
+            "name": "tickets-beta",
+            "seed": 5,
+            "dimension": 2048,
+            "layers": [
+              {
+                "name": "t",
+                "segments": [
+                  {
+                    "name": "s",
+                    "roles": [
+                      {
+                        "name": "plan"
+                      },
+                      {
+                        "name": "channel"
+                      },
+                      {
+                        "name": "text",
+                        "text_encoding": "bag_of_words"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "output": {
+              "costs": {
+                "refund": {
+                  "keep": 3
+                },
+                "keep": {
+                  "refund": 1
+                }
+              },
+              "ask_below": 0.6
+            }
+          },
+          "ada": "ada-1-1-beta"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "glyphh-contract": "5"
+        },
+        "body": {
+          "name": "tickets-beta",
+          "id": "9d8c7b6a-5f4e-4d3c-b2a1-0f9e8d7c6b5a",
+          "version": 1,
+          "precedents": 0,
+          "created_at": "2026-10-23 09:30:00.000000+00:00",
+          "spec": {
+            "name": "tickets-beta",
+            "seed": 5,
+            "dimension": 2048,
+            "layers": [
+              {
+                "name": "t",
+                "segments": [
+                  {
+                    "name": "s",
+                    "roles": [
+                      {
+                        "name": "plan"
+                      },
+                      {
+                        "name": "channel"
+                      },
+                      {
+                        "name": "text",
+                        "text_encoding": "bag_of_words"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "output": {
+              "costs": {
+                "refund": {
+                  "keep": 3
+                },
+                "keep": {
+                  "refund": 1
+                }
+              },
+              "ask_below": 0.6
+            }
+          },
+          "ada": "ada-1-1-beta",
+          "ada_status": "beta",
+          "ada_notice": null
+        }
+      }
+    },
+    {
+      "name": "a backtest against another Ada, done",
+      "schema": "job",
+      "result_schema": "backtest",
+      "request": {
+        "method": "GET",
+        "path": "/v1/jobs/6a1d0f4e-2c3b-4a59-8e7d-9f0a1b2c3d4e",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "glyphh-contract": "5"
+        },
+        "body": {
+          "id": "6a1d0f4e-2c3b-4a59-8e7d-9f0a1b2c3d4e",
+          "model": "tickets",
+          "kind": "backtest",
+          "state": "done",
+          "percent": 100.0,
+          "args": {
+            "holdout": {
+              "seed": 0,
+              "newest": 200
+            },
+            "clearance": 1.0,
+            "candidates": [
+              {
+                "ada": "ada-1-1-beta"
+              }
+            ]
+          },
+          "result": {
+            "ada": "ada-1-0",
+            "active": {
+              "ada": "ada-1-0",
+              "n": 200,
+              "cost": 64.0,
+              "learn": true,
+              "accuracy": 0.86,
+              "ask_rate": 0.08,
+              "coverage": 0.92,
+              "log_loss": 0.351,
+              "mistakes": {
+                "keep": 4
+              },
+              "calibrate": true,
+              "candidate": {
+                "name": "active",
+                "settings": {}
+              },
+              "cost_mean": 0.32,
+              "top_accuracy": 0.86,
+              "accuracy_answered": 0.88,
+              "calibration_error": 0.031
+            },
+            "output": "default",
+            "trained": 1010,
+            "version": 3,
+            "held_out": 200,
+            "candidates": [
+              {
+                "ada": "ada-1-1-beta",
+                "n": 200,
+                "cost": 58.0,
+                "learn": true,
+                "accuracy": 0.87,
+                "ask_rate": 0.07,
+                "coverage": 0.93,
+                "log_loss": 0.342,
+                "mistakes": {
+                  "keep": 4
+                },
+                "calibrate": true,
+                "candidate": {
+                  "ada": "ada-1-1-beta"
+                },
+                "cost_mean": 0.29,
+                "top_accuracy": 0.87,
+                "accuracy_answered": 0.89,
+                "calibration_error": 0.031,
+                "change": {
+                  "accuracy": 0.01,
+                  "ask_rate": -0.01,
+                  "log_loss": -0.009,
+                  "cost_mean": -0.03,
+                  "top_accuracy": 0.01,
+                  "calibration_error": 0.0
+                }
+              }
+            ]
+          },
+          "error": null,
+          "created_at": "2026-10-23 09:12:01.204331+00:00",
+          "started_at": "2026-10-23 09:12:02.551020+00:00",
+          "finished_at": "2026-10-23 09:12:09.880412+00:00",
+          "made_by": "830f6127-f0e3-4ced-8105-ad2037ba26af"
+        }
+      }
+    },
+    {
+      "name": "an upgrade to another Ada",
+      "schema": "upgrade",
+      "request": {
+        "method": "POST",
+        "path": "/v1/models/tickets/upgrade",
+        "body": {
+          "ada": "ada-1-1-beta",
+          "note": "ada-1-1-beta: 2 fewer wrong on the last 200",
+          "backtest": "6a1d0f4e-2c3b-4a59-8e7d-9f0a1b2c3d4e"
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "glyphh-contract": "5",
+          "glyphh-ada": "ada-1-0"
+        },
+        "body": {
+          "version": 4,
+          "active": false,
+          "job": {
+            "id": "e2f3a4b5-c6d7-4e8f-9a0b-1c2d3e4f5a6b",
+            "model": "tickets",
+            "kind": "reencode",
+            "state": "queued",
+            "percent": 0.0,
+            "args": {
+              "version": 4
+            },
+            "result": null,
+            "error": null,
+            "created_at": "2026-10-23 09:12:01.204331+00:00",
+            "started_at": null,
+            "finished_at": null,
+            "made_by": "830f6127-f0e3-4ced-8105-ad2037ba26af"
+          },
+          "ada": "ada-1-1-beta",
+          "from": "ada-1-0"
+        }
+      }
+    },
+    {
+      "name": "a decision just after its model was moved off a retired Ada",
+      "schema": "decision",
+      "request": {
+        "method": "POST",
+        "path": "/v1/decide",
+        "body": {
+          "model": "claims",
+          "data": {
+            "t": {
+              "s": {
+                "plan": "pro",
+                "channel": "mail",
+                "text": "card lost"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "glyphh-contract": "5",
+          "glyphh-ada": "ada-1-1",
+          "glyphh-ada-notice": "moved: ada-1-0 was retired on 2027-04-21: claims was moved to ada-1-1 (version 3). Its version 2 is kept and cannot be made live again."
+        },
+        "body": {
+          "outcome": "keep",
+          "expected_cost": 0.12,
+          "probabilities": {
+            "keep": 0.88,
+            "refund": 0.12
+          },
+          "ask": false,
+          "receipts": [
+            {
+              "id": "5e1a9c2b7d40",
+              "sim": 0.9312,
+              "outcome": "keep",
+              "hash": "c4d1e7a9b2f30658",
+              "author": "830f6127-f0e3-4ced-8105-ad2037ba26af"
+            }
+          ],
+          "model": "claims",
+          "version": 3,
+          "ada": "ada-1-1"
+        }
+      }
+    },
+    {
+      "name": "a wrong key",
+      "schema": "error",
+      "request": {
+        "method": "POST",
+        "path": "/v1/decide",
+        "body": {
+          "model": "tickets",
+          "data": {
+            "t": {
+              "s": {
+                "plan": "pro",
+                "channel": "chat",
+                "age": 7,
+                "text": "card lost",
+                "owner": "o1"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 401,
+        "body": {
+          "error": {
+            "code": "E_AUTH",
+            "message": "That key is not a live Glyphh API key or sign-in.",
+            "trace_id": "6e2957751697440490357959349a1e7b"
+          }
+        }
+      }
+    },
+    {
+      "name": "a model that is not there",
+      "schema": "error",
+      "request": {
+        "method": "GET",
+        "path": "/v1/models/nope",
+        "body": null
+      },
+      "response": {
+        "status": 404,
+        "body": {
+          "error": {
+            "code": "E_MODEL_MISSING",
+            "message": "No model named nope in this org.",
+            "trace_id": "a2ce37721cad49d4a680653c458ce0f2",
+            "model": "nope"
+          }
+        }
+      }
+    },
+    {
+      "name": "a beam through a model the key does not own",
+      "schema": "error",
+      "request": {
+        "method": "POST",
+        "path": "/v1/beam",
+        "body": {
+          "start": "card lost",
+          "hops": [
+            {
+              "model": "tickets",
+              "role": "t.s.text"
+            },
+            {
+              "model": "nope",
+              "role": "t.w.text"
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 404,
+        "body": {
+          "error": {
+            "code": "E_MODEL_MISSING",
+            "message": "No model named nope in this org (hop 2).",
+            "trace_id": "5c1e0b6d2f8a4e0c9d3b7a1f6e2c4d80",
+            "model": "nope",
+            "hop": 2
+          }
+        }
+      }
+    },
+    {
+      "name": "a spec that reads a role another way",
+      "schema": "error",
+      "request": {
+        "method": "PUT",
+        "path": "/v1/models/tickets/spec",
+        "body": {
+          "spec": {
+            "name": "tickets",
+            "seed": 5,
+            "dimension": 2048,
+            "layers": [
+              {
+                "name": "t",
+                "segments": [
+                  {
+                    "name": "s",
+                    "roles": [
+                      {
+                        "name": "plan"
+                      },
+                      {
+                        "name": "channel"
+                      },
+                      {
+                        "name": "age",
+                        "text_encoding": "bag_of_words"
+                      },
+                      {
+                        "name": "text",
+                        "text_encoding": "bag_of_words"
+                      },
+                      {
+                        "name": "owner",
+                        "security_weight": 0.9
+                      },
+                      {
+                        "name": "id",
+                        "key_part": true,
+                        "similarity_weight": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "output": {
+              "costs": {
+                "refund": {
+                  "keep": 3
+                },
+                "keep": {
+                  "refund": 1
+                }
+              },
+              "ask_below": 0.6
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 422,
+        "body": {
+          "error": {
+            "code": "E_SPEC_READING",
+            "message": "These roles would read their values differently (numeric_config, text_encoding, key_part), which the stored cases cannot be read again by: make a new model and import the cases into it.",
+            "trace_id": "1f4d6b89c7ab4594932b5e94f517cf18",
+            "roles": [
+              "t.s.age"
+            ],
+            "at": "spec"
+          }
+        }
+      }
+    },
+    {
+      "name": "past the plan's calls a second",
+      "schema": "error",
+      "request": {
+        "method": "POST",
+        "path": "/v1/decide",
+        "body": {
+          "model": "tickets",
+          "data": {
+            "t": {
+              "s": {
+                "plan": "pro",
+                "channel": "chat",
+                "age": 7,
+                "text": "card lost",
+                "owner": "o1"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "retry-after": "1"
+        },
+        "body": {
+          "error": {
+            "code": "E_RATE",
+            "message": "Your plan allows 5 Ada calls a second: try again in 1 second.",
+            "trace_id": "8e04e1268ab24a0cb43afa78f9d39e44",
+            "retry_after": 1,
+            "reason": "rate",
+            "max": 5
+          }
+        }
+      }
+    },
+    {
+      "name": "past the plan's month of requests",
+      "schema": "error",
+      "request": {
+        "method": "POST",
+        "path": "/v1/decide",
+        "body": {
+          "model": "tickets",
+          "data": {
+            "t": {
+              "s": {
+                "plan": "pro",
+                "channel": "chat",
+                "age": 7,
+                "text": "card lost",
+                "owner": "o1"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 403,
+        "body": {
+          "error": {
+            "code": "E_LIMIT",
+            "message": "Your Free plan's 5,000 Ada reads this month are used: they start again on 2026-11-01. Upgrade to Basic (the connector's upgrade tool, or Billing on the platform) to read on now.",
+            "trace_id": "c67f348ec81043bbabb69e8fc1bf7b95",
+            "reason": "requests",
+            "used": 5000,
+            "max": 5000,
+            "plan": "Free",
+            "upgrade": "Basic",
+            "resets_at": "2026-11-01"
+          }
+        }
+      }
+    },
+    {
+      "name": "cases past the plan's precedents",
+      "schema": "error",
+      "request": {
+        "method": "POST",
+        "path": "/v1/models/tickets/record_many",
+        "body": {
+          "cases": []
+        }
+      },
+      "response": {
+        "status": 403,
+        "body": {
+          "error": {
+            "code": "E_LIMIT",
+            "message": "These cases add 10 precedents to the 995 the org holds: its plan allows 1,000.",
+            "trace_id": "9e1d2c3b4a5f6e7d",
+            "reason": "precedents",
+            "used": 995,
+            "max": 1000,
+            "adding": 10
+          }
+        }
+      }
+    },
+    {
+      "name": "a big model asked with few of its roles",
+      "schema": "error",
+      "request": {
+        "method": "POST",
+        "path": "/v1/decide",
+        "body": {
+          "model": "tickets",
+          "data": {
+            "t": {
+              "s": {
+                "plan": "free"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 422,
+        "body": {
+          "error": {
+            "code": "E_FEW_ROLES",
+            "message": "This model holds over 100,000 precedents, and a query giving 1 of its 4 voting roles is answered badly from a shortlist: give at least half of them.",
+            "trace_id": "1a2b3c4d5e6f7081",
+            "given": [
+              "t.s.plan"
+            ],
+            "roles": [
+              "t.s.plan",
+              "t.s.age",
+              "t.s.text",
+              "t.s.owner"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "another import open on the model",
+      "schema": "error",
+      "request": {
+        "method": "POST",
+        "path": "/v1/models/routing/imports",
+        "body": {
+          "format": "csv",
+          "partial": false,
+          "learn": true
+        }
+      },
+      "response": {
+        "status": 409,
+        "body": {
+          "error": {
+            "code": "E_BUSY",
+            "message": "This model has a import job open (9bfaff33-5de1-4b5e-aca9-e32ed246e014): wait for it to end.",
+            "trace_id": "ddd1392c438741f9836518a2c9c2a1d5",
+            "job": "9bfaff33-5de1-4b5e-aca9-e32ed246e014",
+            "kind": "import"
+          }
+        }
+      }
+    },
+    {
+      "name": "an Ada that does not exist",
+      "schema": "error",
+      "request": {
+        "method": "POST",
+        "path": "/v1/models/tickets/upgrade",
+        "body": {
+          "ada": "ada-9-9"
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "glyphh-contract": "5"
+        },
+        "body": {
+          "error": {
+            "code": "E_ADA_UNKNOWN",
+            "message": "There is no Ada version ada-9-9: the latest stable is ada-1-0.",
+            "trace_id": "5f0d6c1e2b7a4e3c9d1f8a6b4c2e0d17",
+            "ada": "ada-9-9",
+            "latest": "ada-1-0"
+          }
+        }
+      }
+    },
+    {
+      "name": "a retired Ada",
+      "schema": "error",
+      "request": {
+        "method": "POST",
+        "path": "/v1/models/tickets/upgrade",
+        "body": {
+          "ada": "ada-0-9"
+        }
+      },
+      "response": {
+        "status": 410,
+        "headers": {
+          "glyphh-contract": "5"
+        },
+        "body": {
+          "error": {
+            "code": "E_ADA_RETIRED",
+            "message": "ada-0-9 is retired: choose the latest stable, ada-1-0.",
+            "trace_id": "5f0d6c1e2b7a4e3c9d1f8a6b4c2e0d17",
+            "ada": "ada-0-9",
+            "latest": "ada-1-0"
+          }
+        }
+      }
+    },
+    {
+      "name": "a deprecated Ada as an upgrade's target",
+      "schema": "error",
+      "request": {
+        "method": "POST",
+        "path": "/v1/models/routing/upgrade",
+        "body": {
+          "ada": "ada-1-0"
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "glyphh-contract": "5"
+        },
+        "body": {
+          "error": {
+            "code": "E_ADA_DEPRECATED",
+            "message": "ada-1-0 is deprecated (it ends 2027-04-21): a new model or an upgrade takes the latest stable, ada-1-1.",
+            "trace_id": "5f0d6c1e2b7a4e3c9d1f8a6b4c2e0d17",
+            "ada": "ada-1-0",
+            "latest": "ada-1-1"
+          }
+        }
+      }
+    },
+    {
+      "name": "a beta closed to new models",
+      "schema": "error",
+      "request": {
+        "method": "POST",
+        "path": "/v1/models",
+        "body": {
+          "name": "tickets-beta",
+          "spec": {
+            "name": "tickets-beta",
+            "seed": 5,
+            "dimension": 2048,
+            "layers": [
+              {
+                "name": "t",
+                "segments": [
+                  {
+                    "name": "s",
+                    "roles": [
+                      {
+                        "name": "plan"
+                      },
+                      {
+                        "name": "channel"
+                      },
+                      {
+                        "name": "text",
+                        "text_encoding": "bag_of_words"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "output": {
+              "costs": {
+                "refund": {
+                  "keep": 3
+                },
+                "keep": {
+                  "refund": 1
+                }
+              },
+              "ask_below": 0.6
+            }
+          },
+          "ada": "ada-1-1-beta"
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "glyphh-contract": "5"
+        },
+        "body": {
+          "error": {
+            "code": "E_ADA_BETA",
+            "message": "ada-1-1-beta is closed to new models; its models run on. Choose the latest stable, ada-1-0.",
+            "trace_id": "5f0d6c1e2b7a4e3c9d1f8a6b4c2e0d17",
+            "ada": "ada-1-1-beta",
+            "latest": "ada-1-0"
+          }
+        }
+      }
+    },
+    {
+      "name": "an Ada this deploy does not have",
+      "schema": "error",
+      "request": {
+        "method": "POST",
+        "path": "/v1/decide",
+        "body": {
+          "model": "claims",
+          "data": {
+            "t": {
+              "s": {
+                "plan": "pro"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "glyphh-contract": "5"
+        },
+        "body": {
+          "error": {
+            "code": "E_ADA_UNAVAILABLE",
+            "message": "claims runs ada-0-9, which this deploy does not have: tell support, quoting the trace id.",
+            "trace_id": "5f0d6c1e2b7a4e3c9d1f8a6b4c2e0d17",
+            "ada": "ada-0-9",
+            "latest": "ada-1-0"
+          }
+        }
+      }
+    },
+    {
+      "name": "an upgrade to the Ada the model runs",
+      "schema": "error",
+      "request": {
+        "method": "POST",
+        "path": "/v1/models/tickets/upgrade",
+        "body": {
+          "ada": "ada-1-1-beta"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "glyphh-contract": "5"
+        },
+        "body": {
+          "error": {
+            "code": "E_NO_CHANGE",
+            "message": "This model runs on ada-1-1-beta already.",
+            "trace_id": "525c12d84d054cea8229421cbc708f8b",
+            "ada": "ada-1-1-beta",
+            "latest": "ada-1-0"
+          }
+        }
+      }
+    }
+  ]
+}

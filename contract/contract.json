@@ -1,0 +1,395 @@
+{
+  "contract": 5,
+  "headers": {
+    "Glyphh-Contract": "On every answer of the Ada host: the contract it speaks (5). A client that speaks an older one fails, asking to be upgraded, rather than read shapes it does not know",
+    "Glyphh-Ada": "On every answer about one model (its info, versions, decide and every read): the Ada version its active version runs, e.g. ada-1-0. On a beam (POST /v1/beam, a chain of models), the last hop's model's",
+    "Glyphh-Ada-Notice": "When the model runs a deprecated Ada version, or was just moved off a retired one: `<kind>: <message>`, kind deprecated or moved. The SDKs warn with it"
+  },
+  "ada_versions": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "AdaVersions",
+    "description": "GET /v1/ada: every Ada version the cloud lists, newest first, with the latest stable (the default for a new model, an upgrade and a backtest's target) and the contract the server speaks. A customer sees names (ada-<major>-<minor>, -beta for a beta); the kernel's semver only in a release's details. status: stable or beta, then deprecated (still answering, until ends), then retired (its models moved to the latest stable). A beta is never the default and is chosen only by name; open false closes it to new models. changes_answers: against the version before it. models: how many of the org's models run it",
+    "type": "object",
+    "required": ["latest_stable", "contract", "versions"],
+    "properties": {
+      "latest_stable": { "$ref": "#/$defs/name" },
+      "contract": { "type": "integer", "minimum": 1 },
+      "versions": { "type": "array", "items": { "$ref": "#/$defs/version" } }
+    },
+    "$defs": {
+      "name": { "type": "string", "pattern": "^ada-[0-9]+-[0-9]+(-beta)?$" },
+      "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+      "version": {
+        "type": "object",
+        "required": ["name", "kernel", "status", "beta", "open", "released", "deprecated", "ends", "changes_answers", "aliases", "summary", "notes", "models"],
+        "properties": {
+          "name": { "$ref": "#/$defs/name" },
+          "kernel": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+          "status": { "enum": ["stable", "beta", "deprecated", "retired"] },
+          "beta": { "type": "boolean" },
+          "open": { "type": "boolean" },
+          "released": { "$ref": "#/$defs/date" },
+          "deprecated": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/date" }] },
+          "ends": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/date" }] },
+          "changes_answers": { "type": "boolean" },
+          "aliases": { "type": "array", "items": { "type": "string" } },
+          "summary": { "type": "string" },
+          "notes": { "type": "string" },
+          "models": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  },
+  "model": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Model",
+    "description": "GET /v1/models/{name} (and what POST /v1/models {name, spec, ada?} answers, the model made, version 1 on the Ada asked for, else the latest stable): the model, its active version and spec, how many precedents it holds, and the Ada version that version runs. ada_status is that version's status; ada_notice what to tell the person: upgrade (a newer stable exists: to), beta (a beta is open to try: to, the quiet one), deprecated (its version ends: to, ends), moved (it was moved off a retired one: to), retired; null when there is nothing to say (a model on the beta itself says so by ada_status)",
+    "type": "object",
+    "required": ["name", "version", "precedents", "ada", "ada_status", "ada_notice"],
+    "properties": {
+      "name": { "type": "string" },
+      "id": { "type": "string" },
+      "version": { "type": "integer", "minimum": 1 },
+      "precedents": { "type": "integer", "minimum": 0 },
+      "created_at": { "type": "string" },
+      "spec": { "type": "object" },
+      "ada": { "type": "string" },
+      "ada_status": { "enum": ["stable", "beta", "deprecated", "retired"] },
+      "ada_notice": {
+        "oneOf": [
+          { "type": "null" },
+          {
+            "type": "object",
+            "required": ["kind", "message"],
+            "properties": {
+              "kind": { "enum": ["upgrade", "beta", "deprecated", "moved", "retired"] },
+              "message": { "type": "string" },
+              "to": { "type": "string" },
+              "ends": { "type": "string" }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "models": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Models",
+    "description": "GET /v1/models: the org's models, each with its active version, its precedents and the Ada version it runs",
+    "type": "object",
+    "required": ["models"],
+    "properties": {
+      "models": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["name", "version", "precedents", "ada"],
+          "properties": {
+            "name": { "type": "string" },
+            "version": { "type": "integer", "minimum": 1 },
+            "precedents": { "type": "integer", "minimum": 0 },
+            "ada": { "type": "string" }
+          }
+        }
+      }
+    }
+  },
+  "versions": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Versions",
+    "description": "GET /v1/models/{name}/versions: every version, oldest first: who made it, when and why, which is active, and the Ada version it was made and learned with (ada, the name chosen; kernel, the exact release). A new version from a spec or settings change keeps its model's Ada; only an upgrade changes it. Rollback to a version on another Ada (POST .../versions/{n}/activate) answers on that version's Ada",
+    "type": "object",
+    "required": ["versions"],
+    "properties": {
+      "versions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["version", "active", "ada", "kernel"],
+          "properties": {
+            "version": { "type": "integer", "minimum": 1 },
+            "active": { "type": "boolean" },
+            "note": { "type": ["string", "null"] },
+            "made_by": { "type": ["string", "null"] },
+            "ada": { "type": "string" },
+            "kernel": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" }
+          }
+        }
+      }
+    }
+  },
+  "upgrade": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Upgrade",
+    "description": "POST /v1/models/{name}/upgrade {ada?, note?, backtest?} (no ada: the latest stable; any supported version, an older one too, a downgrade): a new version of the active spec on that Ada, always re-encoded by a job on its kernel while the old version serves; when the job is done the new version is active. from: the Ada it ran. The same Ada: 409 E_NO_CHANGE. Rollback: POST .../versions/{n}/activate",
+    "type": "object",
+    "required": ["version", "active", "job", "ada", "from"],
+    "properties": {
+      "version": { "type": "integer", "minimum": 2 },
+      "active": { "const": false },
+      "job": { "type": "object", "required": ["id", "kind", "state"], "properties": { "kind": { "const": "reencode" } } },
+      "ada": { "type": "string" },
+      "from": { "type": "string" }
+    }
+  },
+  "backtest": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Backtest",
+    "description": "A done backtest job's result (POST /v1/models/{name}/backtest {candidates?, holdout?, output?, clearance?, ada?}): the active version and each candidate scored on the same held-out precedents, each learned on the rest by its own Ada's kernel. A candidate may name an Ada ({\"ada\": \"ada-1-1-beta\"} alone, the active spec on that Ada, or with settings, spec_version or spec); a body's ada is shorthand for that candidate. ada on the active run and on each candidate says which scored it; change is each candidate against the active",
+    "type": "object",
+    "required": ["active", "candidates", "held_out"],
+    "properties": {
+      "ada": { "type": "string" },
+      "active": { "$ref": "#/$defs/run" },
+      "candidates": { "type": "array", "items": { "$ref": "#/$defs/run" } },
+      "held_out": { "type": "integer", "minimum": 0 },
+      "trained": { "type": "integer", "minimum": 0 },
+      "version": { "type": "integer", "minimum": 1 },
+      "output": { "type": "string" }
+    },
+    "$defs": {
+      "run": {
+        "type": "object",
+        "required": ["ada", "accuracy", "cost", "ask_rate", "log_loss"],
+        "properties": {
+          "ada": { "type": "string" },
+          "accuracy": { "type": "number" },
+          "cost": { "type": "number" },
+          "ask_rate": { "type": "number" },
+          "log_loss": { "type": "number" },
+          "change": { "type": "object" },
+          "candidate": { "type": "object" }
+        }
+      }
+    }
+  },
+  "decision": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Decision",
+    "description": "What POST /v1/decide answers: the outcome of least expected cost under the spec's costs, the calibrated probabilities, whether a person should decide instead (ask: the outcome is then the best guess), the precedents it stands on, and the model, active version and Ada version that answered. include: [\"facts\"] adds the nearest fact tree; outputs: [...] answers {outputs: {name: decided}, model, version, ada} instead",
+    "type": "object",
+    "required": ["model", "version", "ada"],
+    "properties": {
+      "model": { "type": "string" },
+      "version": { "type": "integer", "minimum": 1 },
+      "ada": { "type": "string" }
+    },
+    "oneOf": [
+      { "$ref": "#/$defs/decided" },
+      {
+        "type": "object",
+        "required": ["outputs"],
+        "properties": { "outputs": { "type": "object", "additionalProperties": { "$ref": "#/$defs/decided" } } }
+      }
+    ],
+    "$defs": {
+      "decided": {
+        "type": "object",
+        "required": ["outcome", "expected_cost", "probabilities", "ask", "receipts"],
+        "properties": {
+          "outcome": { "type": ["string", "null"] },
+          "expected_cost": { "type": ["number", "null"], "minimum": 0 },
+          "probabilities": { "type": "object", "additionalProperties": { "type": "number", "minimum": 0, "maximum": 1 } },
+          "ask": { "type": "boolean" },
+          "receipts": { "type": "array", "items": { "$ref": "#/$defs/receipt" } },
+          "facts": { "type": "array" }
+        }
+      },
+      "receipt": {
+        "type": "object",
+        "required": ["id", "sim", "outcome", "hash", "author"],
+        "properties": {
+          "id": { "type": "string" },
+          "sim": { "type": "number" },
+          "outcome": { "type": ["string", "null"] },
+          "hash": { "type": "string" },
+          "author": { "type": ["string", "null"] }
+        }
+      }
+    }
+  },
+  "beam": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Beam",
+    "description": "What POST /v1/beam {start, hops: [{model, role, fixed?, output?}], width?, values?, miss?, clearance?} answers: a chain of models, one model's outcome the next model's question. The beam starts with start holding mass 1; each hop asks its model about every value the beam holds (the value placed in the hop's role, layer.segment.role, the fixed roles beside it) and passes each value's mass on by the model's calibrated probabilities, summing where paths meet. With values and miss (0..1, default 0), a model that does not know passes miss of the hop's mass evenly over values, all of it when it has nothing to say; without values such a path ends and its mass is lost. After every hop but the last only the width (default 10) heaviest values are kept. outcome is the heaviest end and p its share of the mass that arrived (null and 0.0 when none); ends is every end's share; paths has each end's likeliest single path, best first, its steps starting at start and trail_p that path's own share; lost is the mass that arrived nowhere; hops names each model and the version that answered. A read: one read per hop against the plan's month",
+    "type": "object",
+    "required": ["outcome", "p", "ends", "paths", "lost", "hops", "ada"],
+    "properties": {
+      "outcome": { "type": ["string", "null"] },
+      "p": { "type": "number", "minimum": 0, "maximum": 1 },
+      "ends": { "type": "object", "additionalProperties": { "type": "number", "minimum": 0, "maximum": 1 } },
+      "paths": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["value", "p", "trail_p", "steps"],
+          "properties": {
+            "value": { "type": "string" },
+            "p": { "type": "number", "minimum": 0, "maximum": 1 },
+            "trail_p": { "type": "number", "minimum": 0, "maximum": 1 },
+            "steps": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+          }
+        }
+      },
+      "lost": { "type": "number", "minimum": 0, "maximum": 1 },
+      "hops": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "required": ["model", "version"],
+          "properties": {
+            "model": { "type": "string" },
+            "version": { "type": "integer", "minimum": 1 }
+          }
+        }
+      },
+      "ada": { "type": "string", "description": "The Ada version of the last hop's model, as the Glyphh-Ada header carries it" }
+    }
+  },
+  "job": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Job",
+    "description": "Work too long for a request, from GET /v1/jobs/{id} and every call that starts one (learn, calibrate, imports, export, backtest; a spec or settings change, or an activation, that re-encodes answers one as its job): its state and percent, then its result or error. A done export carries download {url, expires_at}; an import waiting for its file, upload {url, expires_at}: one-hour signed links, each its own credential. POST /v1/jobs/{id}/cancel answers the job too: one not started ends at once, a running one at its next step, failed with E_CANCELLED (its message saying what of its work stays); an ended one is refused, 409 E_JOB_ENDED. A running job whose worker is gone ends failed E_JOB_STALLED, one that stopped its worker three times E_JOB_LOST",
+    "type": "object",
+    "required": ["id", "model", "kind", "state", "percent", "args", "result", "error", "created_at", "started_at", "finished_at", "made_by"],
+    "properties": {
+      "id": { "type": "string" },
+      "model": { "type": "string" },
+      "kind": { "enum": ["learn", "calibrate", "import", "export", "reencode", "backtest"] },
+      "state": { "enum": ["awaiting", "queued", "running", "done", "failed"] },
+      "percent": { "type": "number", "minimum": 0, "maximum": 100 },
+      "args": { "type": "object" },
+      "result": {},
+      "error": {
+        "oneOf": [
+          { "type": "null" },
+          { "type": "object", "required": ["code", "message"], "properties": { "code": { "type": "string" }, "message": { "type": "string" } } }
+        ]
+      },
+      "created_at": { "type": "string" },
+      "started_at": { "type": ["string", "null"] },
+      "finished_at": { "type": ["string", "null"] },
+      "made_by": { "type": ["string", "null"] },
+      "stage": { "type": ["string", "null"], "description": "What a running job is doing now, with its counts (\"restating 41,000 of 52,000 precedents\"); `cancelling` once asked to stop. Null when not running" },
+      "download": { "$ref": "#/$defs/link" },
+      "upload": { "$ref": "#/$defs/link" }
+    },
+    "$defs": {
+      "link": {
+        "type": "object",
+        "required": ["url", "expires_at"],
+        "properties": { "url": { "type": "string" }, "expires_at": { "type": "integer" } }
+      }
+    }
+  },
+  "usage": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Usage",
+    "description": "GET /v1/usage (the same object is `cloud` on the account API's /v1/me and /v1/billing): the org's plan, the calendar month counted (UTC) and the day it starts again, its live models, the precedents they hold against the plan's, its requests this month against the plan's (reads: decide, query, probabilities, facts; a decide of several outputs once per output; `over`: past the month, metered on Basic, Pro and Team; `overage` false: refused past it, E_LIMIT requests), and the plan's calls a second. A null max is by contract: no cap",
+    "type": "object",
+    "required": ["plan", "month", "resets_at", "models", "precedents", "requests", "requests_per_second"],
+    "properties": {
+      "plan": { "type": "string" },
+      "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
+      "resets_at": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+      "models": { "type": "integer", "minimum": 0 },
+      "precedents": { "$ref": "#/$defs/used" },
+      "requests": {
+        "allOf": [
+          { "$ref": "#/$defs/used" },
+          {
+            "type": "object",
+            "required": ["over", "overage"],
+            "properties": { "over": { "type": "integer", "minimum": 0 }, "overage": { "type": "boolean" } }
+          }
+        ]
+      },
+      "requests_per_second": { "type": ["integer", "null"], "minimum": 1 },
+      "ada": {
+        "description": "Contract 5: the org's Ada versions, as GET /v1/ada answers them (latest_stable, contract, versions with the org's models on each)",
+        "type": "object",
+        "required": ["latest_stable", "contract", "versions"]
+      }
+    },
+    "$defs": {
+      "used": {
+        "type": "object",
+        "required": ["used", "max"],
+        "properties": { "used": { "type": "integer", "minimum": 0 }, "max": { "type": ["integer", "null"], "minimum": 0 } }
+      }
+    }
+  },
+  "answer": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Answer",
+    "description": "What an Ada model's query answers: POST /v1/models/{name}/query, and data of a done Result of query",
+    "type": "object",
+    "required": ["sufficient", "confidence", "support", "count", "top", "outcomes", "receipts"],
+    "properties": {
+      "sufficient": { "type": "boolean" },
+      "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+      "support": { "type": "number", "minimum": 0, "maximum": 1 },
+      "count": { "type": "integer", "minimum": 0 },
+      "top": { "type": ["string", "null"] },
+      "outcomes": { "type": "object", "additionalProperties": { "type": "number" } },
+      "receipts": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["id", "sim", "outcome", "hash", "author"],
+          "properties": {
+            "id": { "type": "string" },
+            "sim": { "type": "number" },
+            "outcome": { "type": ["string", "null"] },
+            "hash": { "type": "string" },
+            "author": { "type": ["string", "null"] }
+          }
+        }
+      }
+    }
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Result",
+    "description": "SDK 3.0's call shape: what POST /v1/runs {model, function, inputs, clearance?} answers. Ada Cloud answers record, query, facts, probabilities, decide, learn and settings at once, done, the function's answer as data",
+    "type": "object",
+    "required": ["run_id", "model", "version", "function", "status", "data", "step", "prompt", "seconds"],
+    "properties": {
+      "run_id": { "type": "string" },
+      "model": { "type": "string" },
+      "version": { "type": "integer", "minimum": 1 },
+      "function": { "type": "string" },
+      "status": { "enum": ["done", "needs_input", "needs_approval", "failed", "expired", "cancelled"] },
+      "data": {},
+      "step": { "type": ["string", "null"] },
+      "prompt": { "type": ["string", "null"] },
+      "seconds": { "type": "number", "minimum": 0 }
+    }
+  },
+  "error": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Error",
+    "description": "Every refusal: a stable code to branch on, a message for people, the trace id to quote to support, and the refusal's own detail beside them (E_LIMIT precedents: reason, used, max, adding; E_LIMIT requests, 403, the month's reads used on a plan that is not metered: reason, used, max, plan, upgrade (the self-serve plan that reads more, null: talk to sales), resets_at (YYYY-MM-DD); E_RATE, 429, past the plan's calls a second: reason, max, retry_after, and the Retry-After header; E_SPEC: path; E_SPEC_LIMIT: limit, max; E_SPEC_READING: roles; E_BUSY: job, kind; E_INVALID: problems or reason; the Ada version refusals, E_ADA_UNKNOWN 422, E_ADA_RETIRED 410, E_ADA_DEPRECATED 422 (chosen for a new model or as an upgrade target), E_ADA_BETA 422 (a beta closed to new models), E_ADA_UNAVAILABLE 503 (a kernel this deploy does not have, not retried): ada, the name asked for, and latest, the latest stable, named as the fix; E_NO_CHANGE 409 from an upgrade to the Ada the model runs). A 429 or 503 may carry Retry-After",
+    "type": "object",
+    "required": ["error"],
+    "properties": {
+      "error": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": { "type": "string", "pattern": "^E_[A-Z_]+$" },
+          "message": { "type": "string" },
+          "trace_id": { "type": "string" }
+        }
+      }
+    }
+  },
+  "codes": [
+    "E_AUTH", "E_INVALID", "E_TOO_LARGE", "E_LIMIT", "E_RATE", "E_MODEL_MISSING", "E_JOB_MISSING", "E_PRECEDENT_MISSING",
+    "E_VERSION_MISSING", "E_SPEC", "E_SPEC_LIMIT", "E_SPEC_READING", "E_FEW_ROLES", "E_MAPPING", "E_IMPORT", "E_BACKTEST",
+    "E_BUSY", "E_NOT_READY", "E_NO_CHANGE", "E_IDEMPOTENCY", "E_CONFLICT", "E_VERSION_GONE", "E_EXPIRED", "E_TIMEOUT",
+    "E_UNAVAILABLE", "E_ADA_UNKNOWN", "E_ADA_RETIRED", "E_ADA_DEPRECATED", "E_ADA_BETA", "E_ADA_UNAVAILABLE",
+    "E_JOB_ENDED", "E_CANCELLED", "E_JOB_STALLED", "E_JOB_LOST"
+  ]
+}

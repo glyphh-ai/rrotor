@@ -3,16 +3,16 @@
 [Docs](../README.md) › Building with it
 
 A rrotor keeps Ada models ([Ada models](../concepts/ada.md)) and answers the Ada API's routes. The SDKs and the
-`glyphh` command that speak that API live in a separate public repository,
-[glyphh-ai/glyphh](https://github.com/glyphh-ai/glyphh):
+`glyphh` command that speak that API live in this repository, beside the runtime (they were in glyphh-ai/glyphh up
+to 7.0.0). Only the engine is elsewhere:
 
 | What | Where | Install |
 |---|---|---|
-| Python SDK and the `glyphh` command | [`sdk/python`](https://github.com/glyphh-ai/glyphh/tree/main/sdk/python) | `pip install glyphh` (5.0.0) |
-| TypeScript and JavaScript SDK | [`sdk/typescript`](https://github.com/glyphh-ai/glyphh/tree/main/sdk/typescript) | `npm install @glyphh-ai/glyphh` (5.0.0) |
-| The contract both are tested against (contract 5) | [`contract`](https://github.com/glyphh-ai/glyphh/tree/main/contract) | |
-| The Claude Code plugin (the Ada skill, the command's skill) | [`plugins/glyphh`](https://github.com/glyphh-ai/glyphh/tree/main/plugins/glyphh) | |
-| The engine, `glyphh_kernel` and `glyphh_spec` | [`kernel`](https://github.com/glyphh-ai/glyphh/tree/main/kernel) | pinned by commit in this repo's `pyproject.toml` |
+| Python SDK and the `glyphh` command | [`sdk/python`](../../sdk/python) | `pip install glyphh` (7.0.1 here; [changelog](../../sdk/CHANGELOG.md)) |
+| TypeScript and JavaScript SDK | [`sdk/typescript`](../../sdk/typescript) | `npm install @glyphh-ai/glyphh` (the same version) |
+| The contract both are tested against (contract 5) | [`contract`](../../contract) | |
+| The Claude Code plugin (the rrotor skills, the Ada skill, the command's skill) | [`plugins/rrotor`](../../plugins/rrotor) | `/plugin marketplace add glyphh-ai/rrotor`, then `/plugin install rrotor@rrotor` |
+| The engine, `glyphh_kernel` and `glyphh_spec` | [`kernel`](https://github.com/glyphh-ai/glyphh/tree/main/kernel) in glyphh-ai/glyphh | pinned by commit in this repo's `pyproject.toml` |
 
 Those SDKs have no address built in. You point them at your rrotor.
 

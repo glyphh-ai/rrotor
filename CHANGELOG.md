@@ -10,6 +10,19 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+### Added
+
+- The Claude Code plugin, the SDKs and the contract moved here from glyphh-ai/glyphh; nothing in `rrotor` or
+  `rrotord` changed. `plugins/rrotor` is the plugin that was `glyphh` there (6.0.0, renamed `rrotor`, its command
+  `/rrotor`; [its changelog](plugins/rrotor/CHANGELOG.md)), with `plugins/resume-screener` and a marketplace at
+  `.claude-plugin/marketplace.json`: `/plugin marketplace add glyphh-ai/rrotor`, then `/plugin install rrotor@rrotor`.
+  `sdk/python` and `sdk/typescript` are `glyphh` on PyPI and `@glyphh-ai/glyphh` on npm, at 7.0.1
+  ([their changelog](sdk/CHANGELOG.md)), tested against `contract/`. Three workflows came with them: `plugins.yml`,
+  `sdks.yml`, and `publish.yml` (a tag `sdk-v<version>`; the trusted publishers on PyPI and npm must be re-registered
+  to this repository before the first publish from here). `ci.yml` and its lint, type and coverage gates are as they
+  were, over `src`, `tests`, `examples` and `programs`. The docs that pointed at glyphh-ai/glyphh for these now point
+  here; the kernel stays there, pinned by commit.
+
 ## [1.7.2] - 2026-12-06
 
 ### Fixed

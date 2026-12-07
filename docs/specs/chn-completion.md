@@ -327,7 +327,7 @@ Nous's loop is one program declaring `recurs`.
 - **MCP `logs_tail`** gives the last N lines, or the lines since a cursor, with the same filters.
 - **`rrotord logs [-f] [--program --run --level --origin]`** reads them from the rrotor at `RROTOR_URL` with
   `RROTOR_KEY`, or locally.
-- **The SDK** (glyphh-ai/glyphh): `glyphh rrotor logs -f`, Python `Rrotor(...).logs(follow=True)`, and a
+- **The SDK** (`sdk/`): `glyphh rrotor logs -f`, Python `Rrotor(...).logs(follow=True)`, and a
   TypeScript async iterator.
 
 *Why runtime:* the logs are the daemon's own.

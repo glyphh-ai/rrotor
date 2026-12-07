@@ -1,0 +1,22 @@
+{
+  "name": "rrotor",
+  "description": "rrotor for Claude: the rrotor plugin",
+  "owner": {
+    "name": "Glyphh AI",
+    "url": "https://glyphh.ai"
+  },
+  "plugins": [
+    {
+      "name": "rrotor",
+      "source": "./plugins/rrotor",
+      "description": "Claude Code with a rrotor you host yourself: rrotor (open source, one container you run) installed, connected and updated from Claude, programs and CLIs written for it, pipelines into its graph, what Claude made published to it as an app, its Ada models built, tuned and asked, the glyphh command, and the file ledger. No Glyphh account or service: it works with the rrotor whose address you set.",
+      "version": "6.0.0"
+    },
+    {
+      "name": "resume-screener",
+      "source": "./plugins/resume-screener",
+      "description": "Screens a job application with your own Ada models: first whether it comes from a real person (the email's timestamps, the files themselves, the application against the others seen, Greenhouse signals), then how well it fits the role.",
+      "version": "0.1.0"
+    }
+  ]
+}

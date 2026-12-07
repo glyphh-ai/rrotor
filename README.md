@@ -348,8 +348,8 @@ ada_record       {model: "tickets", cases: [{data: {...}, outcome: "refund"}, ..
 ada_decide       {model: "tickets", data: {...}}
 ```
 
-**From your own code**, with the `glyphh` SDK from [glyphh-ai/glyphh](https://github.com/glyphh-ai/glyphh)
-pointed at the rrotor. The key is `glyphh_ak_` followed by the rrotor's token (or a runtime key):
+**From your own code**, with the `glyphh` SDK from this repository ([`sdk/python`](sdk/python),
+[`sdk/typescript`](sdk/typescript)) pointed at the rrotor. The key is `glyphh_ak_` followed by the rrotor's token (or a runtime key):
 
 ```sh
 pip install glyphh                      # or: npm install @glyphh-ai/glyphh
@@ -488,3 +488,6 @@ see [SECURITY.md](SECURITY.md). Questions: support@glyphh.ai.
 
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Copyright 2026 Chris Timmerman / Glyphh AI LLC. More
 about it: https://glyphh.ai/projects/rrotor
+
+Two folders carry their own `LICENSE` file: [`sdk/`](sdk) and [`contract/`](contract) are MIT. The Claude Code plugin
+in [`plugins/rrotor`](plugins/rrotor) is Apache-2.0 like the rest.

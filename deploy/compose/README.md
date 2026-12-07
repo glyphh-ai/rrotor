@@ -1,6 +1,6 @@
 # rrotor with Docker Compose
 
-> The public copy customers use lives in [glyphh-ai/glyphh/deploy](https://github.com/glyphh-ai/glyphh/tree/main/deploy) (compose, helm, terraform): every change to `deploy/` here must be made there too, kept in step.
+> These files are the copy customers use: `deploy/` (compose, helm, terraform) in [glyphh-ai/rrotor](https://github.com/glyphh-ai/rrotor/tree/main/deploy). There is no second copy to keep in step.
 
 One machine: rrotor, and Caddy in front of it for HTTPS. The full guide is `docs/self-hosting/compose.md`.
 

@@ -95,7 +95,7 @@ export's when its link's hour has passed.
 
 Nothing answers 501: `E_ADA_NOT_HERE` is gone.
 
-**The API** is the contract's (`glyphh-ai/glyphh`, `contract/contract.json`, contract 5), path for path and shape
+**The API** is the contract's (this repo's [`contract/contract.json`](../../contract/contract.json), contract 5), path for path and shape
 for shape ([the API](../reference/rest-api.md)), behind rrotor's own gate, and the published `glyphh` SDK (5.0.0) works against a rrotor
 with `GLYPHH_ADA_URL` its address. Tests drive the real SDK and the real `glyphh` command against the real app on a
 loopback port (`tests/daemon/api/test_ada_sdk.py`), and `evals/` does the same against a running rrotor.

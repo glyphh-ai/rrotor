@@ -56,7 +56,27 @@ uv run python -m pytest -q -p no:cacheprovider
 
 ## Licence
 
-By contributing you agree that your contribution is licensed under the Apache License 2.0, as the rest of the
-repository is ([LICENSE](LICENSE)).
+By contributing you agree that your contribution is licensed under the licence of the part you change. That is the
+Apache License 2.0 ([LICENSE](LICENSE)) for everything except two folders that carry their own `LICENSE` file:
+`sdk/` and `contract/` are MIT ([sdk/python/LICENSE](sdk/python/LICENSE), [contract/LICENSE](contract/LICENSE)).
+
+## The plugin, the SDKs and the contract
+
+`plugins/` (the Claude Code plugins and the marketplace in `.claude-plugin/`), `sdk/` (the `glyphh` packages on PyPI
+and npm) and `contract/` (what both SDKs are tested against) have their own checks, outside the gates above:
+
+```sh
+CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 claude plugin validate --strict plugins/rrotor
+CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 claude plugin test plugins/rrotor
+sh plugins/rrotor/tests/no-services.sh
+(cd sdk/python && python -m pip install '.[dev]' && python -m pytest -q)
+(cd sdk/typescript && npm ci && npm test)
+```
+
+CI runs them in `plugins.yml` and `sdks.yml`. Both SDKs carry one version, a change to either goes in
+[`sdk/CHANGELOG.md`](sdk/CHANGELOG.md), and a change to the plugin in
+[`plugins/rrotor/CHANGELOG.md`](plugins/rrotor/CHANGELOG.md) with its version raised in `plugin.json` and the
+marketplace. The pinned rrotor release is one value in two files (`skills/rrotor/scripts/rrotor.sh` and
+`hooks/rrotor/rrotor.ts`). Only maintainers publish the SDKs (a tag `sdk-v<version>`).
 
 Questions: support@glyphh.ai.
