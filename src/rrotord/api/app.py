@@ -14,7 +14,7 @@ from rrotord import apps, federation
 from rrotord.access import Access
 from rrotord.api import forward, ops
 from rrotord.api.cors import cors
-from rrotord.api.errors import AUDIT, Handler, errors
+from rrotord.api.errors import AUDIT, FLOODS, Floods, Handler, errors
 from rrotord.api.gate import gate
 from rrotord.api.once import once
 from rrotord.api.routes import BODY_MAX, Services, setup
@@ -136,6 +136,7 @@ def make(services: Services) -> web.Application:
         client_max_size=BODY_MAX,
     )
     app.on_response_prepare.append(prepare)  # an app's page reads what is answered under its pass
+    app[FLOODS] = Floods()
     if services.audit is not None:
         app[AUDIT] = services.audit
     setup(app, services)

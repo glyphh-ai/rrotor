@@ -10,6 +10,20 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+## [1.7.2] - 2026-12-06
+
+### Fixed
+
+- A flood of one refusal no longer takes a small rrotor's CPU. A page left open after its pass ran out (one loaded
+  before 1.5.0, which never reopens itself) asked for the same refused call 30 to 240 times a second, a hundred at
+  once, and each refusal went through the whole gate. Once one address has been refused 30 times at one path within
+  a minute, each further request there waits 20 seconds and is answered that same refusal from memory, the gate
+  never asked: a caller that waits for its answer slows to a trickle, and one that does not costs next to nothing.
+  Said once, as a log line and an audit event `access.flood`; the refusals held are still counted in the next
+  `access.denied` kept. Once a minute one of its requests is asked of the gate all the same: let in, the flood is
+  over at once, so what was refused and is then granted is seen within a minute. Anything else from that address is
+  served as ever, and a minute's quiet ends it too.
+
 ## [1.7.1] - 2026-12-06
 
 ### Fixed
