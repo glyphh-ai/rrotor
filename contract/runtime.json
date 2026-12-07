@@ -26,7 +26,8 @@
     "GET /v1/dead?program=": "dead",
     "POST /v1/dead/{id}/replay": "dead_event",
     "GET /v1/visibility": "visibility",
-    "PUT /v1/visibility {visibility}": "visibility"
+    "PUT /v1/visibility {visibility}": "visibility",
+    "GET /v1/logs?program=&run=&level=&origin=&stream=&since=&limit=": "logs"
   },
   "run": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -339,6 +340,17 @@
     "required": ["dead"],
     "properties": { "dead": { "type": "array", "items": { "type": "object", "required": ["id", "event", "program", "function", "state"] } } }
   },
+  "logs": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Logs",
+    "description": "GET /v1/logs (rrotor 1.7.0): the admin's tail of a rrotor node's log lines (streams daemon, run, audit), the newest limit (100; 1000 at most) that match, oldest first, each with its cursor seq; next is the cursor to ask since with for the lines after them. A line is its stream's own: a daemon line has at, level, logger, message; a run's line at and what the run logged; an audit event id, at, kind, actor; one written while a run is handled carries run_id, program and initiator {type, id}, whose id the origin filter reads. level is at least that level (debug, info, warning, error, critical; a run's and an audit's lines count as info). With follow=1 rrotor answers server-sent events instead, which the SDKs do not use (glyphh-ai/rrotor, docs/operations/observability.md, the tail). Not the admin: E_ADMIN; no lines kept: E_LOGS_OFF (503); an ask it does not take: E_LOGS (400)",
+    "type": "object",
+    "required": ["lines", "next"],
+    "properties": {
+      "lines": { "type": "array", "items": { "type": "object", "required": ["seq", "stream"], "properties": { "seq": { "type": "integer" }, "stream": { "enum": ["daemon", "run", "audit"] } } } },
+      "next": { "type": "integer" }
+    }
+  },
   "visibility": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Visibility",
@@ -441,6 +453,8 @@
     "E_EVENT_MISSING",
     "E_EVENT_STATE",
     "E_LINK_OFFLINE",
-    "E_NOT_SELF_HOSTED"
+    "E_NOT_SELF_HOSTED",
+    "E_LOGS",
+    "E_LOGS_OFF"
   ]
 }

@@ -204,7 +204,7 @@ d = rt.ada.decide("tickets", {"ticket": {"what": {"plan": "pro", "text": "charge
 
 | | |
 |---|---|
-| `Runtime` | `programs()`, `program(name)`, `deploy(path, commit=)` / `deploy(repo=, commit=, token=)` / `deploy(bundle=, commit=)`; `call(program, function, inputs, version=, clearance=)`, `resume(run_id, answer)`, `approve(run_id, approved=True)`, `cancel(run_id)`, `run(run_id)`, `log(run_id)`, `wait(run, timeout=1200, poll=2)` (`RrotorError` `E_TIMEOUT` past the timeout, the run going on), `approvals()`; `secrets(program)`, `set_secret`, `delete_secret`; `schedules()`, `pause_schedule`, `resume_schedule`; `clis()`, `run_cli(cli, args, stdin=, files=)`; `connections(program=)`, `test_connection(program, connection)`; `hook(program, function, event_id, data=)`, `dead(program=)`, `replay(event)`; `health()`; `ada`: the `Ada` client for the models it keeps |
+| `Runtime` | `programs()`, `program(name)`, `deploy(path, commit=)` / `deploy(repo=, commit=, token=)` / `deploy(bundle=, commit=)`; `call(program, function, inputs, version=, clearance=)`, `resume(run_id, answer)`, `approve(run_id, approved=True)`, `cancel(run_id)`, `run(run_id)`, `log(run_id)`, `wait(run, timeout=1200, poll=2)` (`RrotorError` `E_TIMEOUT` past the timeout, the run going on), `approvals()`; `secrets(program)`, `set_secret`, `delete_secret`; `schedules()`, `pause_schedule`, `resume_schedule`; `clis()`, `run_cli(cli, args, stdin=, files=)`; `connections(program=)`, `test_connection(program, connection)`; `hook(program, function, event_id, data=)`, `dead(program=)`, `replay(event)`; `logs(follow=, program=, run=, level=, origin=, stream=, since=, limit=, poll=)`; `health()`; `ada`: the `Ada` client for the models it keeps; `Rrotor` is `Runtime` |
 | `Run` | `run_id`, `program`, `version`, `function`, `status`, `data`, `step`, `prompt`, `seconds`; `done`, `waiting`, `needs_approval`, `needs_input`, `failed`, `ended`; a CLI command's `exit_code`, `stdout`, `stderr`, `files` |
 | `Program`, `ProgramVersion`, `RunInfo`, `Approval`, `Secret` (`name`, `declared`, `set`: never a value), `Schedule`, `Cli`, `Connection`, `DeadEvent` | The API's answers, typed (`body` keeps each one's JSON) |
 | `RrotorError` | An `AdaError` too; typed by code: `RrotorAuthError`, `RrotorForbiddenError`, `LocalOnlyError`, `ProgramMissingError`, `FunctionMissingError`, `RunMissingError`, `ScheduleMissingError`, `ManifestError`, `DeployError`, `InputsError`, `RunStateError`, `NotProgramError`, `NotCliError`, `CliDeniedError`, `NotHeadError`; `E_UNREACHABLE` when rrotor is not answering. No address: `ConfigError` |
@@ -215,6 +215,35 @@ Reads are sent again while rrotor is unreachable for a moment; a write never is.
 `Runtime.licence()`, `set_licence()`, `visibility()` and `set_visibility()`, with `Licence`, `LicenceError` and
 `NotInPlanError`, are kept so code that uses them still imports. They belonged to services Glyphh no longer runs: a
 rrotor needs no licence and limits nothing, `licence()` reads `state` `none`, and the two setters are refused.
+
+## A rrotor's logs
+
+The admin of a rrotor (its local token, or an admin's key) reads its tail (rrotor 1.7.0 and later): the daemon's
+lines, its runs' log lines and its audit events, each with its cursor `seq`. `logs()` reads the newest once (`limit`,
+100; 1000 at most); `follow=True` goes on with every line after the last until you stop iterating. Narrow by
+`program`, `run`, `level` (at least), `origin` (the id of who started the work) and `stream` (`daemon`, `run`,
+`audit`). A line is a dict, its stream's own: a daemon line has `level` and `message`, an audit event its `kind`, and
+one written while a run is handled its `run_id`, `program` and `initiator`. `Rrotor` is `Runtime` by the product's
+name.
+
+```python
+from glyphh import Rrotor
+
+rt = Rrotor("https://rrotor.example.com", key)        # or Rrotor(): RROTOR_URL and RROTOR_TOKEN
+for line in rt.logs(follow=True, program="sales_sync", level="warning"):
+    print(line["seq"], line["stream"], line.get("message") or line.get("kind") or line.get("event"))
+```
+
+From a shell, one JSON line per log line. The address is `--url`, else `RROTOR_URL` (there is no default); the key is
+`--token`, else `RROTOR_TOKEN`, else `~/.glyphh/rrotor/token`:
+
+```bash
+export RROTOR_URL=https://rrotor.example.com
+glyphh rrotor logs -f --program sales_sync --level warning | jq .
+```
+
+A rrotor that keeps no lines refuses with `E_LOGS_OFF`, at once; an ask the tail does not take (a level or a stream
+it does not know) with `E_LOGS`.
 
 ## License
 

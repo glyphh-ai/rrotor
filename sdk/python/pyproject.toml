@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "glyphh"
-version = "7.0.1"
+version = "7.1.0"
 description = "A client for a rrotor you host yourself (github.com/glyphh-ai/rrotor), and the glyphh command: Ada, typed decisions from your own precedents, on the models your rrotor keeps; and Runtime, its programs and CLIs. The rrotor's address is given, never assumed."
 readme = "README.md"
 license = "MIT"

@@ -137,8 +137,8 @@ const d = await rt.ada.decide("tickets", { ticket: { what: { plan: "pro", text: 
 
 | | |
 |---|---|
-| `Runtime` | `programs()`, `program(name)`, `deploy({ path, commit? } \| { repo, commit, token? } \| { bundle, commit })`; `call(program, fn, inputs, { version, clearance })`, `resume(runId, answer)`, `approve(runId, approved?)`, `cancel(runId)`, `run(runId)`, `log(runId)`, `wait(run, { timeout, poll })` (the run's last `Run` once it ends, default timeout 1200 s; `RrotorError` `E_TIMEOUT` past it, the run going on), `approvals()`; `secrets(program)`, `setSecret`, `deleteSecret`; `schedules()`, `pauseSchedule`, `resumeSchedule`; `clis()`, `runCli(cli, args, { stdin, files })`; `connections(program?)`, `testConnection(program, connection)`; `hook(program, fn, eventId, data?)`, `dead(program?)`, `replay(event)`; `health()`; `ada` |
-| `Run`, `CliOutput`, `RunInfo`, `Program`, `ProgramVersion`, `Approval`, `Secret`, `Schedule`, `Cli`, `Connection`, `ConnectionTest`, `HookQueued`, `DeadEvent` | The API's answers, typed |
+| `Runtime` | `programs()`, `program(name)`, `deploy({ path, commit? } \| { repo, commit, token? } \| { bundle, commit })`; `call(program, fn, inputs, { version, clearance })`, `resume(runId, answer)`, `approve(runId, approved?)`, `cancel(runId)`, `run(runId)`, `log(runId)`, `wait(run, { timeout, poll })` (the run's last `Run` once it ends, default timeout 1200 s; `RrotorError` `E_TIMEOUT` past it, the run going on), `approvals()`; `secrets(program)`, `setSecret`, `deleteSecret`; `schedules()`, `pauseSchedule`, `resumeSchedule`; `clis()`, `runCli(cli, args, { stdin, files })`; `connections(program?)`, `testConnection(program, connection)`; `hook(program, fn, eventId, data?)`, `dead(program?)`, `replay(event)`; `logs({ follow, program, run, level, origin, stream, since, limit, poll })`; `health()`; `ada`; `Rrotor` is `Runtime` |
+| `Run`, `CliOutput`, `RunInfo`, `Program`, `ProgramVersion`, `Approval`, `Secret`, `Schedule`, `Cli`, `Connection`, `ConnectionTest`, `HookQueued`, `DeadEvent`, `LogLine`, `LogsOptions` | The API's answers, typed |
 | `RrotorError` | An `AdaError` too; typed by code: `RrotorAuthError`, `RrotorForbiddenError`, `LocalOnlyError`, `ProgramMissingError`, `FunctionMissingError`, `RunMissingError`, `ScheduleMissingError`, `ManifestError`, `DeployError`, `InputsError`, `RunStateError`, `NotProgramError`, `NotCliError`, `CliDeniedError`, `NotHeadError`; `E_UNREACHABLE` when the rrotor is not answering at its address |
 
 Reads are sent again while the rrotor is unreachable for a moment; a write never is. Its shapes are in
@@ -147,6 +147,27 @@ Reads are sent again while the rrotor is unreachable for a moment; a write never
 `licence()`, `setLicence(key)`, `visibility()` and `setVisibility(value)` are still there and read what a rrotor
 answers on those routes, but they belong to services Glyphh no longer runs: a rrotor needs no licence, limits
 nothing without one, and who reaches it is decided by its own keys. The last three are deprecated.
+
+## A rrotor's logs
+
+The admin of a rrotor (its local token, or an admin's key) reads its tail (rrotor 1.7.0 and later): the daemon's
+lines, its runs' log lines and its audit events, each with its cursor `seq`. `logs()` reads the newest once (`limit`,
+100; 1000 at most); `{ follow: true }` goes on with every line after the last until you `break`. Narrow by `program`,
+`run`, `level` (at least), `origin` (the id of who started the work) and `stream` (`daemon`, `run`, `audit`). A line
+is its stream's own: a daemon line has `level` and `message`, an audit event its `kind`, and one written while a run
+is handled its `run_id`, `program` and `initiator`. `Rrotor` is `Runtime` by the product's name.
+
+```ts
+import { Rrotor } from "@glyphh-ai/glyphh";
+
+const rt = new Rrotor({ url: "https://rrotor.example.com", token: key });   // or new Rrotor(): RROTOR_URL, RROTOR_TOKEN
+for await (const line of rt.logs({ follow: true, level: "warning" })) {
+  console.log(line.seq, line.stream, line.message ?? line.kind ?? line.event);
+}
+```
+
+A rrotor that keeps no lines refuses with `E_LOGS_OFF`, at once; an ask the tail does not take with `E_LOGS`. From a
+shell, the Python package's `glyphh rrotor logs -f` prints the same lines, one JSON line each.
 
 ## From 6.x
 

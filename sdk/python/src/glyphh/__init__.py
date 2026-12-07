@@ -104,6 +104,9 @@ from .runtime import (
     Secret,
 )
 
+#: `Runtime` by the product's name: `glyphh.Rrotor(url, token).logs(follow=True)`.
+Rrotor = Runtime
+
 __all__ = [
     "RUN_TIMEOUT",
     "VISIBILITIES",
@@ -126,6 +129,7 @@ __all__ = [
     "Program",
     "ProgramMissingError",
     "ProgramVersion",
+    "Rrotor",
     "RrotorAuthError",
     "RrotorError",
     "RrotorForbiddenError",
@@ -199,4 +203,4 @@ __all__ = [
     "VersionGoneError",
     "VersionMissingError",
 ]
-__version__ = "7.0.1"
+__version__ = "7.1.0"
