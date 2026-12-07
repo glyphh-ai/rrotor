@@ -57,8 +57,8 @@ decisions, which is a different and smaller store.
 
 ## The ledger, deployed, and the measurement that follows
 
-Built from this page: the file ledger, in the `glyphh` plugin (`glyphh-ai/glyphh`,
-`plugins/glyphh/hooks/ledger.py`), installed on this machine on 2026-10-17. Every change to a file is recorded with
+Built from this page: the file ledger, in the `rrotor` plugin (`plugins/rrotor/hooks/ledger.py` here; the `glyphh`
+plugin in glyphh-ai/glyphh when it was built), installed on this machine on 2026-10-17. Every change to a file is recorded with
 the request it served; when the file is read again the last changes come back as context; every prompt lists the files
 the session changed in its last turns. Local SQLite, nothing sent.
 

@@ -174,7 +174,7 @@ write to the head.
   `/readyz`, no Caddy). `replicas` and `node_count` of 1 are the single box as before.
 - **The seams left for what comes next:** the snapshot is a plain GET on the listener rather than binary frames on
   the WebSocket; a deposed head takes a whole snapshot rather than only the programs it touched; the clients' retry
-  of `E_NO_HEAD` (and never of `E_HEAD_LOST`) is the SDKs' (in `glyphh-ai/glyphh`), not this repo's.
+  of `E_NO_HEAD` (and never of `E_HEAD_LOST`) is the SDKs' (`sdk/`), not the daemon's.
 - **Proven by simulation** (`tests/daemon/cluster/sim.py`): the nodes' Raft over a seeded network in one thread, no
   clock but the scheduler's: messages delayed, reordered, lost and doubled, partitions, crashes and restarts (log,
   term, vote and store kept), writes, members joining and leaving, compaction, and an operator's promotions, forced

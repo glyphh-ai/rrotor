@@ -49,7 +49,7 @@ over REST and MCP. Every access to data passes one access plan. It is a research
 | Page | What |
 |---|---|
 | [Build with MCP](building/with-mcp.md) | How an AI client writes, deploys and calls a program with the rrotor's own tools |
-| [The Ada SDK](building/ada-sdk.md) | The `glyphh` SDKs (Python, TypeScript) and the `glyphh` command from [glyphh-ai/glyphh](https://github.com/glyphh-ai/glyphh), pointed at a rrotor |
+| [The Ada SDK](building/ada-sdk.md) | The `glyphh` SDKs (Python, TypeScript) and the `glyphh` command from this repository's [`sdk/`](../sdk), pointed at a rrotor |
 
 ## Reference
 
