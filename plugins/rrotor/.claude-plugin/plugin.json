@@ -1,0 +1,15 @@
+{
+  "name": "rrotor",
+  "version": "6.0.0",
+  "description": "Claude Code with a rrotor you host yourself: rrotor (open source, one container you run) installed, connected and updated from Claude, programs and CLIs written for it, pipelines into its graph, what Claude made published to it as an app, its Ada models built, tuned and asked, the glyphh command, and the file ledger. No Glyphh account or service: it works with the rrotor whose address you set.",
+  "author": {
+    "name": "Glyphh AI",
+    "url": "https://glyphh.ai"
+  },
+  "homepage": "https://github.com/glyphh-ai/rrotor",
+  "repository": "https://github.com/glyphh-ai/rrotor",
+  "supportUrl": "mailto:support@glyphh.ai",
+  "privacyPolicyUrl": "https://glyphh.ai/privacy",
+  "termsOfServiceUrl": "https://glyphh.ai/terms",
+  "types": "./types/index.d.ts"
+}
