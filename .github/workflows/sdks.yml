@@ -1,7 +1,7 @@
 # The SDKs' checks on every push to main and every pull request that touches them: both packages' tests against
-# contract/, and one version in both. The SDKs are `glyphh` on PyPI (sdk/python) and `@glyphh-ai/glyphh` on npm
-# (sdk/typescript); their tests read contract/*.json from the repository's root. rrotor's own checks are ci.yml's
-# and do not cover sdk/ or contract/.
+# contract/. The SDKs are `rrotor` on PyPI (sdk/python, imported as `rrotor_client`) and the TypeScript client on npm
+# (sdk/typescript, `@glyphh-ai/glyphh` until it moves); each carries its own version. Their tests read
+# contract/*.json from the repository's root. rrotor's own checks are ci.yml's and do not cover sdk/ or contract/.
 name: sdks
 
 on:
@@ -25,15 +25,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: "TypeScript: @glyphh-ai/glyphh"
+      - name: "TypeScript"
         working-directory: sdk/typescript
         run: npm ci && npm test
-      - name: "Python: glyphh"
+      - name: "Python: rrotor"
         working-directory: sdk/python
         run: python -m pip install '.[dev]' && python -m pytest -q
-      - name: The two packages carry one version, and the Python module says it
+      - name: The Python module says the package's version
         run: |
-          ts="$(node -p "require('./sdk/typescript/package.json').version")"
           py="$(python -c "import tomllib; print(tomllib.load(open('sdk/python/pyproject.toml', 'rb'))['project']['version'])")"
-          mod="$(python -c "import glyphh; print(glyphh.__version__)")"
-          [ "$ts" = "$py" ] && [ "$py" = "$mod" ] || { echo "npm $ts, PyPI $py, glyphh.__version__ $mod"; exit 1; }
+          mod="$(python -c "import rrotor_client; print(rrotor_client.__version__)")"
+          [ "$py" = "$mod" ] || { echo "PyPI $py, rrotor_client.__version__ $mod"; exit 1; }

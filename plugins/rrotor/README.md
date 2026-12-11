@@ -1,6 +1,6 @@
 # rrotor
 
-The rrotor plugin for Claude Code, 6.0.0 (release notes: [CHANGELOG.md](CHANGELOG.md)): Claude Code working with a
+The rrotor plugin for Claude Code, 6.0.1 (release notes: [CHANGELOG.md](CHANGELOG.md)): Claude Code working with a
 rrotor you host yourself. Up to 5.0.0 it was the `glyphh` plugin in glyphh-ai/glyphh; it moved here, beside the
 runtime it drives, and its command is now `/rrotor`.
 
@@ -45,7 +45,7 @@ With no address set, `/rrotor` and the script say how to set one and call nothin
 | Pipelines and the graph (a skill, [`skills/rrotor-graph/SKILL.md`](skills/rrotor-graph/SKILL.md)) | Pipelines that write your data into rrotor's graph, and apps and answers that read it |
 | Publish (a skill, [`skills/publish/SKILL.md`](skills/publish/SKILL.md)) | *"Publish this to my rrotor"*: what Claude made (a page, a React page, a document, a diagram, a deck or a design as a PDF or an image, a dashboard) published to your rrotor as an app with rrotor's `app_publish`; where that rrotor reviews such a change, its admin approves it first |
 | Ada (a skill, [`skills/ada/SKILL.md`](skills/ada/SKILL.md), with `references/`) | Claude agrees a case with you, writes its spec, loads your history, backtests, tunes and asks the Ada models your rrotor keeps, through the rrotor's `ada_*` tools; and how your code asks them with the Glyphh SDK pointed at your rrotor |
-| The glyphh command (a skill, [`skills/glyphh-cli/SKILL.md`](skills/glyphh-cli/SKILL.md)) | The same Ada work through the shell: `glyphh` from `pip install glyphh`, at the address you give it (`glyphh login --url <your rrotor's address>`, or `RROTOR_URL`) |
+| The rrotor command (a skill, [`skills/glyphh-cli/SKILL.md`](skills/glyphh-cli/SKILL.md)) | The same Ada work through the shell: `rrotor` from `pip install rrotor`, at the address you give it (`rrotor login --url <your rrotor's address>`, or `RROTOR_URL`) |
 | The file ledger (command hooks, `hooks/ledger.py`) | What Claude last changed in each file and why, handed back when it reads the file again |
 
 The skills and the ledger work without `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS`; only `/rrotor` needs it.

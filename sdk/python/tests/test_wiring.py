@@ -8,9 +8,9 @@ import json
 
 import pytest
 
-import glyphh
-import glyphh.client
-from glyphh import Ada, Decision, ModelMissingError, Result, RrotorError, Run, Runtime
+import rrotor_client
+import rrotor_client.client
+from rrotor_client import Ada, Decision, ModelMissingError, Result, RrotorError, Run, Runtime
 
 RROTOR = "https://rrotor.acme.test"
 OTHER = "https://rrotor.other.test"
@@ -36,8 +36,8 @@ def clock(monkeypatch):
         slept.append(seconds)
         now[0] += seconds
 
-    monkeypatch.setattr(glyphh.client, "_sleep", sleep)
-    monkeypatch.setattr(glyphh.client, "_now", lambda: now[0])
+    monkeypatch.setattr(rrotor_client.client, "_sleep", sleep)
+    monkeypatch.setattr(rrotor_client.client, "_now", lambda: now[0])
     return slept
 
 
@@ -66,7 +66,7 @@ def status_body(status, result):
         "status": status,
         "created_at": "2026-12-03T10:00:00Z",
         "updated_at": "2026-12-03T10:00:05Z",
-        "ended_at": None if status not in glyphh.FINAL else "2026-12-03T10:00:05Z",
+        "ended_at": None if status not in rrotor_client.FINAL else "2026-12-03T10:00:05Z",
         "seconds": 1.5,
         "result": result,
     }

@@ -10,9 +10,9 @@ from pathlib import Path
 import pytest
 from jsonschema import validate
 
-import glyphh
-import glyphh.client
-from glyphh import (
+import rrotor_client
+import rrotor_client.client
+from rrotor_client import (
     Ada,
     AdaError,
     AdaTimeoutError,
@@ -94,8 +94,8 @@ def clock(monkeypatch):
         slept.append(seconds)
         now[0] += seconds
 
-    monkeypatch.setattr(glyphh.client, "_sleep", sleep)
-    monkeypatch.setattr(glyphh.client, "_now", lambda: now[0])
+    monkeypatch.setattr(rrotor_client.client, "_sleep", sleep)
+    monkeypatch.setattr(rrotor_client.client, "_now", lambda: now[0])
     return slept
 
 
@@ -123,7 +123,7 @@ def job(state, kind="learn", percent=None, **more):
 
 
 def test_the_contract_is_5_the_sdks_and_every_fixture_is_its_schemas():
-    assert CONTRACT["contract"] == FIXTURES["contract"] == glyphh.SUPPORTED_CONTRACT == 5
+    assert CONTRACT["contract"] == FIXTURES["contract"] == rrotor_client.SUPPORTED_CONTRACT == 5
     assert {"decision", "beam", "usage", "job", "answer", "result", "error", "ada_versions", "model", "models", "versions", "upgrade", "backtest"} <= set(CONTRACT)
     assert {"Glyphh-Contract", "Glyphh-Ada", "Glyphh-Ada-Notice"} == set(CONTRACT["headers"])
     for c in FIXTURES["cases"]:
@@ -139,9 +139,9 @@ def test_the_contract_is_5_the_sdks_and_every_fixture_is_its_schemas():
             assert header == header.lower(), (c["name"], header)
     # every Ada refusal is typed, and names the latest stable as its fix
     for code in ("E_ADA_UNKNOWN", "E_ADA_RETIRED", "E_ADA_DEPRECATED", "E_ADA_BETA", "E_ADA_UNAVAILABLE"):
-        assert code in CONTRACT["codes"] and issubclass(glyphh.errors.TYPED[code], glyphh.AdaVersionError)
+        assert code in CONTRACT["codes"] and issubclass(rrotor_client.errors.TYPED[code], rrotor_client.AdaVersionError)
     current = next(c for c in FIXTURES["cases"] if c["name"] == "the Ada versions")["response"]["body"]
-    assert set(glyphh.SUPPORTED_ADA) == {v["name"] for v in current["versions"]} and current["latest_stable"] == "ada-1-0"
+    assert set(rrotor_client.SUPPORTED_ADA) == {v["name"] for v in current["versions"]} and current["latest_stable"] == "ada-1-0"
 
 
 # models
@@ -211,7 +211,7 @@ def test_a_beam_chains_models_and_is_a_read():
     with pytest.raises(ModelMissingError) as caught:
         client.beam("card lost", refused["request"]["body"]["hops"])
     assert (caught.value.code, caught.value.status) == ("E_MODEL_MISSING", 404)
-    assert "beam" in glyphh.client.READS
+    assert "beam" in rrotor_client.client.READS
 
 
 def test_typed_outputs_read_in_their_own_terms():
@@ -468,7 +468,7 @@ def test_too_many_requests_waits_as_retry_after_says_then_raises(clock):
     client, fake = ada(rate, answered("a decision"))
     assert client.decide("tickets", {}).outcome and clock == [3.0]
     client, fake = ada(*[rate] * 5, retry_deadline=7)
-    with pytest.raises(glyphh.RateError) as caught:
+    with pytest.raises(rrotor_client.RateError) as caught:
         client.model("tickets").record({"a": 1})
     assert caught.value.retry_after == 3.0 and len(fake.calls) == 3
 
@@ -508,7 +508,7 @@ def test_3_0s_calls_name_their_functions_and_a_long_learn_is_waited_for(clock):
 @pytest.fixture
 def nothing_given(monkeypatch, tmp_path):
     """No address and no key: none in the environment, none kept on this machine."""
-    for name in (*glyphh.client.URL_ENV, "GLYPHH_API_KEY", "GLYPHH_RUNTIME_KEY"):
+    for name in (*rrotor_client.client.URL_ENV, "GLYPHH_API_KEY", "GLYPHH_RUNTIME_KEY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     return tmp_path
@@ -520,14 +520,14 @@ def test_no_address_is_refused_when_the_client_is_made_never_defaulted(nothing_g
             made()
         said = caught.value.message
         assert caught.value.code == "E_CONFIG" and isinstance(caught.value, AdaError) and "no default" in said
-        for how in ("Ada(url=...)", "RROTOR_URL", "GLYPHH_ADA_URL", "GLYPHH_RUNTIME_URL", "glyphh login --url"):
+        for how in ("Ada(url=...)", "RROTOR_URL", "GLYPHH_ADA_URL", "GLYPHH_RUNTIME_URL", "rrotor login --url"):
             assert how in said, how
-    assert not hasattr(glyphh, "DEFAULT_URL") and not hasattr(glyphh.client, "DEFAULT_URL")
-    assert "DEFAULT_URL" not in glyphh.__all__ and "ConfigError" in glyphh.__all__
+    assert not hasattr(rrotor_client, "DEFAULT_URL") and not hasattr(rrotor_client.client, "DEFAULT_URL")
+    assert "DEFAULT_URL" not in rrotor_client.__all__ and "ConfigError" in rrotor_client.__all__
 
 
 def test_the_address_is_the_argument_else_each_environment_variable_else_the_one_kept(nothing_given, monkeypatch):
-    glyphh.credentials.save_key("glyphh_ak_kept", url="https://kept.example")  # what glyphh login --url keeps
+    rrotor_client.credentials.save_key("glyphh_ak_kept", url="https://kept.example")  # what rrotor login --url keeps
     assert (Ada().url, Ada().key) == ("https://kept.example", "glyphh_ak_kept")
     monkeypatch.setenv("GLYPHH_RUNTIME_URL", "https://old.example/")
     assert Ada().url == "https://old.example"
@@ -542,9 +542,9 @@ def test_the_key_comes_from_the_environment_else_the_one_kept(nothing_given, mon
     with pytest.raises(ConfigError) as caught:
         Ada(URL)
     assert caught.value.code == "E_CONFIG" and "GLYPHH_API_KEY" in caught.value.message
-    assert "glyphh login" in caught.value.message
-    glyphh.credentials.save_key("glyphh_ak_kept")  # a key kept with no address gives none
-    assert Ada(URL).key == "glyphh_ak_kept" and glyphh.credentials.read_url() is None
+    assert "rrotor login" in caught.value.message
+    rrotor_client.credentials.save_key("glyphh_ak_kept")  # a key kept with no address gives none
+    assert Ada(URL).key == "glyphh_ak_kept" and rrotor_client.credentials.read_url() is None
     with pytest.raises(ConfigError):
         Ada()
     monkeypatch.setenv("GLYPHH_RUNTIME_KEY", "glyphh_rk_old")
@@ -621,8 +621,8 @@ def test_a_clusters_refusals_are_typed_and_not_sent_again(clock, code, status, e
 
 
 def test_retry_after_as_a_date_and_a_transport_that_answers_no_headers(clock):
-    assert glyphh.client._retry_after("Wed, 21 Oct 2015 07:28:00 GMT") == 0.0
-    assert glyphh.client._retry_after("1.5") == 1.5 and glyphh.client._retry_after("soon") is None
+    assert rrotor_client.client._retry_after("Wed, 21 Oct 2015 07:28:00 GMT") == 0.0
+    assert rrotor_client.client._retry_after("1.5") == 1.5 and rrotor_client.client._retry_after("soon") is None
     client, _ = ada((200, {"models": []}))
     assert client.models() == [] and client.cluster_seq == 0
 
@@ -635,13 +635,13 @@ PACKAGE = ROOT / "sdk" / "python"
 def test_the_package_names_no_address_of_its_own():
     """The only rrotor is one the person hosts, at an address they give: no source file holds a hosted address or a
     default one, and nothing exports one."""
-    sources = sorted((PACKAGE / "src" / "glyphh").rglob("*.py"))
+    sources = sorted((PACKAGE / "src" / "rrotor_client").rglob("*.py"))
     assert len(sources) >= 7
     for path in sources:
         text = path.read_text()
         for gone in (*GONE, "DEFAULT_URL", "DEFAULT_RUNTIME_URL"):
             assert gone not in text, (path.name, gone)
-    assert not [name for name in dir(glyphh) + dir(glyphh.client) + dir(glyphh.runtime) if name.endswith("_URL")]
+    assert not [name for name in dir(rrotor_client) + dir(rrotor_client.client) + dir(rrotor_client.runtime) if name.endswith("_URL")]
 
 
 def test_the_docs_tell_the_self_hosted_story():
@@ -649,9 +649,9 @@ def test_the_docs_tell_the_self_hosted_story():
     readme = (PACKAGE / "README.md").read_text()
     for gone in (*GONE, "Ada Cloud", "Glyphh-hosted", "Glyphh connector", "sign-in", "Billing"):
         assert gone not in readme, gone
-    for told in ("RROTOR_URL", "GLYPHH_API_KEY", "glyphh login --url", "ConfigError", "github.com/glyphh-ai/rrotor"):
+    for told in ("RROTOR_URL", "GLYPHH_API_KEY", "rrotor login --url", "ConfigError", "github.com/glyphh-ai/rrotor"):
         assert told in readme, told
-    assert glyphh.__version__ == "7.1.0" and 'version = "7.1.0"' in (PACKAGE / "pyproject.toml").read_text()
+    assert rrotor_client.__version__ == "1.0.0" and 'version = "1.0.0"' in (PACKAGE / "pyproject.toml").read_text()
 
 
 # Ada versions (contract 5)
@@ -661,7 +661,7 @@ def test_the_ada_versions_are_listed_typed():
     c = case("the Ada versions")
     client, fake = ada(answered(c["name"]))
     found = client.ada.versions()
-    assert paths(fake) == [("GET", "/v1/ada")] and isinstance(found, glyphh.AdaVersions)
+    assert paths(fake) == [("GET", "/v1/ada")] and isinstance(found, rrotor_client.AdaVersions)
     assert (found.latest_stable, found.contract, len(found)) == ("ada-1-0", 5, 2)
     beta, stable = found
     assert (beta.name, beta.kernel, beta.status, beta.beta, beta.open, beta.changes_answers, beta.models) == ("ada-1-1-beta", "3.13.0", "beta", True, True, True, 1)
@@ -679,7 +679,7 @@ def test_a_model_carries_its_ada_on_its_info_and_on_each_version():
     client, fake = ada(answered(info["name"]), answered(listed["name"]), answered(versions["name"]))
     m = client.model("tickets")
     i = m.info()
-    assert isinstance(i, glyphh.ModelInfo) and isinstance(i, dict) and i == info["response"]["body"]  # a dict, as in 3.2
+    assert isinstance(i, rrotor_client.ModelInfo) and isinstance(i, dict) and i == info["response"]["body"]  # a dict, as in 3.2
     assert (i.name, i.version, i.ada, i.ada_status, i.ada_notice) == ("tickets", 4, "ada-1-1-beta", "beta", None)
     assert [(x.name, x.ada) for x in client.models()] == [("routing", "ada-1-0"), ("tickets", "ada-1-1-beta")]
     vs = m.versions()
@@ -697,7 +697,7 @@ def test_a_model_is_made_on_the_latest_stable_unless_an_ada_is_named():
     first = client.create_model("routing", {"name": "routing"})
     assert "ada" not in fake.calls[0][3] and first.created.ada == "ada-1-0"
     # on the latest stable, the quiet notice: a beta is open to try
-    assert first.created.ada_notice == glyphh.AdaNotice("beta", "ada-1-1-beta is available to try (beta).", "ada-1-1-beta", None)
+    assert first.created.ada_notice == rrotor_client.AdaNotice("beta", "ada-1-1-beta is available to try (beta).", "ada-1-1-beta", None)
     sent = beta["request"]["body"]
     made = client.create_model(sent["name"], sent["spec"], ada="ada-1-1-beta")
     assert fake.calls[1][3] == sent and (made.created.ada, made.created.ada_status, made.created.ada_notice) == ("ada-1-1-beta", "beta", None)
@@ -745,12 +745,12 @@ def test_a_backtest_against_another_ada_then_an_upgrade_waited_for_then_a_rollba
 @pytest.mark.parametrize(
     ("name", "error"),
     [
-        ("an Ada that does not exist", glyphh.AdaVersionUnknownError),
-        ("a retired Ada", glyphh.AdaVersionRetiredError),
-        ("a deprecated Ada as an upgrade's target", glyphh.AdaVersionDeprecatedError),
-        ("a beta closed to new models", glyphh.AdaBetaClosedError),
-        ("an Ada this deploy does not have", glyphh.AdaVersionUnavailableError),
-        ("an upgrade to the Ada the model runs", glyphh.NoChangeError),
+        ("an Ada that does not exist", rrotor_client.AdaVersionUnknownError),
+        ("a retired Ada", rrotor_client.AdaVersionRetiredError),
+        ("a deprecated Ada as an upgrade's target", rrotor_client.AdaVersionDeprecatedError),
+        ("a beta closed to new models", rrotor_client.AdaBetaClosedError),
+        ("an Ada this deploy does not have", rrotor_client.AdaVersionUnavailableError),
+        ("an upgrade to the Ada the model runs", rrotor_client.NoChangeError),
     ],
 )
 def test_an_ada_refusal_is_typed_names_the_latest_stable_and_is_never_sent_again(clock, name, error):
@@ -761,20 +761,20 @@ def test_an_ada_refusal_is_typed_names_the_latest_stable_and_is_never_sent_again
     err, sent = caught.value, c["response"]["body"]["error"]
     assert (err.code, err.status, err.message) == (sent["code"], c["response"]["status"], sent["message"])
     assert len(fake.calls) == 1 and clock == []  # E_ADA_UNAVAILABLE's 503 is not retried: no kernel comes back
-    if isinstance(err, glyphh.AdaVersionError):
+    if isinstance(err, rrotor_client.AdaVersionError):
         assert (err.ada, err.latest) == (sent["ada"], sent["latest"])
 
 
 def test_a_deprecated_or_moved_model_warns_once_per_client_and_notice():
     deprecated, moved = case("a model on a deprecated Ada"), case("a decision just after its model was moved off a retired Ada")
     client, _ = ada(answered(deprecated["name"]), answered(deprecated["name"]), answered(moved["name"]))
-    with pytest.warns(glyphh.AdaDeprecationWarning) as seen:
+    with pytest.warns(rrotor_client.AdaDeprecationWarning) as seen:
         info = client.model("claims").info()
         client.model("claims").info()
         d = client.decide("claims", moved["request"]["body"]["data"])
     assert [str(w.message) for w in seen] == [f"Glyphh Ada: {deprecated['response']['headers']['glyphh-ada-notice']}", f"Glyphh Ada: {moved['response']['headers']['glyphh-ada-notice']}"]
     assert info.ada_notice.kind == "deprecated" and (info.ada_notice.to, info.ada_notice.ends) == ("ada-1-1", "2027-04-21")
-    assert (d.ada, d.version) == ("ada-1-1", 3) and issubclass(glyphh.AdaDeprecationWarning, FutureWarning)
+    assert (d.ada, d.version) == ("ada-1-1", 3) and issubclass(rrotor_client.AdaDeprecationWarning, FutureWarning)
     client, _ = ada(answered("a model and its Ada"))
     import warnings
 
@@ -787,13 +787,13 @@ def test_a_server_of_a_newer_contract_is_refused_clearly_never_read():
     newer = {"glyphh-contract": "6"}
     for answer in ((200, {"models": []}, newer), (503, {"error": {"code": "E_UNAVAILABLE", "message": "x"}}, newer)):
         client, fake = ada(answer)
-        with pytest.raises(glyphh.ClientTooOldError) as caught:
+        with pytest.raises(rrotor_client.ClientTooOldError) as caught:
             client.models()
         err = caught.value
         assert (err.code, err.contract, err.supported) == ("E_CLIENT_TOO_OLD", 6, 5) and len(fake.calls) == 1
-        assert "pip install -U glyphh" in err.message and "contract 6" in err.message
+        assert "pip install -U rrotor" in err.message and "contract 6" in err.message
     client, _ = ada((200, {**case("the Ada versions")["response"]["body"], "contract": 7}))
-    with pytest.raises(glyphh.ClientTooOldError):
+    with pytest.raises(rrotor_client.ClientTooOldError):
         client.ada.versions()
     client, _ = ada((200, {"models": []}, {"Glyphh-Contract": "5"}), (200, {"models": []}, {"glyphh-contract": "4"}), (200, {"models": []}))
     assert client.models() == client.models() == client.models() == []  # its own, an older one, or none: read

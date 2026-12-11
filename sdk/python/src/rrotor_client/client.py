@@ -379,8 +379,8 @@ def _too_old(contract: Any) -> Optional[ClientTooOldError]:
         return None
     return ClientTooOldError(
         "E_CLIENT_TOO_OLD",
-        f"The rrotor speaks contract {n}; this glyphh SDK speaks contract {SUPPORTED_CONTRACT}. Upgrade it: "
-        "pip install -U glyphh.",
+        f"The rrotor speaks contract {n}; this rrotor SDK speaks contract {SUPPORTED_CONTRACT}. Upgrade it: "
+        "pip install -U rrotor.",
         0,
         {"contract": n, "supported": SUPPORTED_CONTRACT},
     )
@@ -605,8 +605,8 @@ class Ada:
     that speaks a newer contract than `SUPPORTED_CONTRACT` is refused with `ClientTooOldError`: upgrade the SDK.
 
     The address has no default: `url`, else RROTOR_URL (GLYPHH_ADA_URL and GLYPHH_RUNTIME_URL are read too), else the
-    one `glyphh login --url` kept for this machine; with none, `ConfigError`. The key is `key`, else GLYPHH_API_KEY,
-    else the one `glyphh login` kept: `glyphh_ak_` and then a credential the rrotor takes (a runtime key, or a local
+    one `rrotor login --url` kept for this machine; with none, `ConfigError`. The key is `key`, else GLYPHH_API_KEY,
+    else the one `rrotor login` kept: `glyphh_ak_` and then a credential the rrotor takes (a runtime key, or a local
     rrotor's local token).
     """
 
@@ -625,16 +625,16 @@ class Ada:
                 "E_CONFIG",
                 "A rrotor's address is needed, and there is no default: give Ada(url=...), set RROTOR_URL "
                 "(GLYPHH_ADA_URL and GLYPHH_RUNTIME_URL are read too), or keep it for this machine with "
-                "`glyphh login --url <your rrotor's address>`.",
+                "`rrotor login --url <your rrotor's address>`.",
             )
         self.url = found.rstrip("/")
         self.key = key or os.environ.get("GLYPHH_API_KEY") or os.environ.get("GLYPHH_RUNTIME_KEY") or ""
-        if not self.key:  # the key `glyphh login` kept for this machine
+        if not self.key:  # the key `rrotor login` kept for this machine
             self.key = read_key() or ""
         if not self.key:
             raise ConfigError(
                 "E_CONFIG",
-                "An API key is needed: set GLYPHH_API_KEY, or keep one for this machine with `glyphh login --url "
+                "An API key is needed: set GLYPHH_API_KEY, or keep one for this machine with `rrotor login --url "
                 "<your rrotor's address>`. A key is glyphh_ak_ and then a credential the rrotor takes: a runtime "
                 "key, or a local rrotor's local token.",
             )

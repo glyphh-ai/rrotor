@@ -10,6 +10,14 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+### Changed
+
+- The Python client in `sdk/python` is `rrotor` 1.0.0 on PyPI (import `rrotor_client`, command `rrotor`), no longer
+  `glyphh`: `glyphh` on PyPI is now Glyphh's lifecycle kit. `publish.yml` publishes it on a tag `sdk-v<version>`
+  through PyPI Trusted Publishing, and the TypeScript client on its own tag `npm-v<version>`
+  ([the SDKs' changelog](sdk/CHANGELOG.md)). The rrotor and resume-screener plugins install `rrotor`. Nothing in
+  `rrotor` or `rrotord` changed; the image's built-in CLI and the tests stay on the published `glyphh` 5.0.0.
+
 ### Added
 
 - The Claude Code plugin, the SDKs and the contract moved here from glyphh-ai/glyphh; nothing in `rrotor` or

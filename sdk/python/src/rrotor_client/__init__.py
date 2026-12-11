@@ -1,5 +1,6 @@
-"""A client for a rrotor you host yourself (github.com/glyphh-ai/rrotor): `Ada`, the Ada models it keeps, and
-`Runtime`, its programs and CLIs (glyphh.runtime). The rrotor's address is given, never assumed: `url=`, or
+"""`rrotor` on PyPI, imported as `rrotor_client` (programs on a rrotor import `rrotor` itself, so the client keeps its
+own name): a client for a rrotor you host yourself (github.com/glyphh-ai/rrotor): `Ada`, the Ada models it keeps,
+and `Runtime`, its programs and CLIs (rrotor_client.runtime). The rrotor's address is given, never assumed: `url=`, or
 RROTOR_URL."""
 
 from .client import (
@@ -104,7 +105,7 @@ from .runtime import (
     Secret,
 )
 
-#: `Runtime` by the product's name: `glyphh.Rrotor(url, token).logs(follow=True)`.
+#: `Runtime` by the product's name: `rrotor_client.Rrotor(url, token).logs(follow=True)`.
 Rrotor = Runtime
 
 __all__ = [
@@ -203,4 +204,4 @@ __all__ = [
     "VersionGoneError",
     "VersionMissingError",
 ]
-__version__ = "7.1.0"
+__version__ = "1.0.0"

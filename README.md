@@ -348,17 +348,17 @@ ada_record       {model: "tickets", cases: [{data: {...}, outcome: "refund"}, ..
 ada_decide       {model: "tickets", data: {...}}
 ```
 
-**From your own code**, with the `glyphh` SDK from this repository ([`sdk/python`](sdk/python),
+**From your own code**, with the rrotor SDK from this repository (`rrotor` on PyPI, [`sdk/python`](sdk/python);
 [`sdk/typescript`](sdk/typescript)) pointed at the rrotor. The key is `glyphh_ak_` followed by the rrotor's token (or a runtime key):
 
 ```sh
-pip install glyphh                      # or: npm install @glyphh-ai/glyphh
+pip install rrotor                      # or: npm install @glyphh-ai/glyphh
 export GLYPHH_ADA_URL=http://127.0.0.1:7777
-export GLYPHH_API_KEY=glyphh_ak_$TOKEN  # or: glyphh login --url http://127.0.0.1:7777
+export GLYPHH_API_KEY=glyphh_ak_$TOKEN  # or: rrotor login --url http://127.0.0.1:7777
 ```
 
 ```python
-from glyphh import Ada
+from rrotor_client import Ada
 
 ada = Ada()
 spec = {"name": "tickets", "dimension": 2048, "seed": 7,

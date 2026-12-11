@@ -31,8 +31,8 @@ You also need:
 
 - your own Ada, wherever you run it (for example your [rrotor](https://github.com/glyphh-ai/rrotor)): Ada Cloud,
   the service Glyphh ran, is shut down, and nothing here has a host built in. The skill reaches it through your
-  rrotor's MCP server in Claude (its `ada_*` tools); without those tools it uses the `glyphh` SDK instead
-  (`pip install glyphh`, 5 or later, then `glyphh login --url <where your Ada answers>`, or set `GLYPHH_ADA_URL`
+  rrotor's MCP server in Claude (its `ada_*` tools); without those tools it uses the rrotor SDK instead
+  (`pip install rrotor`, then `rrotor login --url <where your Ada answers>`, or set `GLYPHH_ADA_URL`
   and `GLYPHH_API_KEY`). With no address set, the scripts stop and say how to set it;
 - Python 3.11 or later with `pypdf` (`pip install pypdf`).
 
@@ -41,8 +41,8 @@ You also need:
 Ask Claude to "set up the Resume Screener", or run it yourself:
 
 ```
-pip install glyphh pypdf
-glyphh login --url https://ada.example.com     # where your Ada answers; or set GLYPHH_ADA_URL and GLYPHH_API_KEY
+pip install rrotor pypdf
+rrotor login --url https://ada.example.com     # where your Ada answers; or set GLYPHH_ADA_URL and GLYPHH_API_KEY
 python plugins/resume-screener/skills/screen-application/scripts/seed.py
 ```
 

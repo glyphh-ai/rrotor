@@ -3,13 +3,14 @@
 [Docs](../README.md) › Building with it
 
 A rrotor keeps Ada models ([Ada models](../concepts/ada.md)) and answers the Ada API's routes. The SDKs and the
-`glyphh` command that speak that API live in this repository, beside the runtime (they were in glyphh-ai/glyphh up
-to 7.0.0). Only the engine is elsewhere:
+`rrotor` command that speak that API live in this repository, beside the runtime (they were the `glyphh` packages in
+glyphh-ai/glyphh up to 7.0.0; `glyphh` on PyPI is now Glyphh's lifecycle kit, so the Python client is `rrotor` from
+1.0.0, imported as `rrotor_client`). Only the engine is elsewhere:
 
 | What | Where | Install |
 |---|---|---|
-| Python SDK and the `glyphh` command | [`sdk/python`](../../sdk/python) | `pip install glyphh` (7.0.1 here; [changelog](../../sdk/CHANGELOG.md)) |
-| TypeScript and JavaScript SDK | [`sdk/typescript`](../../sdk/typescript) | `npm install @glyphh-ai/glyphh` (the same version) |
+| Python SDK and the `rrotor` command | [`sdk/python`](../../sdk/python) | `pip install rrotor` (1.0.0; [changelog](../../sdk/CHANGELOG.md)) |
+| TypeScript and JavaScript SDK | [`sdk/typescript`](../../sdk/typescript) | `npm install @glyphh-ai/glyphh` (7.1.0) |
 | The contract both are tested against (contract 5) | [`contract`](../../contract) | |
 | The Claude Code plugin (the rrotor skills, the Ada skill, the command's skill) | [`plugins/rrotor`](../../plugins/rrotor) | `/plugin marketplace add glyphh-ai/rrotor`, then `/plugin install rrotor@rrotor` |
 | The engine, `glyphh_kernel` and `glyphh_spec` | [`kernel`](https://github.com/glyphh-ai/glyphh/tree/main/kernel) in glyphh-ai/glyphh | pinned by commit in this repo's `pyproject.toml` |
@@ -19,7 +20,7 @@ Those SDKs have no address built in. You point them at your rrotor.
 ## The address and the key
 
 - **The address** is your rrotor's: `http://127.0.0.1:7777` for a local one, `https://<RROTOR_PUBLIC_HOST>` for a
-  self-hosted one. The Python SDK takes it from `url=`, then `GLYPHH_ADA_URL`, then what `glyphh login --url` kept.
+  self-hosted one. The Python SDK takes it from `url=`, then `GLYPHH_ADA_URL`, then what `rrotor login --url` kept.
   The TypeScript SDK takes it from `url`, then `GLYPHH_ADA_URL`.
 - **The key** is `glyphh_ak_` followed by a credential the rrotor's gate takes already: on a local rrotor the local
   token, on a self-hosted one a runtime key. The SDK accepts only a key that starts so; rrotor takes the bearer as
@@ -31,11 +32,11 @@ export GLYPHH_ADA_URL=http://127.0.0.1:7777
 export GLYPHH_API_KEY=glyphh_ak_$TOKEN
 ```
 
-or, once, for the `glyphh` command and the Python SDK on this machine:
+or, once, for the `rrotor` command and the Python SDK on this machine:
 
 ```sh
-glyphh login --url http://127.0.0.1:7777        # paste glyphh_ak_<the token>; checked with GET /v1/usage, then kept
-glyphh whoami
+rrotor login --url http://127.0.0.1:7777        # paste glyphh_ak_<the token>; checked with GET /v1/usage, then kept
+rrotor whoami
 ```
 
 `GET /v1/usage` answers the plan `rrotor` with every `max` null: a rrotor has no plans and no caps.
@@ -43,7 +44,7 @@ glyphh whoami
 ## Python
 
 ```python
-from glyphh import Ada
+from rrotor_client import Ada
 
 ada = Ada()                                    # GLYPHH_ADA_URL and GLYPHH_API_KEY; or Ada(url=..., key=...)
 
@@ -99,9 +100,9 @@ version runs on a rrotor, the kernel its image was built with (409 `E_NO_CHANGE`
 `E_ADA_UNKNOWN`). A running job stops only between its steps, and a model's own calls wait while one of its steps
 runs; other models go on.
 
-The tests drive the real SDK and the real `glyphh` command against the app on a loopback port
-(`tests/daemon/api/test_ada_sdk.py`), and the end-to-end eval does the same against a running rrotor with the SDK
-installed fresh from PyPI ([`evals/README.md`](../../evals/README.md)).
+The tests drive the real SDK and its command (the published `glyphh` 5.0.0, the client's last release under that
+name) against the app on a loopback port (`tests/daemon/api/test_ada_sdk.py`), and the end-to-end eval does the same
+against a running rrotor with that SDK installed fresh from PyPI ([`evals/README.md`](../../evals/README.md)).
 
 ## From inside a program
 

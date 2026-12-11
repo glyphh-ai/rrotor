@@ -41,7 +41,7 @@ A tool that starts a job (`ada_learn`, `ada_backtest`) answers the job as it sta
 with its result, else queued or running; read it again with `ada_job`.
 
 No `ada_*` tools: the rrotor is not connected to this session, or it is a rrotor before 0.11.0, which kept no Ada models (the
-rrotor skill connects and updates it). With a shell, the `glyphh` command does the same work (the glyphh-cli skill). Never
+rrotor skill connects and updates it). With a shell, the `rrotor` command does the same work (the glyphh-cli skill). Never
 ask for a token or a key in the chat, and never assume a rrotor's address: it is `RROTOR_URL`, else what the rrotor
 skill's installer wrote.
 
@@ -153,14 +153,14 @@ model's kept versions stay.
 ## Calling it from code
 
 The SDKs have no address built in: they are pointed at the person's rrotor. The address is `RROTOR_URL`
-(`GLYPHH_ADA_URL` is read too), or `url=`; for the Python SDK and the `glyphh` command also the one
-`glyphh login --url <the rrotor's address>` kept. The key is `GLYPHH_API_KEY`: `glyphh_ak_` followed by a
+(`GLYPHH_ADA_URL` is read too), or `url=`; for the Python SDK and the `rrotor` command also the one
+`rrotor login --url <the rrotor's address>` kept. The key is `GLYPHH_API_KEY`: `glyphh_ak_` followed by a
 credential the rrotor takes already (a local rrotor's local token, or one of a self-hosted rrotor's runtime keys).
 The user keeps it as a secret in their environment or secret store, never in the chat, a file in the repository,
 or a commit. Then:
 
 ```python
-from glyphh import Ada                      # pip install glyphh
+from rrotor_client import Ada               # pip install rrotor
 
 ada = Ada()                                 # RROTOR_URL and GLYPHH_API_KEY; or Ada(url=..., key=...)
 d = ada.decide("tickets", {"ticket": {"what": {"plan": "pro", "text": "charged twice"}}})
