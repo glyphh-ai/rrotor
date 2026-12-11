@@ -1,5 +1,5 @@
 /**
- * @glyphh-ai/glyphh — two clients for a rrotor you host yourself (github.com/glyphh-ai/rrotor). `Ada`: the Ada models
+ * rrotor — two clients for a rrotor you host yourself (github.com/glyphh-ai/rrotor). `Ada`: the Ada models
  * your rrotor keeps. Every call is one request to its API (a job-backed call: one request, then its job's progress),
  * with a key as the bearer. The address is yours to give, `url` or RROTOR_URL: there is no default.
  *
@@ -651,7 +651,7 @@ export function tooOld(contract: unknown): ClientTooOldError | undefined {
   if (typeof n !== "number" || !Number.isInteger(n) || n <= SUPPORTED_CONTRACT) return undefined;
   return new ClientTooOldError(
     "E_CLIENT_TOO_OLD",
-    `This rrotor speaks contract ${n}; this @glyphh-ai/glyphh speaks contract ${SUPPORTED_CONTRACT}. Upgrade it: npm install @glyphh-ai/glyphh@latest.`,
+    `This rrotor speaks contract ${n}; this rrotor client speaks contract ${SUPPORTED_CONTRACT}. Upgrade it: npm install rrotor@latest.`,
     0,
     { contract: n, supported: SUPPORTED_CONTRACT },
   );

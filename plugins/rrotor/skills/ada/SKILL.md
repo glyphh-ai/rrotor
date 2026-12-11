@@ -175,7 +175,7 @@ route(b.outcome, b.p, b.paths[0]["steps"])  # the heaviest end, its share, the l
 ```
 
 ```ts
-import { Ada } from "@glyphh-ai/glyphh";   // npm i @glyphh-ai/glyphh
+import { Ada } from "rrotor";   // npm i rrotor
 
 const ada = new Ada();                      // RROTOR_URL and GLYPHH_API_KEY; or new Ada({ url, key })
 const d = await ada.decide("tickets", { ticket: { what: { plan: "pro", text: "charged twice" } } });

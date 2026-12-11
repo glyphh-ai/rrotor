@@ -1,6 +1,6 @@
 # The SDKs' checks on every push to main and every pull request that touches them: both packages' tests against
-# contract/. The SDKs are `rrotor` on PyPI (sdk/python, imported as `rrotor_client`) and the TypeScript client on npm
-# (sdk/typescript, `@glyphh-ai/glyphh` until it moves); each carries its own version. Their tests read
+# contract/. The SDKs are `rrotor` on PyPI (sdk/python, imported as `rrotor_client`) and the TypeScript client `rrotor`
+# on npm (sdk/typescript); each carries its own version. Their tests read
 # contract/*.json from the repository's root. rrotor's own checks are ci.yml's and do not cover sdk/ or contract/.
 name: sdks
 

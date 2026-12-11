@@ -352,7 +352,7 @@ ada_decide       {model: "tickets", data: {...}}
 [`sdk/typescript`](sdk/typescript)) pointed at the rrotor. The key is `glyphh_ak_` followed by the rrotor's token (or a runtime key):
 
 ```sh
-pip install rrotor                      # or: npm install @glyphh-ai/glyphh
+pip install rrotor                      # or: npm install rrotor
 export GLYPHH_ADA_URL=http://127.0.0.1:7777
 export GLYPHH_API_KEY=glyphh_ak_$TOKEN  # or: rrotor login --url http://127.0.0.1:7777
 ```
@@ -374,7 +374,7 @@ print(d.outcome, d.probabilities, d.ask)
 ```
 
 ```ts
-import { Ada } from "@glyphh-ai/glyphh";
+import { Ada } from "rrotor";
 
 const ada = new Ada();                  // GLYPHH_ADA_URL and GLYPHH_API_KEY
 const d = await ada.decide("tickets", { ticket: { body: { plan: "pro", text: "I was charged twice" } } });
