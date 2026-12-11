@@ -1,4 +1,4 @@
-# glyphh
+# rrotor
 
 A Python client for a rrotor you host yourself. [rrotor](https://github.com/glyphh-ai/rrotor) is the open source
 runtime (image `ghcr.io/glyphh-ai/rrotor`) that keeps your Ada models and runs your programs and CLIs. It needs no
@@ -7,8 +7,12 @@ dependencies. The source is in rrotor's repository, under
 [`sdk/python`](https://github.com/glyphh-ai/rrotor/tree/main/sdk/python).
 
 ```bash
-pip install glyphh
+pip install rrotor
 ```
+
+It installs the `rrotor_client` package (programs running on a rrotor import `rrotor` itself, so the client has its
+own name) and the `rrotor` command. Until 1.0.0 this client was `glyphh` 7.x, never published; `glyphh` on PyPI is
+now Glyphh's lifecycle kit, and its versions up to 6.2.0 are a retired client of a service Glyphh no longer runs.
 
 Two clients, one rrotor:
 
@@ -27,7 +31,7 @@ export RROTOR_TOKEN=<a credential>               # for Runtime
 
 | | Address, first found | Credential, first found |
 |---|---|---|
-| `Ada(url, key)` | `url`, `RROTOR_URL`, `GLYPHH_ADA_URL`, `GLYPHH_RUNTIME_URL`, the one `glyphh login --url` kept | `key`, `GLYPHH_API_KEY`, `GLYPHH_RUNTIME_KEY`, the one `glyphh login` kept |
+| `Ada(url, key)` | `url`, `RROTOR_URL`, `GLYPHH_ADA_URL`, `GLYPHH_RUNTIME_URL`, the one `rrotor login --url` kept | `key`, `GLYPHH_API_KEY`, `GLYPHH_RUNTIME_KEY`, the one `rrotor login` kept |
 | `Runtime(url, token)` | `url`, `RROTOR_URL` | `token`, `RROTOR_TOKEN`, `~/.glyphh/rrotor/token` (a local rrotor's installer writes it) |
 
 The credential is one your rrotor takes: a runtime key, or on a local rrotor its local token. `Runtime` sends it as
@@ -37,7 +41,7 @@ the bearer with or without it).
 ## Ada
 
 ```python
-from glyphh import Ada
+from rrotor_client import Ada
 
 ada = Ada()                     # RROTOR_URL and GLYPHH_API_KEY; or Ada("https://rrotor.example.com", "glyphh_ak_...")
 
@@ -98,7 +102,7 @@ for up to `Ada(retry_deadline=)` seconds (default 30; 0: never).
 names. A new kernel comes with a new image. So `create_model(..., ada=)` and `backtest(ada=)` take that name or none
 (any other: `AdaVersionUnknownError`), and `Model.upgrade()` answers `NoChangeError` for it. The SDK speaks contract
 `SUPPORTED_CONTRACT` (5); a rrotor that speaks a newer one is refused, never read half-understood:
-`ClientTooOldError`, saying to `pip install -U glyphh`.
+`ClientTooOldError`, saying to `pip install -U rrotor`.
 
 SDK 3.0's calls still work: `Model.record`, `query`, `facts`, `probabilities`, `learn` and `call(function, inputs)`
 go through `POST /v1/runs` and answer a `Result` (`run_id`, `status`, `data`, ...), at once. `Ada.deploy`, `run`,
@@ -106,31 +110,31 @@ go through `POST /v1/runs` and answer a `Result` (`run_id`, `status`, `data`, ..
 repo deploys to answer them with (programs have both: `Runtime`).
 
 The API and its answers' shapes are in [`contract/contract.json`](https://github.com/glyphh-ai/rrotor/tree/main/contract).
-Pin `glyphh>=7`: versions up to 2.6.7 are a different, older library, and versions before 7 assumed an address.
+Pin `rrotor>=1,<2`.
 
-## The glyphh command
+## The rrotor command
 
-The package installs `glyphh` (also `python -m glyphh`): your rrotor's Ada models from a terminal, for you, your
-scripts and CI, and agents with a shell.
+The package installs `rrotor` (also `python -m rrotor_client`): your rrotor's Ada models from a terminal, for you,
+your scripts and CI, and agents with a shell.
 
 ```bash
-pipx install glyphh             # or: uv tool install glyphh, pip install glyphh
-glyphh login --url https://rrotor.example.com    # paste an API key: checked against the rrotor, then both are kept
-glyphh whoami                   # which key and which rrotor, and from where
+pipx install rrotor             # or: uv tool install rrotor, pip install rrotor
+rrotor login --url https://rrotor.example.com    # paste an API key: checked against the rrotor, then both are kept
+rrotor whoami                   # which key and which rrotor, and from where
 ```
 
-`glyphh login --url` keeps the key and the address 0600 in `~/.glyphh/credentials.json` (`--key-stdin` reads the key
+`rrotor login --url` keeps the key and the address 0600 in `~/.glyphh/credentials.json` (`--key-stdin` reads the key
 from a pipe). `RROTOR_URL` and `GLYPHH_API_KEY`, when set, win over what is kept, which is the way for CI. With no
-address given, set or kept, every command stops with `E_CONFIG` and says how to give one. `glyphh logout` forgets
+address given, set or kept, every command stops with `E_CONFIG` and says how to give one. `rrotor logout` forgets
 both here; the key stays good on the rrotor until you revoke its credential there.
 
 ```bash
-glyphh create tickets --spec @spec.json
-glyphh import tickets history.csv --mapping '{"Plan": "ticket.what.plan", "Result": "outcome"}'
-glyphh decide tickets '{"ticket": {"what": {"plan": "pro", "text": "charged twice"}}}'
-glyphh record tickets @case.json --outcome refund        # a confirmed outcome: the next case learns from it
-glyphh backtest tickets --candidates '[{"settings": {"word_evidence": 0}}]' --holdout '{"newest": 200}'
-glyphh export tickets --to tickets.zip
+rrotor create tickets --spec @spec.json
+rrotor import tickets history.csv --mapping '{"Plan": "ticket.what.plan", "Result": "outcome"}'
+rrotor decide tickets '{"ticket": {"what": {"plan": "pro", "text": "charged twice"}}}'
+rrotor record tickets @case.json --outcome refund        # a confirmed outcome: the next case learns from it
+rrotor backtest tickets --candidates '[{"settings": {"word_evidence": 0}}]' --holdout '{"newest": 200}'
+rrotor export tickets --to tickets.zip
 ```
 
 | Commands | Do |
@@ -146,7 +150,7 @@ glyphh export tickets --to tickets.zip
 Every answer is the API's own JSON on stdout, so it pipes into `jq`; a refusal is `{"error": {code, message}}` on
 stderr with exit code 1 (2 for a usage mistake). A JSON argument is the JSON itself, `@file` for a file's, or `-` for
 stdin's. Jobs are waited for, with progress on stderr (`-q` hides it, `--no-wait` answers the job at once).
-`glyphh <command> --help` says the rest.
+`rrotor <command> --help` says the rest.
 
 ## Runtime: programs and CLIs
 
@@ -155,7 +159,7 @@ cron schedules, a SQLite database and approvals) and your **CLIs** (a kind of pr
 command at a time in the same sandbox).
 
 ```python
-from glyphh import Runtime
+from rrotor_client import Runtime
 
 rt = Runtime()                                    # RROTOR_URL; RROTOR_TOKEN or ~/.glyphh/rrotor/token
 rt.deploy("./daily_sales")                        # the folder's HEAD commit, as a git bundle (or repo=, commit=)
@@ -185,7 +189,7 @@ A web app calling a program, and waiting for a run that asks a person first:
 ```python
 import os
 
-from glyphh import Runtime
+from rrotor_client import Runtime
 
 rt = Runtime("https://rrotor.example.com", os.environ["RROTOR_TOKEN"])
 
@@ -227,7 +231,7 @@ one written while a run is handled its `run_id`, `program` and `initiator`. `Rro
 name.
 
 ```python
-from glyphh import Rrotor
+from rrotor_client import Rrotor
 
 rt = Rrotor("https://rrotor.example.com", key)        # or Rrotor(): RROTOR_URL and RROTOR_TOKEN
 for line in rt.logs(follow=True, program="sales_sync", level="warning"):
@@ -239,7 +243,7 @@ From a shell, one JSON line per log line. The address is `--url`, else `RROTOR_U
 
 ```bash
 export RROTOR_URL=https://rrotor.example.com
-glyphh rrotor logs -f --program sales_sync --level warning | jq .
+rrotor rrotor logs -f --program sales_sync --level warning | jq .
 ```
 
 A rrotor that keeps no lines refuses with `E_LOGS_OFF`, at once; an ask the tail does not take (a level or a stream

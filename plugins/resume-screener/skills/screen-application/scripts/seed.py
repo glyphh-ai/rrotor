@@ -1,6 +1,6 @@
-"""Set the Resume Screener up in your own Ada, through the Glyphh SDK (pip install glyphh, 5 or later): make its six
+"""Set the Resume Screener up in your own Ada, through the rrotor SDK (pip install rrotor): make its six
 models and load the examples that ship with the plugin. Where your Ada answers is yours to set, and nothing is built
-in: `glyphh login --url <where your Ada answers>`, or GLYPHH_ADA_URL and GLYPHH_API_KEY. With either missing, it
+in: `rrotor login --url <where your Ada answers>`, or GLYPHH_ADA_URL and GLYPHH_API_KEY. With either missing, it
 stops and says how to set it.
 
     python seed.py
@@ -61,10 +61,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--prefix", default=steps.PREFIX, help="what your models' names begin with")
     args = parser.parse_args()
-    from glyphh import Ada, AdaError
+    from rrotor_client import Ada, AdaError
 
     try:
-        ada = Ada()  # GLYPHH_ADA_URL, else the address glyphh login kept: nothing is built in
+        ada = Ada()  # GLYPHH_ADA_URL, else the address rrotor login kept: nothing is built in
     except AdaError as err:
         sys.exit(err.message)
     setup(ada, args.prefix)

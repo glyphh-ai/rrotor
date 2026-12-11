@@ -1,16 +1,16 @@
-"""`glyphh`: the Ada models of a rrotor you host, from a terminal, for people and for agents with a shell. Every
+"""`rrotor`: the Ada models of a rrotor you host, from a terminal, for people and for agents with a shell. Every
 command prints the API's own answer as JSON on stdout; a refusal prints `{"error": {code, message, ...}}` on stderr
-and exits 1, a usage mistake exits 2. It needs the rrotor's address (RROTOR_URL, or the one `glyphh login --url`
-keeps for this machine; there is no default) and an API key (GLYPHH_API_KEY, or the one `glyphh login` keeps).
+and exits 1, a usage mistake exits 2. It needs the rrotor's address (RROTOR_URL, or the one `rrotor login --url`
+keeps for this machine; there is no default) and an API key (GLYPHH_API_KEY, or the one `rrotor login` keeps).
 
-    glyphh login --url https://rrotor.example.com
-    glyphh models
-    glyphh create tickets --spec spec.json
-    glyphh import tickets history.csv --mapping '{"Plan": "ticket.what.plan", "Result": "outcome"}'
-    glyphh decide tickets '{"ticket": {"what": {"plan": "pro", "text": "charged twice"}}}'
-    glyphh beam "card lost" --hops @hops.json --width 5       (a chain of models: one's outcome, the next's question)
-    glyphh record tickets @case.json --outcome refund
-    glyphh rrotor logs -f --program sales_sync --level warning    (a rrotor's log lines, as they come)
+    rrotor login --url https://rrotor.example.com
+    rrotor models
+    rrotor create tickets --spec spec.json
+    rrotor import tickets history.csv --mapping '{"Plan": "ticket.what.plan", "Result": "outcome"}'
+    rrotor decide tickets '{"ticket": {"what": {"plan": "pro", "text": "charged twice"}}}'
+    rrotor beam "card lost" --hops @hops.json --width 5       (a chain of models: one's outcome, the next's question)
+    rrotor record tickets @case.json --outcome refund
+    rrotor rrotor logs -f --program sales_sync --level warning    (a rrotor's log lines, as they come)
 
 A JSON argument is the JSON itself, `@file` for a file's, or `-` for stdin's."""
 
@@ -253,10 +253,10 @@ def releases(_: argparse.Namespace) -> None:
 
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(
-        prog="glyphh",
-        description="The Ada models of a rrotor you host, from a terminal: every answer is JSON on stdout. A JSON argument is the JSON, @file, or -. The rrotor's address is RROTOR_URL, or the one `glyphh login --url` kept; there is no default.",
+        prog="rrotor",
+        description="The Ada models of a rrotor you host, from a terminal: every answer is JSON on stdout. A JSON argument is the JSON, @file, or -. The rrotor's address is RROTOR_URL, or the one `rrotor login --url` kept; there is no default.",
     )
-    top.add_argument("--version", action="version", version=f"glyphh {__version__}")
+    top.add_argument("--version", action="version", version=f"rrotor {__version__}")
     sub = top.add_subparsers(dest="command", required=True, metavar="command")
 
     def cmd(name: str, run, about: str, *, model_arg: bool = True, quiet: bool = False) -> argparse.ArgumentParser:

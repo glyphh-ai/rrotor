@@ -572,7 +572,7 @@ class Runtime:
 
     @property
     def ada(self) -> Ada:
-        """The Ada models this rrotor keeps, through the `Ada` client (`glyphh.Ada(url, key)` is the same client
+        """The Ada models this rrotor keeps, through the `Ada` client (`rrotor_client.Ada(url, key)` is the same client
         made by hand): `models()`, `decide(model, data)`, and `model(name)`'s `query`, `record` and `grade`, sent to
         this rrotor with its token."""
         if self._ada is None:

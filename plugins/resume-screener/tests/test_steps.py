@@ -172,10 +172,10 @@ def test_one_request_on_standard_input_is_screened_without_touching_the_disk(mon
         def record(self, data: Any, outcome: str) -> None:
             asked.append((self.name, "record"))
 
-    fake = types.ModuleType("glyphh")
+    fake = types.ModuleType("rrotor_client")
     fake.Ada = lambda: types.SimpleNamespace(model=Model)  # type: ignore[attr-defined]
     fake.AdaError = type("AdaError", (Exception,), {})  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "glyphh", fake)
+    monkeypatch.setitem(sys.modules, "rrotor_client", fake)
     resume = base64.b64encode((FIXTURES / "strong-backend-resume.docx").read_bytes()).decode()
     request = {"email": "Hi, my resume is attached.\n\nKeisha", "role": "Backend Engineer",
                "files": [{"name": "resume.docx", "base64": resume}]}  # fmt: skip

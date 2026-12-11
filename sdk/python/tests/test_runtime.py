@@ -13,10 +13,10 @@ from pathlib import Path
 import pytest
 from jsonschema import validate
 
-import glyphh
-import glyphh.client
-import glyphh.runtime
-from glyphh import (
+import rrotor_client
+import rrotor_client.client
+import rrotor_client.runtime
+from rrotor_client import (
     AdaError,
     CliDeniedError,
     ConfigError,
@@ -91,8 +91,8 @@ def clock(monkeypatch):
         slept.append(seconds)
         now[0] += seconds
 
-    monkeypatch.setattr(glyphh.client, "_sleep", sleep)
-    monkeypatch.setattr(glyphh.client, "_now", lambda: now[0])
+    monkeypatch.setattr(rrotor_client.client, "_sleep", sleep)
+    monkeypatch.setattr(rrotor_client.client, "_now", lambda: now[0])
     return slept
 
 
@@ -103,32 +103,32 @@ def test_every_fixture_is_its_schema_and_the_ada_contract_is_untouched():
         if c["response"]["status"] >= 400:
             assert c["schema"] == "error" and c["response"]["body"]["error"]["code"] in CONTRACT["codes"], c["name"]
     for code in CONTRACT["codes"]:  # every code it names is typed, or a plain RrotorError on purpose
-        assert issubclass(type(glyphh.errors.runtime_error(code, "x")), AdaError)
-    assert json.loads((ROOT / "contract" / "contract.json").read_text())["contract"] == glyphh.SUPPORTED_CONTRACT == 5
+        assert issubclass(type(rrotor_client.errors.runtime_error(code, "x")), AdaError)
+    assert json.loads((ROOT / "contract" / "contract.json").read_text())["contract"] == rrotor_client.SUPPORTED_CONTRACT == 5
 
 
 def test_no_address_is_refused_when_the_runtime_is_made_never_defaulted(monkeypatch, tmp_path):
     for name in ("RROTOR_URL", "RROTOR_TOKEN", "GLYPHH_ADA_URL", "GLYPHH_RUNTIME_URL"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(glyphh.runtime.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(rrotor_client.runtime.Path, "home", lambda: tmp_path)
     for made in (lambda: Runtime(), lambda: Runtime(token=TOKEN), lambda: Runtime(" ", TOKEN)):
         with pytest.raises(ConfigError) as caught:
             made()
         said = caught.value.message
         assert caught.value.code == "E_CONFIG" and isinstance(caught.value, AdaError) and "no default" in said
         assert "Runtime(url=...)" in said and "RROTOR_URL" in said
-    assert not hasattr(glyphh, "DEFAULT_RUNTIME_URL") and not hasattr(glyphh.runtime, "DEFAULT_RUNTIME_URL")
-    assert "DEFAULT_RUNTIME_URL" not in glyphh.__all__
+    assert not hasattr(rrotor_client,"DEFAULT_RUNTIME_URL") and not hasattr(rrotor_client.runtime, "DEFAULT_RUNTIME_URL")
+    assert "DEFAULT_RUNTIME_URL" not in rrotor_client.__all__
 
 
 def test_the_address_is_given_and_the_token_may_be_the_local_one_kept(monkeypatch, tmp_path):
     monkeypatch.delenv("RROTOR_URL", raising=False)
     monkeypatch.delenv("RROTOR_TOKEN", raising=False)
-    monkeypatch.setattr(glyphh.runtime.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(rrotor_client.runtime.Path, "home", lambda: tmp_path)
     with pytest.raises(RrotorError) as caught:
         Runtime(URL)
     assert caught.value.code == "E_CONFIG" and "RROTOR_TOKEN" in caught.value.message
-    kept = glyphh.runtime.token_path()
+    kept = rrotor_client.runtime.token_path()
     assert kept == tmp_path / ".glyphh" / "rrotor" / "token"
     kept.parent.mkdir(parents=True)
     kept.write_text("from-the-file\n")
@@ -341,7 +341,7 @@ def test_a_rrotor_without_the_tail_is_refused_at_once(clock):
     with pytest.raises(RrotorError) as caught:
         list(rt.logs(follow=True))
     asked(fake, "the tail off")
-    assert caught.value.code == "E_LOGS_OFF" and clock == [] and glyphh.Rrotor is Runtime
+    assert caught.value.code == "E_LOGS_OFF" and clock == [] and rrotor_client.Rrotor is Runtime
 
 
 def test_the_visibility_is_read_and_set_by_the_admin_alone():
@@ -369,7 +369,7 @@ def test_the_visibility_is_read_and_set_by_the_admin_alone():
     with pytest.raises(RrotorError) as caught:
         rt.set_visibility("Public")
     assert caught.value.code == "E_BAD_REQUEST" and len(fake.calls) == 5
-    assert glyphh.runtime.VISIBILITIES == ("private", "public")
+    assert rrotor_client.runtime.VISIBILITIES == ("private", "public")
 
 
 @pytest.mark.parametrize(
@@ -423,5 +423,5 @@ def test_a_clusters_no_head_is_waited_out_and_its_seq_sent_back(clock):
 
 
 def test_the_ada_client_is_untouched_beside_it():
-    ada = glyphh.Ada("https://ada.test", "glyphh_ak_test", transport=Fake((200, {"models": []})))
+    ada = rrotor_client.Ada("https://ada.test", "glyphh_ak_test", transport=Fake((200, {"models": []})))
     assert ada.models() == [] and ada.url == "https://ada.test"

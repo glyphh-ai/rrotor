@@ -3,15 +3,15 @@ requires = ["hatchling>=1.24"]
 build-backend = "hatchling.build"
 
 [project]
-name = "glyphh"
-version = "7.1.0"
-description = "A client for a rrotor you host yourself (github.com/glyphh-ai/rrotor), and the glyphh command: Ada, typed decisions from your own precedents, on the models your rrotor keeps; and Runtime, its programs and CLIs. The rrotor's address is given, never assumed."
+name = "rrotor"
+version = "1.0.0"
+description = "A client for a rrotor you host yourself (github.com/glyphh-ai/rrotor), and the rrotor command: Ada, typed decisions from your own precedents, on the models your rrotor keeps; and Runtime, its programs and CLIs. The rrotor's address is given, never assumed."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.9"
 authors = [{ name = "Glyphh AI" }]
-keywords = ["glyphh", "ada", "typed", "deterministic", "precedent", "decision"]
+keywords = ["rrotor", "glyphh", "ada", "typed", "deterministic", "precedent", "decision"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
@@ -21,7 +21,7 @@ classifiers = [
 dependencies = []
 
 [project.scripts]
-glyphh = "glyphh.cli:main"
+rrotor = "rrotor_client.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=7", "jsonschema>=4.18"]
@@ -32,7 +32,7 @@ Source = "https://github.com/glyphh-ai/rrotor/tree/main/sdk/python"
 Changelog = "https://github.com/glyphh-ai/rrotor/blob/main/sdk/CHANGELOG.md"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/glyphh"]
+packages = ["src/rrotor_client"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

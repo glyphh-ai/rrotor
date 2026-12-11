@@ -225,7 +225,7 @@ class AdaVersionUnavailableError(AdaVersionError):
 
 class ClientTooOldError(AdaError):
     """E_CLIENT_TOO_OLD: the server speaks a newer contract (`contract`) than this SDK (`supported`): upgrade the SDK
-    (`pip install -U glyphh`). Raised rather than reading answers whose shape the SDK does not know."""
+    (`pip install -U rrotor`). Raised rather than reading answers whose shape the SDK does not know."""
 
     @property
     def contract(self) -> Optional[int]:
@@ -314,7 +314,7 @@ def error(
     return TYPED.get(code, AdaError)(code, message, status, detail, retry_after)
 
 
-# A rrotor's own refusals (glyphh.Runtime): the runtime you host that runs your programs and CLIs.
+# A rrotor's own refusals (rrotor_client.Runtime): the runtime you host that runs your programs and CLIs.
 # Each is an AdaError too, so one `except AdaError` still catches everything the package raises.
 
 

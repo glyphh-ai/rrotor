@@ -1,4 +1,4 @@
-"""What `glyphh login --url` keeps for this machine, an API key and the address of the rrotor it is for:
+"""What `rrotor login --url` keeps for this machine, an API key and the address of the rrotor it is for:
 ~/.glyphh/credentials.json, mode 0600 from its first byte, written to a temporary name and renamed into place, so no
 reader ever sees half a file. `Ada()` reads the key when none is given and GLYPHH_API_KEY is not set, and the address
 when none is given and no environment variable names one."""

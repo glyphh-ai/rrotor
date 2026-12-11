@@ -1,4 +1,4 @@
-"""The `glyphh` command: an API key and its rrotor's address kept 0600 in ~/.glyphh/credentials.json by `glyphh login
+"""The `glyphh` command: an API key and its rrotor's address kept 0600 in ~/.glyphh/credentials.json by `rrotor login
 --url` (checked against the rrotor first), the environment winning over them, no address ever assumed, and each
 command printing the API's own answer."""
 
@@ -11,10 +11,10 @@ from typing import Any, List
 
 import pytest
 
-import glyphh.client
-import glyphh.runtime
-from glyphh import cli
-from glyphh.credentials import credentials_path, read_key, read_url, save_key
+import rrotor_client.client
+import rrotor_client.runtime
+from rrotor_client import cli
+from rrotor_client.credentials import credentials_path, read_key, read_url, save_key
 
 URL = "https://rrotor.test"
 USAGE = {"plan": "rrotor", "month": "2026-10", "resets_at": "2026-11-01", "models": 1, "precedents": {"used": 0, "max": None}, "requests": {"used": 3, "max": None, "over": 0, "overage": False}, "requests_per_second": None}
@@ -55,12 +55,12 @@ def api(monkeypatch, home):
         holder.append(Api(*answers))
         return holder[-1]
 
-    real = glyphh.client.Ada.__init__
+    real = rrotor_client.client.Ada.__init__
 
     def init(self, url=None, key=None, **kw):
         real(self, url, key, transport=holder[-1], retry_deadline=0)
 
-    monkeypatch.setattr(glyphh.client.Ada, "__init__", init)
+    monkeypatch.setattr(rrotor_client.client.Ada, "__init__", init)
     return use
 
 
@@ -87,7 +87,7 @@ def test_no_address_says_how_and_asks_nobody(api, monkeypatch, capsys):
     monkeypatch.setattr("sys.stdin", io.StringIO("glyphh_ak_secret1234\n"))
     assert cli.main(["login", "--key-stdin"]) == 1  # no --url, none set, none kept
     err = json.loads(capsys.readouterr().err)["error"]
-    assert err["code"] == "E_CONFIG" and "glyphh login --url" in err["message"] and "RROTOR_URL" in err["message"]
+    assert err["code"] == "E_CONFIG" and "rrotor login --url" in err["message"] and "RROTOR_URL" in err["message"]
     assert fake.calls == [] and read_key() is None
     save_key("glyphh_ak_kept")  # a key kept by an earlier release, with no address beside it
     for command in (["models"], ["whoami"], ["decide", "tickets", "{}"], ["usage"]):
@@ -184,7 +184,7 @@ def test_cancel_stops_a_job_and_a_waited_job_shows_its_stage(api, address, capsy
     assert json.loads(capsys.readouterr().out)["stage"] == "cancelling"
     assert fake.calls[0][:2] == ("POST", URL + "/v1/jobs/j1/cancel")
     restating = {**base, "state": "running", "stage": "restating 41,000 of 52,000 precedents"}
-    monkeypatch.setattr(glyphh.client, "_sleep", lambda _: None)
+    monkeypatch.setattr(rrotor_client.client, "_sleep", lambda _: None)
     api((200, restating), (200, {**base, "state": "done", "percent": 100.0, "result": {"tau": 1.0}}))
     assert cli.main(["job", "j1", "--wait"]) == 0
     assert "learn running 72% (restating 41,000 of 52,000 precedents)" in capsys.readouterr().err
@@ -206,7 +206,7 @@ def test_delete_asks_for_the_name_again(api, capsys):
 
 def test_no_key_says_how(address, capsys):
     assert cli.main(["models"]) == 1
-    assert "glyphh login" in json.loads(capsys.readouterr().err)["error"]["message"]
+    assert "rrotor login" in json.loads(capsys.readouterr().err)["error"]["message"]
 
 
 def test_a_bad_json_argument_is_a_usage_mistake(home, capsys):
@@ -230,7 +230,7 @@ def rrotor(monkeypatch, home):
     """The real Runtime behind the command, with the address and key the command gave it."""
     holder: List[Rrotor] = []
     given: List[Any] = []
-    real = glyphh.runtime.Runtime.__init__
+    real = rrotor_client.runtime.Runtime.__init__
     for name in ("RROTOR_URL", "RROTOR_TOKEN"):
         monkeypatch.delenv(name, raising=False)
 
@@ -238,8 +238,8 @@ def rrotor(monkeypatch, home):
         given.append((url, token))
         real(self, url, token or "local-token", transport=holder[-1], retry_deadline=0)
 
-    monkeypatch.setattr(glyphh.runtime.Runtime, "__init__", init)
-    monkeypatch.setattr(glyphh.client, "_sleep", lambda _: None)
+    monkeypatch.setattr(rrotor_client.runtime.Runtime, "__init__", init)
+    monkeypatch.setattr(rrotor_client.client, "_sleep", lambda _: None)
 
     def use(*answers):
         holder.append(Rrotor(*answers))

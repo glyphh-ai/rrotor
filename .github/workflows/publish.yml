@@ -1,69 +1,82 @@
 name: Publish the SDKs
 
-# A tag `sdk-v<version>` publishes @glyphh-ai/glyphh to npm and glyphh to PyPI.
-# Both go through Trusted Publishing: the job's GitHub identity signs the
-# publish, so no token is stored. The tag must be the version in both packages.
-# This is not rrotor's own release: rrotor's version is pyproject.toml's at the
-# root and its image is ci.yml's.
+# A tag `sdk-v<version>` publishes the Python client, `rrotor` on PyPI (sdk/python); the tag must be its version in
+# pyproject.toml and rrotor_client.__version__. A tag `npm-v<version>` publishes the TypeScript client
+# (sdk/typescript) to npm; the tag must be package.json's version. Both go through Trusted Publishing: the job's
+# GitHub identity (this repository, this workflow, the environment `pypi` or `npm`) signs the publish, so no token is
+# stored. This is not rrotor's own release: rrotor's version is pyproject.toml's at the root and its image is ci.yml's.
 #
-# BEFORE THE FIRST PUBLISH FROM HERE: the SDKs moved to this repository from
-# glyphh-ai/glyphh at 7.0.1, and the trusted publishers registered on PyPI and
-# npm still name the repository `glyphh`. Until both are re-registered to the
-# repository `rrotor`, a publish from here is refused by the registry.
-#
-# Set up once by hand: on PyPI, a trusted publisher for the project `glyphh`
-# (owner glyphh-ai, repository rrotor, workflow publish.yml, environment pypi);
-# on npm, a trusted publisher for @glyphh-ai/glyphh (the same repository and
-# workflow, environment npm); and the environments `pypi` and `npm` in this
-# repository's settings. Remove the old publishers (repository glyphh) there.
+# Set up once by hand: on PyPI, the trusted publisher for the project `rrotor` (owner glyphh-ai, repository rrotor,
+# workflow publish.yml, environment pypi); on npm, a trusted publisher for the TypeScript package (the same
+# repository and workflow, environment npm). The environments `pypi` and `npm` are in this repository's settings.
 
 on:
   push:
     tags:
       - "sdk-v*"
-  workflow_dispatch:
+      - "npm-v*"
 
 permissions:
   contents: read
 
 jobs:
-  test:
+  python:
+    if: startsWith(github.ref_name, 'sdk-v')
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/python
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: The tag must be both packages' version
-        if: github.event_name == 'push'
+      - name: The tag is the package's version
         run: |
-          ts="$(node -p "require('./sdk/typescript/package.json').version")"
-          py="$(python -c "import tomllib; print(tomllib.load(open('sdk/python/pyproject.toml', 'rb'))['project']['version'])")"
-          [ "${GITHUB_REF_NAME}" = "sdk-v${ts}" ] && [ "${ts}" = "${py}" ] || { echo "tag ${GITHUB_REF_NAME}, npm ${ts}, PyPI ${py}"; exit 1; }
-      - name: TypeScript
-        working-directory: sdk/typescript
-        run: |
-          npm ci
-          npm test
-      - name: Python
-        working-directory: sdk/python
+          py="$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")"
+          mod="$(grep -E '^__version__ = ' src/rrotor_client/__init__.py | cut -d'"' -f2)"
+          [ "${GITHUB_REF_NAME}" = "sdk-v${py}" ] && [ "${py}" = "${mod}" ] || {
+            echo "tag ${GITHUB_REF_NAME}, PyPI ${py}, rrotor_client.__version__ ${mod}"; exit 1; }
+      - name: Tests
         run: |
           python -m pip install '.[dev]'
           python -m pytest tests -q
+      - name: Build
+        run: |
+          python -m pip install build
+          python -m build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-dist
+          path: sdk/python/dist/
 
-  npm:
-    needs: test
-    if: github.event_name == 'push'
+  pypi:
+    needs: python
     runs-on: ubuntu-latest
     environment:
-      name: npm
-      url: https://www.npmjs.com/package/@glyphh-ai/glyphh
+      name: pypi
+      url: https://pypi.org/p/rrotor
     permissions:
       contents: read
       id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  npm:
+    if: startsWith(github.ref_name, 'npm-v')
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: sdk/typescript
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -71,34 +84,15 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
       - run: npm i -g npm@11
-      - working-directory: sdk/typescript
+      - name: The tag is the package's version
+        run: |
+          v="$(node -p "require('./package.json').version")"
+          [ "${GITHUB_REF_NAME}" = "npm-v${v}" ] || { echo "tag ${GITHUB_REF_NAME}, package.json ${v}"; exit 1; }
+      - name: Test, build and publish
         run: |
           npm ci
-          npm run build
+          npm test
+          name="$(node -p "require('./package.json').name")"
           v="$(node -p "require('./package.json').version")"
-          if npm view "@glyphh-ai/glyphh@${v}" version >/dev/null 2>&1; then echo "@glyphh-ai/glyphh@${v} is already on npm"; exit 0; fi
+          if npm view "${name}@${v}" version >/dev/null 2>&1; then echo "${name}@${v} is already on npm"; exit 0; fi
           npm publish --access public --provenance
-
-  pypi:
-    needs: test
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/p/glyphh
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - working-directory: sdk/python
-        run: |
-          python -m pip install build
-          python -m build
-      - uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
-        with:
-          packages-dir: sdk/python/dist
-          skip-existing: true

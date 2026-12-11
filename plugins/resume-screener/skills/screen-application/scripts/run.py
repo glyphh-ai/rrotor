@@ -1,6 +1,6 @@
-"""The Resume Screener end to end through the Glyphh SDK (pip install glyphh pypdf), for when your rrotor's ada_*
+"""The Resume Screener end to end through the rrotor SDK (pip install rrotor pypdf), for when your rrotor's ada_*
 tools are not there: the same steps in the same order (screener/steps.py), with Ada asked from here. The address and
-the key are your own, and no address is built in: `glyphh login --url <where your Ada answers>` (glyphh 5 or later), or
+the key are your own, and no address is built in: `rrotor login --url <where your Ada answers>`, or
 GLYPHH_ADA_URL and GLYPHH_API_KEY. With either missing, it stops and says how to set it.
 
     python run.py --eml application.eml [--role "Backend Engineer"] [--keep]
@@ -52,10 +52,10 @@ def main() -> None:
     parser.add_argument("--prefix", default=steps.PREFIX, help="what your models' names begin with")
     parser.add_argument("--stdin", action="store_true")
     args = parser.parse_args()
-    from glyphh import Ada, AdaError
+    from rrotor_client import Ada, AdaError
 
     try:
-        ada = Ada()  # GLYPHH_ADA_URL, else the address glyphh login kept: nothing is built in
+        ada = Ada()  # GLYPHH_ADA_URL, else the address rrotor login kept: nothing is built in
     except AdaError as err:
         sys.exit(err.message)
     signals = json.loads(Path(args.greenhouse).read_text()) if args.greenhouse else None

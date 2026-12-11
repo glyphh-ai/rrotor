@@ -20,7 +20,7 @@ provisioning: Glyphh's is in `glyphh-ai/server`, `docs/architecture.md`) is opti
 | Part | What it is |
 |---|---|
 | **Claude** | Claude Code, the Claude apps or any MCP client. It has the runtime as a connector: it writes, deploys and calls a program with the runtime's own tools |
-| **Apps** | Anyone's software, calling the runtime's REST API with a runtime key, directly or through the SDKs (`glyphh` on PyPI, `@glyphh-ai/glyphh` on npm, both in this repo's `sdk/`) |
+| **Apps** | Anyone's software, calling the runtime's REST API with a runtime key, directly or through the SDKs (`rrotor` on PyPI, `@glyphh-ai/glyphh` on npm, both in this repo's `sdk/`) |
 | **rrotor** | This repo: the daemon `rrotord` and the program SDK `rrotor`, in the image `ghcr.io/glyphh-ai/rrotor`. One per volume |
 | **The server** | Optional: whatever `RROTOR_SERVER` names, a server that speaks the link protocol ([the link](../reference/link-protocol.md)), such as Glyphh's. It makes runtime keys and runtime tokens, vouches for a sign-in, holds the runtime's link, and provisions hosted machines. Never on the data path. There is no default: with none set, rrotor has no link and calls nobody, and its callers use runtime keys |
 | **The platform** | Optional: that server's web app, where a person makes and starts machines and makes runtime keys. Its one origin, when rrotor is told it (`RROTOR_PLATFORM_ORIGIN`), may read a rrotor from the browser ([the machine's folders](folders.md), [the work routes](../reference/work-api.md)) |

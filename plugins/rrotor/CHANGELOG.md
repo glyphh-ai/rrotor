@@ -4,6 +4,12 @@ Newest first. The version is `.claude-plugin/plugin.json`'s and the marketplace'
 plugin in glyphh-ai/glyphh: the entries below 6.0.0 are its history, with its names (`/glyphh`, `plugins/glyphh`,
 `hooks/glyphh`) as they were.
 
+## 6.0.1 — 2026-12-11
+
+The command for a rrotor's Ada models is `rrotor` from `pip install rrotor` (the Python client, 1.0.0, imported as
+`rrotor_client`), no longer `glyphh`: `glyphh` on PyPI is now Glyphh's lifecycle kit. The glyphh-cli and ada skills
+and the README say so. The image's built-in `glyphh` CLI and `import glyphh` in the sandbox are unchanged.
+
 ## 6.0.0 — 2026-12-07
 
 Breaking: the plugin moved to glyphh-ai/rrotor and is named `rrotor`. Nothing it does to a rrotor changed.

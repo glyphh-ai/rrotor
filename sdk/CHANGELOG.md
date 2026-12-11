@@ -1,6 +1,19 @@
 # The SDKs' changelog
 
-Both packages carry one version; a tag `sdk-v<version>` publishes both.
+From 1.0.0 the two packages carry their own versions: a tag `sdk-v<version>` publishes the Python client to PyPI,
+a tag `npm-v<version>` the TypeScript client to npm.
+
+## Python 1.0.0 — 2026-12-11
+
+The Python client is `rrotor` on PyPI, 1.0.0: the same code as 7.1.0 below, renamed. `glyphh` on PyPI is now
+Glyphh's lifecycle kit (7.0.0, from glyphh-ai/glyphh), and its versions up to 6.2.0 are the retired Ada Cloud client.
+
+- `pip install rrotor`; the import is `rrotor_client` (`from rrotor_client import Ada, Runtime, Rrotor`), since
+  programs on a rrotor import `rrotor` itself; the command is `rrotor` (`rrotor login --url ...`, `rrotor decide ...`,
+  `rrotor rrotor logs -f`), also `python -m rrotor_client`.
+- Unchanged: what it sends and reads (contract 5), the environment variables (`RROTOR_URL`, `RROTOR_TOKEN`,
+  `GLYPHH_API_KEY`, `GLYPHH_ADA_URL`), the key prefix `glyphh_ak_`, and what it keeps in `~/.glyphh/`.
+- The TypeScript client stays `@glyphh-ai/glyphh` 7.1.0 on npm until it moves.
 
 ## 7.1.0 — 2026-12-07
 

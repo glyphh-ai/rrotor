@@ -16,8 +16,8 @@ anything.
 ## What you need
 
 - The `ada_*` tools of the person's own rrotor (its MCP server, added to Claude). If they are not there, use
-  `scripts/run.py` instead (it asks Ada through the Glyphh SDK with the person's own key, at the person's own Ada:
-  `pip install glyphh pypdf`, then `glyphh login --url <where their Ada answers>`), and tell the person that is
+  `scripts/run.py` instead (it asks Ada through the rrotor SDK with the person's own key, at the person's own Ada:
+  `pip install rrotor pypdf`, then `rrotor login --url <where their Ada answers>`), and tell the person that is
   what you did. No address is built in: when a script stops and says no address is set, ask the person where their
   Ada runs (their rrotor's address); never guess an address.
 - Python 3.11 or later with `pypdf` (`pip install pypdf`) to read PDF files.
@@ -29,8 +29,8 @@ Call `ada_models`. The screener's six models are named `screener-fit`, `screener
 `screener-others`, `screener-made` and `screener-greenhouse`. If any is missing, set the screener up:
 
 ```
-pip install glyphh pypdf
-glyphh login --url <where your Ada answers>   # once; or set GLYPHH_ADA_URL and GLYPHH_API_KEY
+pip install rrotor pypdf
+rrotor login --url <where your Ada answers>   # once; or set GLYPHH_ADA_URL and GLYPHH_API_KEY
 python scripts/seed.py
 ```
 

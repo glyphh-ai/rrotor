@@ -62,7 +62,7 @@ Apache License 2.0 ([LICENSE](LICENSE)) for everything except two folders that c
 
 ## The plugin, the SDKs and the contract
 
-`plugins/` (the Claude Code plugins and the marketplace in `.claude-plugin/`), `sdk/` (the `glyphh` packages on PyPI
+`plugins/` (the Claude Code plugins and the marketplace in `.claude-plugin/`), `sdk/` (`rrotor` on PyPI, the TypeScript client on npm,
 and npm) and `contract/` (what both SDKs are tested against) have their own checks, outside the gates above:
 
 ```sh
@@ -77,6 +77,7 @@ CI runs them in `plugins.yml` and `sdks.yml`. Both SDKs carry one version, a cha
 [`sdk/CHANGELOG.md`](sdk/CHANGELOG.md), and a change to the plugin in
 [`plugins/rrotor/CHANGELOG.md`](plugins/rrotor/CHANGELOG.md) with its version raised in `plugin.json` and the
 marketplace. The pinned rrotor release is one value in two files (`skills/rrotor/scripts/rrotor.sh` and
-`hooks/rrotor/rrotor.ts`). Only maintainers publish the SDKs (a tag `sdk-v<version>`).
+`hooks/rrotor/rrotor.ts`). Only maintainers publish the SDKs (a tag `sdk-v<version>` publishes `rrotor` to PyPI, a tag `npm-v<version>` the
+TypeScript client to npm; `.github/workflows/publish.yml`).
 
 Questions: support@glyphh.ai.
