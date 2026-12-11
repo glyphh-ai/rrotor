@@ -669,7 +669,7 @@ test("a server of a newer contract is refused clearly, never read", async () => 
     await assert.rejects(ada.models(), (e) => {
       assert.ok(e instanceof ClientTooOldError);
       assert.deepEqual([e.code, e.contract, e.supported], ["E_CLIENT_TOO_OLD", 6, 5]);
-      assert.match(e.message, /contract 6.*npm install @glyphh-ai\/glyphh@latest/);
+      assert.match(e.message, /contract 6.*npm install rrotor@latest/);
       return true;
     });
     assert.equal(calls.length, 1);

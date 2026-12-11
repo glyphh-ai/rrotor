@@ -1,4 +1,4 @@
-# @glyphh-ai/glyphh
+# rrotor
 
 Two clients, for TypeScript and JavaScript, of a [rrotor](https://github.com/glyphh-ai/rrotor) you host yourself
 (open source, the image `ghcr.io/glyphh-ai/rrotor`): `Ada`, for the Ada models your rrotor keeps, and `Runtime`, for
@@ -7,7 +7,7 @@ address the package falls back to. Node 18 or later (or any runtime with `fetch`
 rrotor's repository, under [`sdk/typescript`](https://github.com/glyphh-ai/rrotor/tree/main/sdk/typescript).
 
 ```bash
-npm install @glyphh-ai/glyphh
+npm install rrotor
 ```
 
 ## Point it at your rrotor
@@ -32,7 +32,7 @@ The credential is one of your rrotor's runtime keys (a local rrotor: its local t
 ## Ada: decisions from your own precedents
 
 ```ts
-import { Ada } from "@glyphh-ai/glyphh";
+import { Ada } from "rrotor";
 
 const ada = new Ada();          // RROTOR_URL and GLYPHH_API_KEY; or new Ada({ url: "https://rrotor.example.com", key })
 
@@ -87,7 +87,7 @@ for up to `new Ada({ retryDeadline })` seconds (default 30; 0: never).
 alone, a model made or backtested with another name is refused (`AdaVersionUnknownError`), and `upgrade()` answers
 `NoChangeError`. A new Ada comes with a new image of the rrotor. The SDK speaks contract `SUPPORTED_CONTRACT` (5); a
 server that speaks a newer one is refused, never read half-understood: `ClientTooOldError` (`contract`,
-`supported`), saying to `npm install @glyphh-ai/glyphh@latest`.
+`supported`), saying to `npm install rrotor@latest`.
 
 SDK 3.0's calls still work: `record`, `query`, `facts`, `probabilities`, `learn` and `call(fn, inputs)` go through
 `POST /v1/runs` and answer a `Result` (`run_id`, `status`, `data`, ...), at once.
@@ -101,7 +101,7 @@ schedules, a SQLite database and approvals) and your **CLIs** (a kind of program
 at a time in the same sandbox).
 
 ```ts
-import { Runtime } from "@glyphh-ai/glyphh";
+import { Runtime } from "rrotor";
 
 const rt = new Runtime();                          // RROTOR_URL and RROTOR_TOKEN; or new Runtime({ url, token })
 await rt.deploy({ path: "./daily_sales" });         // the folder's HEAD commit (Node), or { repo, commit, token? }
@@ -158,7 +158,7 @@ is its stream's own: a daemon line has `level` and `message`, an audit event its
 is handled its `run_id`, `program` and `initiator`. `Rrotor` is `Runtime` by the product's name.
 
 ```ts
-import { Rrotor } from "@glyphh-ai/glyphh";
+import { Rrotor } from "rrotor";
 
 const rt = new Rrotor({ url: "https://rrotor.example.com", token: key });   // or new Rrotor(): RROTOR_URL, RROTOR_TOKEN
 for await (const line of rt.logs({ follow: true, level: "warning" })) {

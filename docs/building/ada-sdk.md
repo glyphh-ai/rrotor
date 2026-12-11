@@ -10,7 +10,7 @@ glyphh-ai/glyphh up to 7.0.0; `glyphh` on PyPI is now Glyphh's lifecycle kit, so
 | What | Where | Install |
 |---|---|---|
 | Python SDK and the `rrotor` command | [`sdk/python`](../../sdk/python) | `pip install rrotor` (1.0.0; [changelog](../../sdk/CHANGELOG.md)) |
-| TypeScript and JavaScript SDK | [`sdk/typescript`](../../sdk/typescript) | `npm install @glyphh-ai/glyphh` (7.1.0) |
+| TypeScript and JavaScript SDK | [`sdk/typescript`](../../sdk/typescript) | `npm install rrotor` (1.0.0) |
 | The contract both are tested against (contract 5) | [`contract`](../../contract) | |
 | The Claude Code plugin (the rrotor skills, the Ada skill, the command's skill) | [`plugins/rrotor`](../../plugins/rrotor) | `/plugin marketplace add glyphh-ai/rrotor`, then `/plugin install rrotor@rrotor` |
 | The engine, `glyphh_kernel` and `glyphh_spec` | [`kernel`](https://github.com/glyphh-ai/glyphh/tree/main/kernel) in glyphh-ai/glyphh | pinned by commit in this repo's `pyproject.toml` |
@@ -76,7 +76,7 @@ tickets.activate(1)                                           # and the first on
 ## TypeScript
 
 ```ts
-import { Ada } from "@glyphh-ai/glyphh";
+import { Ada } from "rrotor";
 
 const ada = new Ada();                         // GLYPHH_ADA_URL and GLYPHH_API_KEY; or new Ada({ url, key })
 
