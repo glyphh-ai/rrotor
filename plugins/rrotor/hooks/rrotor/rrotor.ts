@@ -9,7 +9,7 @@ import type { Host } from './host'
 
 /** The rrotor release this plugin was made against: what the rrotor skill's script installs (its PINNED_VERSION,
  *  which CI holds equal to this), and what /rrotor offers to update to. */
-export const RROTOR_PINNED = '1.7.2'
+export const RROTOR_PINNED = '1.8.0'
 
 /** What is said, and all that is done, while no address is set. */
 export const HOW_TO_SET =

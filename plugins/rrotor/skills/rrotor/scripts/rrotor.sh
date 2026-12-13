@@ -27,7 +27,7 @@
 # {"ok": false, "error": ...}. The container is given no server: it calls nobody.
 set -eu
 
-PINNED_VERSION="1.7.2"                  # the rrotor release this plugin release was made against (CI holds it equal to hooks/rrotor/rrotor.ts)
+PINNED_VERSION="1.8.0"                  # the rrotor release this plugin release was made against (CI holds it equal to hooks/rrotor/rrotor.ts)
 IMAGE_REPO="ghcr.io/glyphh-ai/rrotor"
 NAME="glyphh-rrotor"
 VOLUME="glyphh-rrotor-data"

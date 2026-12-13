@@ -76,10 +76,10 @@ test('where it stands: not answering, no token, a wrong token, up; each in one l
 })
 
 test('behind the pinned release: only an older release is; a dev build is not', () => {
-  expect(R.RROTOR_PINNED).toBe('1.7.2')
-  expect(R.isBehind('1.7.1')).toBe(true)
+  expect(R.RROTOR_PINNED).toBe('1.8.0')
+  expect(R.isBehind('1.7.2')).toBe(true)
   expect(R.isBehind('0.9.9')).toBe(true)
-  expect(R.isBehind('1.7.2')).toBe(false)
+  expect(R.isBehind('1.8.0')).toBe(false)
   expect(R.isBehind('1.10.0')).toBe(false)
   expect(R.isBehind('0.0.0+dev')).toBe(false)
   expect(R.isBehind('')).toBe(false)

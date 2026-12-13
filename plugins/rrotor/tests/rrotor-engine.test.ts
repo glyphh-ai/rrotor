@@ -29,8 +29,8 @@ function world(on: On, surface: 'terminal' | 'desktop', env: Record<string, stri
     ran.push([...e.argv])
     // The rrotor skill's script: the pinned release pulled and run on the same volume.
     const from = rrotor.s.version
-    rrotor.s.version = '1.7.2'
-    const out = `RROTOR_URL=${address}\n${JSON.stringify({ ok: true, from, to: '1.7.2' })}\n`
+    rrotor.s.version = '1.8.0'
+    const out = `RROTOR_URL=${address}\n${JSON.stringify({ ok: true, from, to: '1.8.0' })}\n`
     return { value: { exitCode: 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('session.surface', () => ({ value: surface }))
@@ -79,12 +79,12 @@ for (const surface of SURFACES) {
   test(`${surface}: the address from RROTOR_URL: the panel shows it, where it came from, that it answers, and its version`, async ($, on) => {
     const at = 'https://rrotor.example.test'
     const w = world(on, surface, { RROTOR_URL: at, RROTOR_TOKEN: TOKEN }, at)
-    w.s.version = '1.7.2'
-    expect((await run($, '')).text).toBe(`rrotor 1.7.2 at ${at} (RROTOR_URL).`)
+    w.s.version = '1.8.0'
+    expect((await run($, '')).text).toBe(`rrotor 1.8.0 at ${at} (RROTOR_URL).`)
     const ui = await $.ui.mount(pane(surface))
     expect(await ui.find({ type: 'Text', text: at })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: 'RROTOR_URL' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: 'Answering · rrotor 1.7.2' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'Answering · rrotor 1.8.0' })).toBeDefined()
     expect(await ui.find({ type: 'Button', key: 'rrotor-update' })).toBeUndefined()
     expect(w.s.calls.map(c => c.url)).toEqual([`${at}/v1/health`])
 
@@ -94,26 +94,26 @@ for (const surface of SURFACES) {
     expect(w.s.strays).toEqual([])
   })
 
-  test(`${surface}: the address from the installer's file; an older rrotor says "Update to 1.7.2" and update runs the skill's script`, async ($, on) => {
+  test(`${surface}: the address from the installer's file; an older rrotor says "Update to 1.8.0" and update runs the skill's script`, async ($, on) => {
     const w = world(on, surface)
     w.files.set(URL_FILE, `${ADDRESS}\n`)
     w.files.set(TOKEN_FILE, `${TOKEN}\n`)
-    expect((await run($, '')).text).toBe(`rrotor 1.5.0 at ${ADDRESS} (${URL_FILE}). Update to 1.7.2: /rrotor update`)
+    expect((await run($, '')).text).toBe(`rrotor 1.5.0 at ${ADDRESS} (${URL_FILE}). Update to 1.8.0: /rrotor update`)
     const ui = await $.ui.mount(pane(surface))
     expect(await ui.find({ type: 'Text', text: ADDRESS })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: URL_FILE })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: 'Update to 1.7.2' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'Update to 1.8.0' })).toBeDefined()
     await ui.press({ key: 'rrotor-update' })
     expect(w.ran).toHaveLength(1)
     expect(w.ran[0]?.[0]).toBe('sh')
     expect(String(w.ran[0]?.[1])).toEndWith('/skills/rrotor/scripts/rrotor.sh')
     expect(w.ran[0]?.[2]).toBe('update')
-    expect(await ui.find({ type: 'Text', text: 'rrotor updated from 1.5.0 to 1.7.2. Claude Code loads its tools again at /mcp or its next start.' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: 'Answering · rrotor 1.7.2' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'rrotor updated from 1.5.0 to 1.8.0. Claude Code loads its tools again at /mcp or its next start.' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'Answering · rrotor 1.8.0' })).toBeDefined()
     expect(await ui.find({ type: 'Button', key: 'rrotor-update' })).toBeUndefined()
 
     // /rrotor update: the same script, answered in a line.
-    expect((await run($, 'update')).text).toBe('rrotor updated from 1.7.2 to 1.7.2. Claude Code loads its tools again at /mcp or its next start.')
+    expect((await run($, 'update')).text).toBe('rrotor updated from 1.8.0 to 1.8.0. Claude Code loads its tools again at /mcp or its next start.')
     expect(w.ran).toHaveLength(2)
   })
 
