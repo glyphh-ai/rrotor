@@ -53,11 +53,19 @@ runs the callee as a child run of the caller and answers the child's Result's da
 - **As itself:** the child runs as the callee, with the callee's own manifest, secrets and grants. Its clearance is
   the caller's run's, so the clearance of a chain is the least along it: a caller with low clearance cannot read
   through a callee with high clearance.
-- **A chain:** every call carries its chain: a depth, the path of `program.function` entries, and a shared budget.
-  A call past the depth (`RROTOR_CALL_DEPTH`, 4 by default) is refused `E_CALL_DEPTH`. A call of a function already
-  in the path is refused `E_CALL_CYCLE`. The chain's children share a budget of runs (`RROTOR_CALL_RUNS`, 32) and
-  seconds from its first run (`RROTOR_CALL_SECONDS`, 900), and inference tokens (`RROTOR_CHAIN_TOKENS`, none by
-  default), kept on `/data`; once it is spent, a call is refused `E_BUDGET`.
+- **A chain, braked by its budget alone:** every call carries its chain: its depth, the last 16 `program.function`
+  entries of its path, and a shared budget. There is no depth cap and no cycle rule: a function may call itself, and
+  a chain goes as deep as its budget lets it. The chain's children share a budget of runs (`RROTOR_CALL_RUNS`, 32 by
+  default) and seconds from its first run (`RROTOR_CALL_SECONDS`, 900), and inference tokens
+  (`RROTOR_CHAIN_TOKENS`, none by default), kept on `/data`; once it is spent, a call is refused `E_BUDGET`. The
+  owner sets them as high as they like.
+- **A caller parks while its child runs:** a call stops the caller's function at the call, and the run gives back
+  its worker, thread and sandbox (its status stays `running`), so a waiting caller costs a record, not memory. Once
+  the child ends or waits, the caller's function runs again from its start: its checkpoints and earlier calls answer
+  what they answered, and what it asked rrotor for (its CLIs, connections, agents, graph, Ada, DuckDB, catalog,
+  `once`, `recur`) is answered from the run's journal, not asked again. Its own effects outside a checkpoint (files
+  it writes, HTTP, `emit`) run again: put what must happen once in a checkpoint. A REST or MCP call answers once the
+  run ends or waits for a person, as before.
 - **Once per run:** a call is a checkpoint. The same call again (the same callee, inputs and `key`) answers what it
   answered, and a resumed run never opens a second child.
 - **A child that waits puts its caller in waiting.** The caller's run waits with the child's step and prompt, and
@@ -95,10 +103,11 @@ its body.
   is told its end.
 - **At most once:** an event id runs a function at most once. A hook sent twice, or a publication applied again
   after a crash, adds nothing. Done events are kept, and deduped, for 30 days.
-- **Its cause's chain:** a triggered run carries the chain of the run that caused its event, one deeper, with that
-  run's function in the path. So a loop (a function triggered by its own publication, or A triggering B triggering
-  A) is stopped: its event goes straight to dead letter with `E_CALL_CYCLE` or `E_CALL_DEPTH`, never retried. A
-  triggered run starts a budget of its own.
+- **Its cause's chain:** a triggered run carries the chain of the run that caused its event, one deeper, and counts
+  one more run of that chain's lineage, whose seconds run from its first run. So a loop (a function triggered by its
+  own publication, or A triggering B triggering A) is stopped by the same budget: once the lineage passes
+  `RROTOR_CALL_RUNS` runs or `RROTOR_CALL_SECONDS`, its event goes straight to dead letter with `E_BUDGET`, never
+  retried. A triggered run starts a budget of its own for its calls.
 - **Bounded:** at most `RROTOR_TRIGGER_CONCURRENCY` triggered runs (4) go at once; the rest wait in the queue and are
   never dropped. A hook is refused `503 E_QUEUE_FULL` (with `Retry-After`) while `RROTOR_TRIGGER_QUEUE` events
   (10,000) wait, so its sender keeps it and sends it again. rrotor's own events are always kept.

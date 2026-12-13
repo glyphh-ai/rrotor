@@ -24,6 +24,8 @@ RUN uv pip install -q --no-cache --target /clis/usr/local/lib/rrotor-sdk --pytho
 FROM os AS build
 WORKDIR /src
 COPY pyproject.toml uv.lock ./
+# glyphh-kernel, vendored (vendor/glyphh-kernel/VENDORED.md): the lock names it by this path
+COPY vendor ./vendor
 RUN uv export --frozen --no-dev --no-emit-project --no-hashes -o /tmp/requirements.txt >/dev/null \
  && uv venv -q /opt/rrotord --python /usr/bin/python3 \
  && uv pip install -q --no-cache --python /opt/rrotord/bin/python -r /tmp/requirements.txt

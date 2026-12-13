@@ -76,9 +76,7 @@ without one is a failed run's, or is raised inside a cluster or at start.
 |---|---|---|
 | `E_CALL_UNDECLARED` | in a program | `ctx.call` of a function the calling function's `calls` does not name ([calls](../concepts/runs.md#calls)) |
 | `E_CALL_DENIED` | in a program, 403 | No grant of `call` in the access plan lets this program call it (or no plan is kept), with `decision` |
-| `E_CALL_DEPTH` | in a program, dead letter | The call, or a triggered run, would go past the chain's depth (`RROTOR_CALL_DEPTH`, 4) |
-| `E_CALL_CYCLE` | in a program, dead letter | The function is in the chain's path already: A calls B calls A, or a run triggered by its own event |
-| `E_BUDGET` | in a program | The chain's runs (`RROTOR_CALL_RUNS`) or seconds (`RROTOR_CALL_SECONDS`) are spent |
+| `E_BUDGET` | in a program, dead letter | The chain's runs (`RROTOR_CALL_RUNS`) or seconds (`RROTOR_CALL_SECONDS`) are spent, or a lineage of triggered runs spent them (a trigger loop): the one brake on a chain |
 | `E_CALL` | in a program | A child that ended other than `done` with no code of its own (cancelled, expired) |
 | `E_HISTORY_UNDECLARED` | in a program | `ctx.history` by a program whose manifest does not say `"history": "read"` ([history](../concepts/runs.md#history)) |
 | `E_HISTORY` | in a program | An ask history does not take: a `limit` outside 1 to 500, a `since` that is not text |

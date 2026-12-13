@@ -39,7 +39,7 @@ nothing upstream: it reads the health and revenue datasets and the renewal risk 
 1. Deploy every program, then the access plan, `access_plan.json` (each reader's grant of each dataset, the
    monitor's, and the call of `customer_resolve.review` by the review page), and `access_plan_expansion.json` with
    the last program.
-2. Set `RROTOR_CALL_DEPTH=8`: a source's publication wakes a chain seven runs deep, past the default of 4.
+2. Nothing to set for depth: a source's publication wakes a chain seven runs deep, within the default budget.
 3. Run the five sources (or wait for their schedules). The rest runs by itself.
 4. Review the pending pairs in `customer_resolution_review`.
 

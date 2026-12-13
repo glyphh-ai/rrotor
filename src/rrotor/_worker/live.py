@@ -156,6 +156,7 @@ class Live:
         self.channel, self.landlock = channel, landlock
         self.program: ModuleType | BaseException = ImportError("The program is not imported yet.")
         self.lanes: dict[str, Lane] = {}
+        self.started: list[threading.Thread] = []  # each run's thread, until it is joined once it is gone
         self.threads: dict[int, Lane] = {}  # each run's thread, for what it prints
         self.lock = threading.Lock()
         self.count = 0
@@ -188,8 +189,20 @@ class Live:
                 event.set()
             return
         if op == "start" and run and run not in self.lanes:
+            # the threads of runs gone, joined: a thread never joined keeps its stack, counted in the data limit,
+            # and a version serving thousands of runs (a recursion, each caller parked) would run out of it
+            for gone in [t for t in self.started if not t.is_alive()]:
+                gone.join()
+                self.started.remove(gone)
             started = self.lanes[run] = Lane(self, run, message)
-            started.thread.start()
+            try:
+                started.thread.start()
+            except RuntimeError as err:  # no thread to be had (the data limit): the run fails now, never hangs
+                del self.lanes[run]
+                started.send("result", result=failure("run", "E_WORKER", f"No thread for the run: {err}").to_json())
+                started.send("ended", result=None)
+                return
+            self.started.append(started.thread)
             return
         lane = self.lanes.get(run)
         if lane is None:

@@ -789,9 +789,7 @@ async def call(s: Services, data: dict[str, Any], caller: str = "claude", origin
     if sent is not None:  # another rrotor's run called: this one joins its chain (rrotord/federation.py)
         r = s.runner
         run_id = new_id(r.node())
-        chain, spent = federation.joined(
-            sent, run_id, f"{program}.{function}", r.call_depth, r.call_runs, r.call_seconds
-        )
+        chain, spent = federation.joined(sent, run_id, f"{program}.{function}", r.call_runs, r.call_seconds)
         r.chains.add(run_id, runs=spent)
         joined = {"run_id": run_id, "chain": chain, "initiator": federation.initiator(sent, initiator_of(current()))}
     run = await s.runner.call(

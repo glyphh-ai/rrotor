@@ -60,8 +60,7 @@ None is needed: everything that runs is free ([the licence](../concepts/licence.
 | Variable | Default | Meaning |
 |---|---|---|
 | `RROTOR_UNATTENDED_CLEARANCE` | `1` | The clearance, 0 to 1, a run nobody called reads with: a schedule's, a trigger's ([access control](../concepts/access-control.md#classification-and-clearance)). A triggered run never reads with more than the run that caused its event |
-| `RROTOR_CALL_DEPTH` | `4` | How deep a chain of calls and triggered runs goes (`E_CALL_DEPTH`) ([calls](../concepts/runs.md#calls)) |
-| `RROTOR_CALL_RUNS`, `RROTOR_CALL_SECONDS` | `32`, `900` | A chain's budget: the child runs it may open, and the seconds from its first run (`E_BUDGET`); kept on `/data/chains/` |
+| `RROTOR_CALL_RUNS`, `RROTOR_CALL_SECONDS` | `32`, `900` | A chain's budget, its one brake (no depth cap, a function may call itself): the child runs it may open, and the seconds from its first run; a lineage of triggered runs counts against it too (`E_BUDGET`); kept on `/data/chains/`; as high as the owner likes ([calls](../concepts/runs.md#calls)). `RROTOR_CALL_DEPTH` is no longer read |
 | `RROTOR_BACKUP` | `on` when hosted, else `off` | Whether this rrotor backs itself up to Glyphh's storage ([backups](../concepts/backups.md)); needs the link and its runtime token, never a storage key |
 | `RROTOR_BACKUP_HOURS` | `24` | How often a backup is made |
 | `RROTOR_RESTORE`, `RROTOR_RESTORE_AT` | none | Set by Glyphh to restore a backup at the next boot: its key, and the time that asks for it (restored once per time) |

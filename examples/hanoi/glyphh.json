@@ -1,0 +1,24 @@
+{
+  "name": "hanoi",
+  "version": 1,
+  "description": "The Tower of Hanoi solved by recursion through rrotor runs: solve calls itself for each half of the tower, down to one disc",
+  "python": "3.13",
+  "functions": {
+    "solve": {
+      "writes": false,
+      "ui": "tower.html",
+      "description": "Move a tower of discs from one peg to another: the moves, and the tree of runs that found them (n discs: 2^n - 2 child runs, within the rrotor's call budget)",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "discs": { "type": "integer", "minimum": 0, "maximum": 16, "default": 5 },
+          "from": { "type": "string", "enum": ["A", "B", "C"], "default": "A" },
+          "to": { "type": "string", "enum": ["A", "B", "C"], "default": "C" }
+        },
+        "additionalProperties": false
+      },
+      "calls": ["hanoi.solve"]
+    }
+  },
+  "limits": { "seconds": 60, "memory_mb": 128 }
+}

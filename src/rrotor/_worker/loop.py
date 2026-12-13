@@ -78,14 +78,15 @@ ASKS["connection"] = "E_CONNECTION"
 
 
 def context(start: dict[str, Any], sink: Callable[[str, dict[str, Any]], None], asked: Ask) -> Ctx:
-    """A run's ctx from its `start`: what it was called with, and what it asks rrotor for, through `asked`."""
+    """A run's ctx from its `start`: what it was called with, and what it asks rrotor for, through `asked` (each ask
+    answered from the run's journal when it runs again after a call: RunState.asked)."""
     box = start.get("sandbox") or {}
     secrets = start.pop("secrets", None) or {}  # {declared, values}: the values kept in ctx alone
 
     def asking(op: str) -> Callable[[dict[str, Any]], dict[str, Any]]:
-        return lambda ask: asked(op, ask, ASKS[op])
+        return lambda ask: ctx._state.asked(op, ask, lambda: asked(op, ask, ASKS[op]))
 
-    return Ctx(
+    ctx = Ctx(
         inputs=dict(start.get("inputs") or {}),
         approvals=frozenset(start.get("approvals") or ()),
         state=RunState.from_json(start.get("state")),
@@ -111,6 +112,7 @@ def context(start: dict[str, Any], sink: Callable[[str, dict[str, Any]], None], 
         connections=Connections(start.get("connections"), asking("connection")),
         folders=start.get("folders") or (),
     )
+    return ctx
 
 
 def call(program: ModuleType, function: str, ctx: Ctx) -> Outcome:
@@ -282,6 +284,9 @@ class Worker:
         while True:
             self.channel.send("result", result=outcome.result.to_json(), pending=outcome.pending)
             message = self.inbox.get()
+            if message is not None and message.get("op") == "release":  # parked on a call: gone, no `end`
+                ctx.close()
+                return 0
             if message is None or message.get("op") != "continue":
                 return self._finish(program, ctx)
             ctx._state = RunState.from_json(message.get("state"))

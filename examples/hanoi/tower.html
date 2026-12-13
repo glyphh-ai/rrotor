@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tower of Hanoi</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@900&family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* hanoi's page, shown in Claude with solve's Result (examples/hanoi/README.md): the tree of runs that found the
+   moves, and the tower played move by move. Glyphh's look: ink with its grid, Montserrat titles, the bridge. */
+:root{color-scheme:dark;--ink:#06060b;--paper:#f3efe9;--body:#c9c4d6;--muted:#a9a5b6;--orange:#ff9f43;--peach:#ffd9a8;
+  --purple:#9b8cff;--line:rgba(255,255,255,.14);--bridge:linear-gradient(92deg,#ff9f43 5%,#ffd9a8 45%,#9b8cff 100%)}
+*{box-sizing:border-box}
+body{margin:0;padding:22px;background:var(--ink);color:var(--paper);font:15px/1.5 Inter,system-ui,sans-serif;
+  background-image:linear-gradient(rgba(255,255,255,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.045) 1px,transparent 1px);
+  background-size:80px 80px;-webkit-font-smoothing:antialiased}
+h1{margin:0;font:900 30px/1 Montserrat,Inter,system-ui,sans-serif;letter-spacing:-.03em;text-transform:uppercase}
+h1 em{font-style:normal;background:var(--bridge);-webkit-background-clip:text;background-clip:text;color:transparent}
+h2{margin:0 0 12px;font:900 16px/1 Montserrat,Inter,system-ui,sans-serif;letter-spacing:.02em;text-transform:uppercase}
+.sub{margin:8px 0 18px;color:var(--body)}
+.stats{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px}
+.stat{padding:7px 14px;border:1.5px solid rgba(255,255,255,.28);border-radius:999px;background:rgba(255,255,255,.06);
+  font-size:12px;font-weight:700;letter-spacing:.16em;text-transform:uppercase}
+.stat b{color:var(--peach)}
+.card{border:1px solid var(--line);border-radius:20px;background:rgba(255,255,255,.04);padding:18px;margin-bottom:16px;position:relative;overflow:hidden}
+.card::before{content:"";position:absolute;inset:0 0 auto;height:3px;background:var(--bridge)}
+svg{display:block;width:100%;height:auto}
+.legend{display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:10px;height:10px;border-radius:50%;display:inline-block}
+.controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+button{font:700 13px Inter,system-ui,sans-serif;letter-spacing:.04em;padding:9px 18px;border-radius:999px;cursor:pointer;
+  border:0;background:var(--bridge);color:var(--ink)}
+button.quiet{border:1.5px solid rgba(255,255,255,.28);background:rgba(255,255,255,.05);color:var(--paper)}
+button:focus-visible{outline:2px solid #ffb878;outline-offset:2px}
+.move{font-family:"JetBrains Mono",ui-monospace,monospace;color:var(--peach);font-size:13px}
+.empty{color:var(--body)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>Tower of <em>Hanoi</em></h1>
+<p class="sub" id="sub">Waiting for the runs to finish.</p>
+<div class="stats" id="stats" hidden></div>
+<section class="card" id="treecard" hidden>
+  <h2>The runs that solved it</h2>
+  <svg id="tree" role="img" aria-label="The tree of runs"></svg>
+  <div class="legend" id="legend"></div>
+</section>
+<section class="card" id="towercard" hidden>
+  <h2>The tower</h2>
+  <svg id="tower" viewBox="0 0 600 236" role="img" aria-label="The tower, played move by move"></svg>
+  <div class="controls">
+    <button type="button" id="play">Play</button>
+    <button type="button" class="quiet" id="reset">Start again</button>
+    <span class="move" id="move" aria-live="polite"></span>
+  </div>
+</section>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const NS = "http://www.w3.org/2000/svg";
+  const COLOURS = ["#ff9f43", "#ffc28a", "#ffd9a8", "#b9aeff", "#9b8cff"]; // by depth, again from the sixth
+  const SHOWN = 7; // the tree's levels drawn: a run of 12 discs is 4,095 runs, past what a dot each can show
+  const el = (tag, attrs, parent) => {
+    const e = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (parent) parent.append(e);
+    return e;
+  };
+  let state = null, timer = null;
+
+  function count(node) { return 1 + node.children.reduce((n, c) => n + count(c), 0); }
+  function depthOf(node) { return node.children.length ? 1 + Math.max(...node.children.map(depthOf)) : 0; }
+
+  function drawTree(root) {
+    const svg = $("tree");
+    svg.replaceChildren();
+    const levels = Math.min(depthOf(root) + 1, SHOWN), W = 600, rowH = 50, top = 40, H = top + (levels - 1) * rowH + 20;
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    const place = (node, depth, lo, hi) => {
+      const x = (lo + hi) / 2, y = top + depth * rowH;
+      if (depth + 1 < SHOWN) node.children.forEach((c, i) => {
+        const mid = (lo + hi) / 2, clo = i ? mid : lo, chi = i ? hi : mid, cx = (clo + chi) / 2, cy = top + (depth + 1) * rowH;
+        el("path", { d: `M${x} ${y} C${x} ${(y + cy) / 2} ${cx} ${(y + cy) / 2} ${cx} ${cy}`, fill: "none",
+          stroke: "rgba(255,255,255,.22)", "stroke-width": 1.5 }, svg);
+        place(c, depth + 1, clo, chi);
+      });
+      const r = Math.max(2.5, 14 - depth * 2.2);
+      const dot = el("circle", { cx: x, cy: y, r, fill: COLOURS[depth % COLOURS.length] }, svg);
+      el("title", {}, dot).textContent = `${node.function}: ${node.discs} disc${node.discs === 1 ? "" : "s"} ${node.from}→${node.to}, ${node.moves} moves`;
+      if (depth < 2) {
+        const t = el("text", { x, y: y - r - 6, "text-anchor": "middle", fill: "#f3efe9", "font-size": 11,
+          "font-family": "Inter, system-ui, sans-serif", "font-weight": 700 }, svg);
+        t.textContent = `${node.discs} ${node.from}→${node.to}`;
+      }
+    };
+    place(root, 0, 0, W);
+    const deepest = depthOf(root);
+    const names = Array.from({ length: levels }, (_, i) => i ? `depth ${i}` : "your call");
+    $("legend").replaceChildren(...names.map((name, i) => {
+      const s = document.createElement("span");
+      const dot = document.createElement("i");
+      dot.style.background = COLOURS[i % COLOURS.length];
+      s.append(dot, document.createTextNode(name));
+      return s;
+    }), ...(deepest + 1 > levels ? [document.createTextNode(`and ${deepest + 1 - levels} levels more, to depth ${deepest}`)] : []));
+  }
+
+  function drawTower() {
+    const svg = $("tower");
+    svg.replaceChildren();
+    const pegs = { A: 100, B: 300, C: 500 }, n = state.discs;
+    el("rect", { x: 20, y: 196, width: 560, height: 8, rx: 4, fill: "rgba(255,255,255,.18)" }, svg);
+    for (const [name, x] of Object.entries(pegs)) {
+      el("rect", { x: x - 3, y: 40, width: 6, height: 156, rx: 3, fill: "rgba(255,255,255,.22)" }, svg);
+      const t = el("text", { x, y: 226, "text-anchor": "middle", fill: "#a9a5b6", "font-size": 12,
+        "font-family": "Inter, system-ui, sans-serif", "font-weight": 700 }, svg);
+      t.textContent = name;
+    }
+    const h = Math.min(18, 150 / Math.max(n, 1));
+    for (const [name, x] of Object.entries(pegs)) {
+      state.pegs[name].forEach((disc, i) => {
+        const w = 30 + (150 * disc) / Math.max(n, 1);
+        el("rect", { x: x - w / 2, y: 196 - (i + 1) * h, width: w, height: h - 2, rx: (h - 2) / 2,
+          fill: COLOURS[Math.round(((disc - 1) / Math.max(n - 1, 1)) * 4)] }, svg);
+      });
+    }
+    $("move").textContent = state.at ? `move ${state.at} of ${state.moves.length}: disc ${state.moves[state.at - 1][0]} ${state.moves[state.at - 1][1]}→${state.moves[state.at - 1][2]}` : `${state.moves.length} moves to play`;
+  }
+
+  function reset() {
+    clearInterval(timer); timer = null; $("play").textContent = "Play";
+    const pegs = { A: [], B: [], C: [] };
+    for (let d = state.discs; d >= 1; d--) pegs[state.from].push(d);
+    state.pegs = pegs; state.at = 0; drawTower();
+  }
+
+  function step() {
+    if (state.at >= state.moves.length) { clearInterval(timer); timer = null; $("play").textContent = "Play"; return; }
+    const [disc, from, to] = state.moves[state.at];
+    const top = state.pegs[from].pop();
+    if (top !== disc) throw new Error("a move that is not the top disc");
+    state.pegs[to].push(disc); state.at += 1; drawTower();
+  }
+
+  function show(result) {
+    if (!result || !result.tree) return;
+    const root = result.tree;
+    state = { discs: root.discs, from: root.from, moves: result.moves || [] };
+    const runs = count(root);
+    $("sub").textContent = `${root.discs} discs from ${root.from} to ${root.to}, solved by ${runs} runs of solve on this rrotor: each one split its tower in two and called itself for each half, ${depthOf(root)} levels down.`;
+    $("stats").replaceChildren(...[["Moves", state.moves.length], ["Runs", runs], ["Child runs", runs - 1], ["Levels", depthOf(root) + 1]].map(([k, v]) => {
+      const s = document.createElement("span"); s.className = "stat"; s.innerHTML = `${k} <b>${v}</b>`; return s;
+    }));
+    for (const id of ["stats", "treecard", "towercard"]) $(id).hidden = false;
+    drawTree(root); reset();
+  }
+
+  $("play").onclick = () => {
+    if (timer) { clearInterval(timer); timer = null; $("play").textContent = "Play"; return; }
+    if (state.at >= state.moves.length) reset();
+    timer = setInterval(step, Math.max(40, 6000 / Math.max(state.moves.length, 1)));
+    $("play").textContent = "Pause";
+  };
+  $("reset").onclick = () => reset();
+  if (window.rrotor && window.rrotor.result) show(window.rrotor.result);
+  window.addEventListener("rrotor:result", (e) => show(e.detail));
+  window.hanoiShow = show; // for a page opened outside Claude
+})();
+</script>
+</body>
+</html>

@@ -1379,8 +1379,8 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "runs_dead",
         "The dead letter: events (a dataset published, a function done, a graph type written, a hook) whose "
-        "triggered runs failed past their function's retries, or that their chain refused (E_CALL_DEPTH, "
-        "E_CALL_CYCLE): each with its id, event, function, attempts, last run and code; newest first.",
+        "triggered runs failed past their function's retries, or that their chain's budget refused "
+        "(E_BUDGET): each with its id, event, function, attempts, last run and code; newest first.",
         _obj({"program": {"type": "string"}}),
         lambda s, a: ops.runs_dead(s, a),
         True,

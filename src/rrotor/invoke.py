@@ -15,7 +15,7 @@ from rrotor.ctx import Ctx
 from rrotor.errors import ProgramError, Wait
 from rrotor.result import Result
 
-Pending = dict[str, str]
+Pending = dict[str, Any]
 
 
 @dataclass(frozen=True, slots=True)

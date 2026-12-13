@@ -138,12 +138,16 @@ async def test_a_self_triggering_publish_loop_stops_in_dead_letter(env):
     on = {"start": {"on": [{"published": "duck:crm/customers"}], "retry": {"max": 3}}}
     install(env.programs, manifest("crm", duck="write", datasets=DATASETS, functions=on), CRM, sha="a" * 40)
     t = queue(env)
+    env.runner.call_runs = 3  # the budget is the one brake: a lineage of 3 triggered runs, then refused
     await env.runner.call(program="crm", function="start", inputs={})
-    assert await drain(t) == [rows(t)[0]["run_id"]]
+    started = await drain(t)
+    assert len(started) == 4 and [env.records.load(r) is not None for r in started] == [True, True, True, False]
+    lineage = env.records.load(started[2])
+    assert lineage is not None and lineage.chain is not None and lineage.chain["lineage"]["runs"] == 3
     [dead] = t.dead()
-    assert (dead["code"], dead["attempts"], dead["state"]) == ("E_CALL_CYCLE", 1, "dead")  # never retried
+    assert (dead["code"], dead["attempts"], dead["state"]) == ("E_BUDGET", 1, "dead")  # never retried
     assert env.records.load(str(dead["run_id"])) is None  # refused before it was a run
-    assert kinds(env, "trigger.dead")[0]["outcome"] == {"status": "failed", "code": "E_CALL_CYCLE"}
+    assert kinds(env, "trigger.dead")[0]["outcome"] == {"status": "failed", "code": "E_BUDGET"}
 
 
 async def test_the_same_hook_event_twice_runs_once(env):

@@ -10,7 +10,41 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-13
+
+### Migration
+
+- **No call depth and no cycle rule.** `RROTOR_CALL_DEPTH` is no longer read, and `E_CALL_DEPTH` and `E_CALL_CYCLE`
+  are gone (calls, triggered runs, calls from another rrotor). A function may call itself, and a chain goes as deep
+  as its budget lets it: `RROTOR_CALL_RUNS` (32) and `RROTOR_CALL_SECONDS` (900), with `RROTOR_CHAIN_TOKENS`, are
+  its one brake (`E_BUDGET`), as high as the owner likes. A trigger loop is stopped by the same budget: each
+  triggered run counts one run of its cause's lineage, and a lineage past it is dead letter `E_BUDGET`.
+- **A caller parks while its child runs, then runs again.** `ctx.call` stops the caller's function at the call and
+  gives back its worker, thread and sandbox; once the child ends or waits, the function runs again from its start.
+  Its checkpoints, calls and asks of rrotor (CLIs, connections, agents, graph, Ada, DuckDB, catalog, `once`,
+  `recur`) are answered from the run's record, so they happen once; its own effects outside a checkpoint (files it
+  writes, HTTP, `emit`) run again. Put what must happen once before a call in a checkpoint.
+
+### Added
+
+- `examples/hanoi`: the Tower of Hanoi as one `solve` that calls itself down to one disc. On this image at 128 MB,
+  10 discs ran as 1,022 child runs and 12 as 4,094, verified from rrotor's records, and a recursion with no end was
+  stopped by the budget at exactly `RROTOR_CALL_RUNS` runs with the rrotor unhurt (`examples/hanoi/PROTOCOL.md`).
+- rrotor's pages (welcome, sign-in, errors, the secrets panel, the document, diagram and image shells) in the
+  Bridging Business & Technology look, with its fonts inlined.
+
 ### Changed
+
+- glyphh-kernel is vendored in `vendor/glyphh-kernel` (from glyphh-ai/glyphh `kernel/` at 5440ac7e): rrotor builds
+  from its own repository.
+
+### Fixed
+
+- A live worker joins the threads of runs that ended: one never joined kept its stack against the data limit, and
+  after a dozen runs a small worker could start no thread and its runs hung. A run that gets no thread now fails at
+  once (`E_WORKER`).
+
+### Changed (clients and plugins, also in this version)
 
 - The Python client in `sdk/python` is `rrotor` 1.0.0 on PyPI (import `rrotor_client`, command `rrotor`), no longer
   `glyphh`: `glyphh` on PyPI is now Glyphh's lifecycle kit. `publish.yml` publishes it on a tag `sdk-v<version>`

@@ -6,7 +6,8 @@ rrotor keeps Ada models itself (`rrotord/ada.py`). An Ada model decides from pre
 with their outcomes, in the shape its **spec** gives them (layers, segments, roles), and a new case answered with the
 outcome of least expected cost, its calibrated probabilities, whether a person should decide instead (`ask`) and the
 precedents it stands on (`receipts`). The engine is Glyphh's kernel (`glyphh-kernel`: `glyphh_spec` and
-`glyphh_kernel`, pure Python and numpy), a dependency pinned by commit in `pyproject.toml` and `uv.lock`. Ada Cloud,
+`glyphh_kernel`, pure Python and numpy), vendored in this repository (`vendor/glyphh-kernel`, its commit in
+`VENDORED.md`). Ada Cloud,
 the service that ran the models before, is shut down: there is no Postgres, no Redis and no other server here.
 
 **On the volume.** Each model is a folder, `/data/ada/<name>/`: `model.json` (its name, id, active version, when it

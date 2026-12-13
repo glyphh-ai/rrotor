@@ -36,7 +36,7 @@ jobs:
         run: uv run pytest
       - name: The sample programs' tests
         run: |
-          for example in daily_sales hubspot_pipeline aggregate customer_intelligence; do
+          for example in daily_sales hubspot_pipeline aggregate customer_intelligence hanoi; do
             uv run pytest "examples/$example/tests" -o addopts="" -p no:cacheprovider --import-mode=importlib
           done
       # the built-in programs import rrotor alone: they run in the repo's own environment.

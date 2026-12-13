@@ -13,6 +13,7 @@ import pytest
 from rrotord.runner import live as live_module
 from rrotord.runner.engine import Runner
 from rrotord.runner.live import Live, LiveWorker, Pool
+from tests.daemon.runner.test_calls import made
 from tests.daemon.runner.test_cancel import until
 from tests.daemon.runner.test_engine import APPROVE, Env
 from tests.fakes import LocalLauncher, outcome
@@ -262,3 +263,27 @@ async def test_live_off_is_a_process_for_each_run(tmp_path, short_dir):
     await e.runner.call(program="sample", function="start", inputs={})
     assert len(e.launcher.specs) == 2
     await e.runner.shutdown()
+
+
+RECURSES = """
+from rrotor import Result
+
+def start(ctx, inputs):
+    n = inputs["n"]
+    if n == 0:
+        return Result.done({"n": 0})
+    return Result.done({"n": ctx.call("sample", "start", {"n": n - 1})["n"] + 1})
+"""
+
+
+async def test_a_function_calling_itself_twenty_deep_needs_one_thread_of_one_process(env, tmp_path):
+    env.runner.live = Pool(idle=30, threads=1, processes=1)  # held callers would need 21 threads
+    env.runner.guard = made(tmp_path / "data", env)
+    assert env.runner.guard is not None
+    grant = {"id": "g", "to": "*", "action": "call", "on": {"program": "sample"}}
+    env.runner.guard.access.set_plan({"grants": [grant]}, "test")
+    env.deploy(RECURSES, functions={"start": {"calls": ["sample.start"]}})
+    run = await call(env, n=20)
+    assert outcome(run)["data"] == {"n": 20}
+    assert len(env.launcher.specs) == 1  # every caller parked: its thread given back while its child ran
+    assert (env.runner.parked, env.runner.workers) == ({}, {})

@@ -210,7 +210,6 @@ class Daemon:
             folders=Folders(c.folders),
             rules=Rules(graph),
             guard=guard,
-            call_depth=c.call_depth,
             call_runs=c.call_runs,
             call_seconds=float(c.call_seconds),
             chain_tokens=c.chain_tokens,

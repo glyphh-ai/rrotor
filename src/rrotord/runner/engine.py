@@ -61,7 +61,7 @@ import re
 import shutil
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -107,9 +107,13 @@ if TYPE_CHECKING:
     from rrotord.triggers import Triggers
 
 log = logging.getLogger("rrotor.runner")
-# a chain of calls (docs/concepts/runs.md, calls): how deep it goes, and the runs and seconds its children share
-CALL_DEPTH, CALL_RUNS, CALL_SECONDS = 4, 32, 900.0
+# a chain of calls (docs/concepts/runs.md, calls): the runs and seconds its children share, its one brake (the
+# owner's RROTOR_CALL_RUNS and RROTOR_CALL_SECONDS); and the last functions of its path a run keeps, for reading
+CALL_RUNS, CALL_SECONDS, PATH_KEPT = 32, 900.0, 16
 CALL = "call"  # a child run's origin, and the step a refused call fails at
+# a run that called and waits for its child holds no worker, thread or sandbox: its function stopped at the call,
+# and runs again from its start once the child ends or waits (its checkpoints answer what it did already)
+PARKED = "parked"
 REMOTE = "remote:"  # a child on another rrotor, as its caller's state keeps it: remote:<connection>:<its id>
 FOUND_MAX = 200  # the functions one ctx.find answers at most
 PROPOSE = "propose"  # the step a refused proposal (ctx.propose) fails at
@@ -220,7 +224,6 @@ class Runner:
         ada: Ada | None = None,
         address: str = "",
         guard: Guard | None = None,
-        call_depth: int = CALL_DEPTH,
         call_runs: int = CALL_RUNS,
         call_seconds: float = CALL_SECONDS,
         connections: Connections | None = None,
@@ -229,7 +232,7 @@ class Runner:
         warm: int = 0,
         live: Pool | None = None,
     ) -> None:
-        self.call_depth, self.call_runs, self.call_seconds = call_depth, call_runs, call_seconds
+        self.call_runs, self.call_seconds = call_runs, call_seconds
         self.chain_tokens = chain_tokens  # the inference tokens one chain's runs may spend together; none: no budget
         self.warm = Warm(warm)  # the workers started ahead, for the versions called lately (rrotord/runner/warm.py)
         # the programs kept live, each version's worker serving its calls on threads (rrotord/runner/live.py)
@@ -275,6 +278,12 @@ class Runner:
         self.stopping: dict[str, dict[str, Any]] = {}  # runs stopped from outside, with the Result they end with
         self.cancelling: set[str] = set()  # runs cancelled while running: a worker still starting is told when it is
         self._locks: dict[str, asyncio.Lock] = {}
+        # the runs parked on a call (PARKED): each as the runner holds it, its version and the child it waits for
+        self.parked: dict[str, tuple[Run, Version, str]] = {}
+        self.launches: dict[str, dict[str, dict[str, Any]]] = {}  # each run's calls asked, started once it parks
+        self.refused_calls: dict[str, dict[str, Any]] = {}  # each child refused as it started: the Result it failed
+        self.settling: dict[str, asyncio.Event] = {}  # each parked run's: set once it ends or waits for a person
+        self.calling: set[asyncio.Task[None]] = set()  # the children being started, and the parents woken
 
     def _lock(self, run_id: str) -> asyncio.Lock:
         return self._locks.setdefault(run_id, asyncio.Lock())
@@ -317,7 +326,8 @@ class Runner:
         network: str | None = None,
         acting: dict[str, Any] | None = None,
     ) -> Run:
-        """A run opened and its first Result; the call is an audit event either way (`refused` with its code when it
+        """A run opened and its first Result (once it ends or waits for a person: a run parked on a call it made is
+        not answered until then); the call is an audit event either way (`refused` with its code when it
         never became a run). `folders`: the machine's folders the run is given (rrotord/folders.py); the call is
         refused whole when the program's manifest takes none or the rrotor's owner does not offer one of them.
         `chain` and `by`: the chain a called or triggered run is part of, and the run that called it or caused its
@@ -351,8 +361,15 @@ class Runner:
             asked = {"program": program, "version": version, "function": function, "run_id": run_id}
             self._audit(kind, **asked, **linked, outcome={"status": "refused", "code": err.code})
             raise
+        await self._settled(run)
         self._audit(kind, **about(run), **linked, outcome=outcome(run), seconds=round(run.seconds, 3))
         return run
+
+    async def _settled(self, run: Run) -> None:
+        """Once a run parked on a call ends or waits for a person (at once for one that is not parked)."""
+        event = self.settling.get(run.id)
+        if event is not None:
+            await event.wait()
 
     async def _call(
         self,
@@ -693,13 +710,16 @@ class Runner:
             return failed("parts", "E_PART_MISSING", reason)
         return None
 
-    async def resume(self, run_id: str, answer: Any) -> Run:
-        """The answer a waiting run asked for, and its next Result; an audit event either way."""
+    async def resume(self, run_id: str, answer: Any, settle: bool = True) -> Run:
+        """The answer a waiting run asked for, and its next Result (once it ends or waits again; `settle` off: as it
+        stands when its worker answers, parked or not); an audit event either way."""
         try:
             run = await self._resume(run_id, answer)
         except RrotorError as err:
             self._audit("run.continue", run_id=run_id, outcome={"status": "refused", "code": err.code})
             raise
+        if settle:
+            await self._settled(run)
         self._audit("run.continue", **about(run), outcome=outcome(run), seconds=round(run.seconds, 3))
         return run
 
@@ -713,8 +733,8 @@ class Runner:
                 with contextlib.suppress(RrotorError):  # one that ended meanwhile: the caller reads how, run again
                     if child.startswith(REMOTE):  # a run on another rrotor (ctx.remote)
                         await self._remote_continue(run, child, answer)
-                    else:
-                        await self.resume(child, answer)
+                    else:  # not settled: one that parks wakes this run when it ends or waits
+                        await self.resume(child, answer, settle=False)
             with bound(run):
                 self.current[run.id] = run  # what its worker's checkpoints and commands go to from here
                 state = RunState.from_json(run.state)
@@ -757,7 +777,8 @@ class Runner:
         if run.status == "running" and worker is not None:
             await worker.send("cancel")  # the call in progress answers `cancelled`, then ends
         async with self._lock(run_id):
-            run = self.get(run_id)
+            parked = self.parked.get(run_id)
+            run = parked[0] if parked is not None else self.get(run_id)  # one parked: as the runner holds it
             if not run.final:
                 with bound(run):
                     stopped = self._stopped("cancelled", "cancel", "The run was cancelled.")
@@ -1265,37 +1286,40 @@ class Runner:
         return {"id": run.id, "depth": 0, "path": [f"{run.program}.{run.function}"], "started": run.created_at}
 
     def chained(self, parent: dict[str, Any], program: str, function: str, budget: str | None = None) -> dict[str, Any]:
-        """The chain a child of `parent` runs in, one deeper with `program.function` in its path; refused (403) past
-        the depth (E_CALL_DEPTH) or for a function already in the path (E_CALL_CYCLE). A call shares its parent's
-        budget (`budget` None): its runs and seconds, counted from the chain's start, refused once spent
-        (E_BUDGET); a triggered run (`budget`, its own id) starts a budget of its own."""
+        """The chain a child of `parent` runs in, one deeper with `program.function` at the end of its path (its last
+        PATH_KEPT, for reading): a function may call itself, and a chain goes as deep as its budget lets it. The
+        budget is the one brake: a call shares its parent's (`budget` None), its runs and seconds counted from the
+        chain's start and its tokens, refused once spent (403 E_BUDGET). A triggered run (`budget`, its own id)
+        starts a budget of its own for its calls, and counts one more run of its cause's lineage, whose seconds run
+        from the lineage's first run: a feedback loop of triggers is refused once its lineage spends the same
+        budget."""
         callee, depth = f"{program}.{function}", int(parent["depth"]) + 1
-        path = [str(p) for p in parent["path"]]
-        if callee in path:
-            raise Forbidden(
-                f"{callee} is in this chain already ({' → '.join([*path, callee])}): a cycle.", code="E_CALL_CYCLE"
-            )
-        if depth > self.call_depth:
-            raise Forbidden(
-                f"{callee} would be {depth} deep, past this rrotor's {self.call_depth}.", code="E_CALL_DEPTH"
-            )
+        path = [*(str(p) for p in parent["path"]), callee][-PATH_KEPT:]
         if budget is not None:
-            return {"id": budget, "depth": depth, "path": [*path, callee], "started": now()}
-        held = self.chains.spent(parent["id"])
-        took = (dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(parent["started"])).total_seconds()
-        if held["runs"] + 1 > self.call_runs or took > self.call_seconds:
-            raise Forbidden(
-                f"This chain's budget is spent: {self.call_runs} runs and {self.call_seconds:g} seconds at most, from "
-                "its first run.",
-                code="E_BUDGET",
-            )
+            lineage = dict(parent.get("lineage") or {"runs": 0, "started": parent["started"]})
+            lineage["runs"] = int(lineage["runs"]) + 1
+            self._within_budget(lineage["runs"], str(lineage["started"]), "This trigger lineage's")
+            return {"id": budget, "depth": depth, "path": path, "started": now(), "lineage": lineage}
+        self._within_budget(self.chains.spent(parent["id"])["runs"] + 1, parent["started"], "This chain's")
         if self.chain_tokens is not None and self.chain_spent(parent["id"]) >= self.chain_tokens:
             raise Forbidden(
                 f"This chain's inference budget is spent: {self.chain_tokens} tokens, all its runs together.",
                 code="E_BUDGET",
             )
         self.chains.add(parent["id"], runs=1)
-        return {"id": parent["id"], "depth": depth, "path": [*path, callee], "started": parent["started"]}
+        chain = {"id": parent["id"], "depth": depth, "path": path, "started": parent["started"]}
+        return chain | ({"lineage": parent["lineage"]} if "lineage" in parent else {})
+
+    def _within_budget(self, runs: int, started: str, whose: str) -> None:
+        """Refused (403 E_BUDGET) past the runs or the seconds of a budget (RROTOR_CALL_RUNS, RROTOR_CALL_SECONDS:
+        the owner's, as high as they like)."""
+        took = (dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(started)).total_seconds()
+        if runs > self.call_runs or took > self.call_seconds:
+            raise Forbidden(
+                f"{whose} budget is spent: {self.call_runs} runs and {self.call_seconds:g} seconds at most, from its "
+                "first run (RROTOR_CALL_RUNS, RROTOR_CALL_SECONDS).",
+                code="E_BUDGET",
+            )
 
     def tokens(self, run_id: str) -> int:
         """The inference tokens a run spent so far (rrotord/inference.py); none metered: 0."""
@@ -1318,20 +1342,30 @@ class Runner:
     async def program_call(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
         """A program's ctx.call: another program's function, run as a child of this run. It must be named by the
         calling function's `calls`, by name or by a pattern (E_CALL_UNDECLARED), granted by a grant of `call`
-        (E_CALL_DENIED), and fit the chain (E_CALL_DEPTH, E_CALL_CYCLE, E_BUDGET, its tokens too). `version`: that
-        version of the callee, not its active one (E_VERSION_MISSING). The child runs as its own program, with its
-        own grants, and with this run's clearance (the least of its chain's); answers the child's Result with its
-        run's id, and the caller's run keeps what it called, at which version (`called`, and an edge `run_called` in
-        the graph). The same call again (its step: a resumed run asks again) answers the child it opened, as it
-        stands now. Each refusal is an audit event `run.call`."""
+        (E_CALL_DENIED), and fit the chain's budget (E_BUDGET, its tokens too); it may be the caller's own function.
+        `version`: that version of the callee, not its active one (E_VERSION_MISSING). The child runs as its own
+        program, with its own grants, and with this run's clearance (the least of its chain's). A call that fits
+        answers `parked` with the child's id: the caller's function stops there and the run gives back its worker
+        (`_park`), the child starts, and the caller runs again from its start once the child ends or waits. The same
+        call again (its step: a run woken or resumed asks again) answers the child it opened as it stands now: its
+        Result with its run's id once it ended or waits, `parked` while it runs; and the caller's run keeps what it
+        called, at which version (`called`, and an edge `run_called` in the graph). Each refusal is an audit event
+        `run.call`."""
         program, function = str(ask.get("program") or ""), str(ask.get("function") or "")
         step, inputs, version = str(ask.get("step") or ""), ask.get("inputs"), ask.get("version")
-        self._count(run, "calls")
         held = RunState.from_json(self.current.get(run.id, run).state).calls.get(step)
+        if held and held in self.refused_calls:
+            return self.refused_calls[held]
         child = self.records.load(held) if held else None
         if child is not None:
+            if not (child.final or child.status in WAITING):
+                return {"status": PARKED, "data": None, "step": step, "prompt": None, "run_id": child.id}
+            if child.id not in {said.get("run_id") for said in self.current.get(run.id, run).called}:
+                callee = f"{child.program}.{child.function}"
+                self.records.log(run.id, {"event": "call", "callee": callee, "run_id": child.id})
+                await self._resolved(run, child)
             return {**dict(child.result or {}), "run_id": child.id}
-        started = False
+        self._count(run, "calls")
         try:
             if version is not None and (isinstance(version, bool) or not isinstance(version, int) or version < 1):
                 raise BadRequest("A call's version is a whole number from 1.", code="E_VERSION")
@@ -1349,33 +1383,95 @@ class Runner:
             self._on_head(run, "A call")
             self.guard.need_call(self._who(run), program, function)
             chain = self.chained(self.chain_of(run), program, function)
-            child_id = new_id(self.node())
-            self._remember(run, step, child_id)
-            started = True  # from here a refusal is the child call's own, audited by `call`
-            child = await self.call(
-                program=program,
-                function=function,
-                inputs=inputs if isinstance(inputs, dict) else {},
-                version=version,
-                caller=f"program:{run.program}",
-                origin=CALL,
-                run_id=child_id,
-                clearance=run.clearance,
-                chain=chain,
-                by=run.id,
-                initiator=run.initiator,
-                trial=run.trial,
-                network=run.network,
-                acting=run.acting,  # what the person it is for may use, the child may
-            )
         except RrotorError as err:
-            if not started:
-                asked = {"program": program, "version": None, "function": function, "run_id": None, "by": run.id}
-                self._audit("run.call", **asked, outcome={"status": "refused", "code": err.code})
+            asked = {"program": program, "version": None, "function": function, "run_id": None, "by": run.id}
+            self._audit("run.call", **asked, outcome={"status": "refused", "code": err.code})
             return failed(CALL, err.code, err.message)
-        self.records.log(run.id, {"event": "call", "callee": f"{program}.{function}", "run_id": child.id})
-        await self._resolved(run, child)
-        return {**dict(child.result or {}), "run_id": child.id}
+        child_id = new_id(self.node())
+        self._remember(run, step, child_id)
+        self.launches.setdefault(run.id, {})[child_id] = {  # started once this run parks (`_park`)
+            "program": program,
+            "function": function,
+            "inputs": inputs if isinstance(inputs, dict) else {},
+            "version": version,
+            "caller": f"program:{run.program}",
+            "origin": CALL,
+            "run_id": child_id,
+            "clearance": run.clearance,
+            "chain": chain,
+            "by": run.id,
+            "initiator": run.initiator,
+            "trial": run.trial,
+            "network": run.network,
+            "acting": run.acting,  # what the person it is for may use, the child may
+        }
+        return {"status": PARKED, "data": None, "step": step, "prompt": None, "run_id": child_id}
+
+    async def _park(self, run: Run, worker: Worker | Lane, found: Version, pending: dict[str, Any]) -> None:
+        """A run whose function stopped at a call (PARKED): its worker given back (a live worker's thread released,
+        its own process ended) with its proxy, so a waiting caller costs no thread, process or sandbox and a chain
+        goes as deep as its budget; then the children it asked for started, and the run woken once the child it
+        waits for ends or waits (at once if it did already). Its status stays `running`."""
+        child = str(pending.get("run") or "")
+        self.workers.pop(run.id, None)
+        self.current.pop(run.id, None)
+        await worker.send("release")
+        if isinstance(worker, Lane):
+            worker.live.leave(worker)
+        else:
+            await worker.stop()
+        await self.proxy.close(run.id)
+        self.records.save(run)
+        self.records.log(run.id, {"event": PARKED, "run_id": child})
+        self.parked[run.id] = (run, found, child)
+        self.settling.setdefault(run.id, asyncio.Event())
+        for asked in self.launches.pop(run.id, {}).values():
+            self._spawn(self._launch(run, asked))
+        held = self.records.load(child)
+        if child in self.refused_calls or (held is not None and (held.final or held.status in WAITING)):
+            self._wake(run.id, child)
+
+    def _spawn(self, work: Coroutine[Any, Any, None]) -> None:
+        task = asyncio.create_task(work)
+        self.calling.add(task)
+        task.add_done_callback(self.calling.discard)
+
+    async def _launch(self, parent: Run, asked: dict[str, Any]) -> None:
+        """A child a parked run asked for, started; one refused as it starts (E_SANDBOX_UNAVAILABLE,
+        E_FUNCTION_MISSING, …) is kept as the failed Result its call answers, and its caller woken."""
+        child = str(asked["run_id"])
+        try:
+            await self.call(**asked)
+        except RrotorError as err:
+            self.refused_calls[child] = failed(CALL, err.code, err.message)
+            self._wake(parent.id, child)
+
+    def _wake(self, parent: str, child: str) -> None:
+        """A parked run woken for `child` (one ended, waiting or refused), in a task of its own: never inside the
+        child's own end, which may hold its caller's lock (a cancel of the caller ends its children)."""
+        held = self.parked.get(parent)
+        if held is not None and held[2] == child:
+            self._spawn(self._woken(parent, child))
+
+    async def _woken(self, parent: str, child: str) -> None:
+        async with self._lock(parent):
+            held = self.parked.get(parent)
+            if held is None or held[2] != child:  # it ended meanwhile (cancelled), or was woken already
+                return
+            del self.parked[parent]
+            run, found, _ = held
+            with bound(run):
+                self.records.log(run.id, {"event": "woken", "run_id": child})
+                await self._go(run, found, None)
+
+    def _settle(self, run: Run) -> None:
+        """A run ended or waiting for a person: whoever waits for it answered (`_settled`), and its caller woken if
+        it is parked on it."""
+        event = self.settling.pop(run.id, None)
+        if event is not None:
+            event.set()
+        if run.by is not None:
+            self._wake(run.by, run.id)
 
     def pinnable(self, program: str, version: int) -> None:
         """A version a call may pin: the active one or one before it, never one newer (waiting for review) nor one of
@@ -2171,6 +2267,17 @@ class Runner:
             )
             return
         result = message["result"]
+        if isinstance(message.get("pending"), dict) and "journal" in message["pending"]:
+            message["pending"] = self._journaled(run, message["pending"])
+        if result.get("status") == PARKED:
+            pending = message.get("pending") or {}
+            asked = str(pending.get("run") or "")
+            if pending.get("kind") == CALL and asked in RunState.from_json(run.state).calls.values():
+                await self._park(run, worker, found, pending)
+                return
+            bad = failed(run.function, "E_BAD_RESULT", f"{run.function} answered {PARKED} with no call made.")
+            await self._end(run, worker, bad)
+            return
         if result.get("status") in WAITING:
             run.status, run.pending, run.result, run.waiting_since = (
                 result["status"],
@@ -2184,9 +2291,21 @@ class Runner:
                 await worker.send("release")
                 self.workers.pop(run.id, None)
                 worker.live.leave(worker)
+            self._settle(run)
             await self._tell(run)
             return
         await self._end(run, worker, result)
+
+    def _journaled(self, run: Run, pending: dict[str, Any]) -> dict[str, Any]:
+        """A run stopped at a call: the journal of what rrotor answered it so far kept in its state (RunState.asked
+        answers from it when the run goes again), and its pending without it."""
+        state = RunState.from_json(run.state)
+        journal = pending.get("journal")
+        state.journal = (
+            {str(k): list(v) for k, v in journal.items() if isinstance(v, list)} if isinstance(journal, dict) else {}
+        )
+        run.state = state.to_json()
+        return {k: v for k, v in pending.items() if k != "journal"}
 
     async def _end(self, run: Run, worker: Worker | Lane | None, result: dict[str, Any]) -> None:
         """`end` runs in the worker (if it is there), the worker goes, and the run has its final Result."""
@@ -2201,6 +2320,8 @@ class Runner:
     async def _finish(self, run: Run, result: dict[str, Any]) -> None:
         self.workers.pop(run.id, None)
         self.current.pop(run.id, None)
+        self.parked.pop(run.id, None)
+        self.launches.pop(run.id, None)  # calls it asked for and never parked on: never started
         self.cancelling.discard(run.id)
         hidden = self.hidden.pop(run.id, None)
         self.notes.pop(run.id, None)
@@ -2231,6 +2352,9 @@ class Runner:
         self.records.save(run)
         await self._kept(run)
         self.records.log(run.id, {"event": "ended", "status": run.status, "seconds": round(run.seconds, 3)})
+        for child in RunState.from_json(run.state).calls.values():
+            self.refused_calls.pop(child, None)
+        self._settle(run)
         payload = {"inputs": run.inputs, "data": result.get("data")}
         self._audit("run.end", **about(run), outcome=outcome(run), seconds=round(run.seconds, 3), payload=payload)
         if self.telemetry is not None:

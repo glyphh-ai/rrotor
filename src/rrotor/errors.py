@@ -3,6 +3,8 @@ its stable code."""
 
 from __future__ import annotations
 
+from typing import Any
+
 
 class ProgramError(Exception):
     """An error with a stable code, shown in the run's `failed` Result."""
@@ -151,8 +153,8 @@ class DuckError(ProgramError):
 
 class CallError(ProgramError):
     """`ctx.call` refused or failed: a function the manifest's `calls` does not name (E_CALL_UNDECLARED), no grant
-    of `call` (E_CALL_DENIED), a chain too deep (E_CALL_DEPTH), a function already in it (E_CALL_CYCLE), its budget
-    spent (E_BUDGET), or the child run's own failure, with its code."""
+    of `call` (E_CALL_DENIED), its chain's budget spent (E_BUDGET), or the child run's own failure, with its
+    code."""
 
     def __init__(self, message: str, code: str = "E_CALL") -> None:
         super().__init__(message)
@@ -238,6 +240,6 @@ class Wait(BaseException):
     """Raised by `ctx.ask_approval` and `ctx.needs_input` when the answer is not there yet: the function stops, and
     the run answers the Result it carries. A BaseException, so a program's `except Exception` does not swallow it."""
 
-    def __init__(self, result: object, pending: dict[str, str]) -> None:
+    def __init__(self, result: object, pending: dict[str, Any]) -> None:
         super().__init__("waiting")
         self.result, self.pending = result, pending

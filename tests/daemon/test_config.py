@@ -358,14 +358,16 @@ def test_bad_cluster_settings_stop_rrotor_naming_them(env, named):
 
 def test_calls_and_triggers_are_bounded_as_the_operator_says():
     c = config.load(SELF)
-    assert (c.unattended_clearance, c.call_depth, c.call_runs, c.call_seconds) == (1.0, 4, 32, 900)
+    assert (c.unattended_clearance, c.call_runs, c.call_seconds) == (1.0, 32, 900)
+    assert not hasattr(c, "call_depth")  # no depth: the budget is a chain's one brake
+    assert config.load(SELF | {"RROTOR_CALL_RUNS": "1000000"}).call_runs == 1_000_000  # as high as the owner likes
     assert (c.trigger_concurrency, c.trigger_queue, c.duck_max) == (4, 10000, 10 * 1024**3)
     assert config.load(SELF | {"RROTOR_DUCK_MAX": "512m"}).duck_max == 512 * 1024**2
     with pytest.raises(RrotorError, match="RROTOR_DUCK_MAX is a whole number and a unit"):
         config.load(SELF | {"RROTOR_DUCK_MAX": "lots"})
     given = {
         "RROTOR_UNATTENDED_CLEARANCE": " 0.4 ",
-        "RROTOR_CALL_DEPTH": "2",
+        "RROTOR_CALL_DEPTH": "2",  # no longer read
         "RROTOR_CALL_RUNS": "5",
         "RROTOR_CALL_SECONDS": "60",
         "RROTOR_TRIGGER_CONCURRENCY": "1",
@@ -376,7 +378,7 @@ def test_calls_and_triggers_are_bounded_as_the_operator_says():
     assert (c.inference_daily, c.inference_person_daily, c.inference_run) == (None, None, None)  # no budget
     c = config.load(SELF | given)
     assert (c.inference_daily, c.inference_person_daily, c.inference_run) == (1000000, None, 50000)
-    assert (c.unattended_clearance, c.call_depth, c.call_runs, c.call_seconds) == (0.4, 2, 5, 60)
+    assert (c.unattended_clearance, c.call_runs, c.call_seconds) == (0.4, 5, 60)
     assert (c.trigger_concurrency, c.trigger_queue) == (1, 10)
     for bad in ("half", "1.5", "-0.1"):
         with pytest.raises(RrotorError, match="RROTOR_UNATTENDED_CLEARANCE is a number from 0 to 1"):

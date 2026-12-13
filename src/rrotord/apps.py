@@ -115,34 +115,49 @@ HEAD = (
     '<!doctype html><html lang="en"><head><meta charset="utf-8">'
     '<meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title>'
 )
+# The shells' look: Glyphh's (rrotord/api/welcome/look.css), ink with its grid, Montserrat titles in caps, Inter for
+# the rest, signal orange and purple; its fonts from Google Fonts, which the CSP allows, else the system's.
+LOOK = (
+    '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@900&family=Inter:wght@400;'
+    '600;700&family=JetBrains+Mono:wght@500&display=swap">'
+    "<style>:root{{color-scheme:dark}}body{{background:#06060b;background-image:linear-gradient(rgba(255,255,255,.045)"
+    " 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.045) 1px,transparent 1px);background-size:80px 80px;"
+    "color:#f3efe9;font-family:Inter,system-ui,sans-serif;line-height:1.6;-webkit-font-smoothing:antialiased}}"
+    "h1,h2,h3{{font-family:Montserrat,Inter,system-ui,sans-serif;font-weight:900;text-transform:uppercase;"
+    "letter-spacing:-.02em;line-height:1.05}}a{{color:#b9aeff}}a:hover{{color:#f3efe9}}"
+    "code,pre{{font-family:'JetBrains Mono',ui-monospace,monospace}}"
+    "pre{{overflow:auto;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.14);padding:1rem;"
+    "border-radius:14px}}:not(pre)>code{{color:#ffd9a8}}blockquote{{margin:0;padding-left:1rem;border-left:3px solid"
+    " #ff9f43;color:#c9c4d6}}table{{border-collapse:collapse}}th,td{{border:1px solid rgba(255,255,255,.14);"
+    "padding:.4rem .7rem}}hr{{border:0;height:2px;background:linear-gradient(92deg,#ff9f43,#ffd9a8,#9b8cff)}}</style>"
+)
 # A Markdown document inside rrotor's document shell: rendered by marked from a CDN the CSP allows; its source
 # shown as text when the library does not load.
 DOC_SHELL = (
-    HEAD + "<style>body{{max-width:72ch;margin:2rem auto;padding:0 1rem;font-family:system-ui,sans-serif;"
-    "line-height:1.5;color:#1a1a1a;background:#fff}}pre{{overflow:auto;background:#f4f4f4;padding:1rem;"
-    "border-radius:6px}}code{{font-family:ui-monospace,monospace}}</style>"
+    HEAD + LOOK + "<style>body{{max-width:72ch;margin:2rem auto;padding:0 1rem}}</style>"
     '<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/15.0.12/marked.min.js"></script></head>'
     '<body><main id="page"></main><textarea id="source" hidden>{source}</textarea>'
     '<script>const s=document.getElementById("source").value,p=document.getElementById("page");'
     'if(window.marked){{p.innerHTML=window.marked.parse(s)}}else{{const e=document.createElement("pre");'
     "e.textContent=s;p.append(e)}}</script></body></html>"
 )
-# A Mermaid diagram inside rrotor's diagram shell: mermaid from jsDelivr renders what is in <pre class="mermaid">;
-# when the library does not load, the source stays there, shown as text.
+# A Mermaid diagram inside rrotor's diagram shell: mermaid from jsDelivr renders what is in <pre class="mermaid">,
+# in its dark theme with Glyphh's colours; when the library does not load, the source stays there, shown as text.
 DIAGRAM_SHELL = (
-    HEAD + "<style>body{{max-width:80rem;margin:2rem auto;padding:0 1rem;font-family:system-ui,sans-serif;"
-    "color:#1a1a1a;background:#fff}}h1{{font-size:1.25rem;font-weight:600}}pre.mermaid{{white-space:pre-wrap;"
-    "font-family:ui-monospace,monospace}}</style>"
+    HEAD + LOOK + "<style>body{{max-width:80rem;margin:2rem auto;padding:0 1rem}}h1{{font-size:1.75rem}}"
+    "pre.mermaid{{white-space:pre-wrap;background:transparent;border:0}}</style>"
     '<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script></head>'
     '<body><h1>{title}</h1><pre class="mermaid">{source}</pre>'
-    '<script>if(window.mermaid){{mermaid.initialize({{startOnLoad:true,securityLevel:"strict"}})}}</script>'
+    '<script>if(window.mermaid){{mermaid.initialize({{startOnLoad:true,securityLevel:"strict",theme:"dark",'
+    'themeVariables:{{background:"#06060b",primaryColor:"#1a1430",primaryBorderColor:"#9b8cff",'
+    'primaryTextColor:"#f3efe9",lineColor:"#ff9f43",fontFamily:"Inter, system-ui, sans-serif"}}}})}}</script>'
     "</body></html>"
 )
 # An image inside rrotor's image shell: centred on a page, at its size (no larger than the page), with the title.
 IMAGE_SHELL = (
-    HEAD + "<style>body{{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;"
-    "justify-content:center;background:#fff;font-family:system-ui,sans-serif;color:#1a1a1a}}"
-    "h1{{font-size:1rem;font-weight:500;margin:1rem}}img{{max-width:100%;height:auto}}</style></head>"
+    HEAD + LOOK + "<style>body{{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;"
+    "justify-content:center}}h1{{font-size:1.25rem;margin:1rem}}img{{max-width:100%;height:auto;border-radius:14px}}"
+    "</style></head>"
     '<body><h1>{title}</h1><img src="./{src}" alt="{title}"></body></html>'
 )
 # The React shell's packages: what a claude.ai React artifact imports, each at a pinned major (`three` at a pinned

@@ -1,0 +1,3 @@
+# what building the vendored package leaves beside it
+build/
+*.egg-info/
