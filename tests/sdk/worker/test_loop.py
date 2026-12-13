@@ -326,7 +326,7 @@ def start(ctx, inputs):
 def test_a_call_parks_the_run_with_its_journal_and_the_run_again_is_answered_from_it(tmp_path):
     folder = write(tmp_path / "p", CALLS_ITSELF)
     clis: dict[str, Any] = {"claude": {"allow": [], "approvals": []}}
-    said ={"status": "done", "data": {"exit_code": 0, "stdout": "once", "stderr": ""}}
+    said = {"status": "done", "data": {"exit_code": 0, "stdout": "once", "stderr": ""}}
 
     def parks(message: dict[str, Any], runner: Runner) -> None:
         if message["op"] == "cli":
