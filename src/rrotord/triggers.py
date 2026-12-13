@@ -11,9 +11,9 @@ before anything runs:
   so the same id delivered again (a hook sent twice, a publication applied again after a restart) adds nothing.
   Done rows are kept 30 days, and the dedupe with them.
 - **Its cause's chain:** a triggered run carries the chain of the run that caused its event (the one that published,
-  completed or wrote), one deeper, with that run's function in its path, so the depth and cycle rules of calls
-  (rrotord/runner/engine.py, `chained`) stop a feedback loop: an event whose run would repeat a function of its
-  chain, or go past its depth, is dead letter at once (`E_CALL_CYCLE`, `E_CALL_DEPTH`).
+  completed or wrote), one deeper, and counts one more run of that chain's lineage, whose seconds run from its
+  first run (rrotord/runner/engine.py, `chained`), so the budget of calls stops a feedback loop: an event whose run
+  would go past the lineage's runs or seconds is dead letter at once (`E_BUDGET`).
 - **Bounded:** at most `concurrency` triggered runs go at once; the others wait their turn in the queue, never
   dropped. A hook is refused 503 `E_QUEUE_FULL` while `capacity` events wait (its sender keeps it and sends again);
   rrotor's own events are always kept.
@@ -57,7 +57,7 @@ TRIGGER = Who({"type": "rrotor"}, None, "trigger")  # who a triggered run is for
 CONCURRENCY, CAPACITY, POLL = 4, 10_000, 1.0
 KEEP_DONE = 30 * 86400.0  # seconds a done event is kept (and deduped)
 EVENT_ID_MAX, PAYLOAD_MAX = 200, 64 * 1024
-FINAL_CODES = frozenset({"E_CALL_DEPTH", "E_CALL_CYCLE"})  # never retried: the chain would refuse it again
+FINAL_CODES = frozenset({"E_BUDGET"})  # never retried: the budget would refuse it again
 HEAD_LOST = "E_HEAD_LOST"  # a run stopped because its node stopped being the head (rrotord/daemon.py, `_deposed`)
 LISTED_MAX = 500
 SCHEMA = """

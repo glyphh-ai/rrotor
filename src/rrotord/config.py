@@ -147,9 +147,8 @@ class Config:
     folders: tuple[Path, ...] = ()
     # RROTOR_UNATTENDED_CLEARANCE: the clearance scheduled and triggered runs read with, 0 to 1 (1: all, as before)
     unattended_clearance: float = 1.0
-    # RROTOR_CALL_DEPTH, _RUNS, _SECONDS: how deep a chain of calls and triggers goes, and the runs and seconds the
-    # children of one chain of calls share (docs/concepts/runs.md, calls)
-    call_depth: int = 4
+    # RROTOR_CALL_RUNS, _SECONDS: the runs and seconds the children of one chain of calls share, and a lineage of
+    # triggers: the one brake on a chain, which goes as deep as they let it (docs/concepts/runs.md, calls); no cap
     call_runs: int = 32
     call_seconds: int = 900
     # RROTOR_INFERENCE_DAILY_TOKENS, _PERSON_DAILY_TOKENS, _RUN_TOKENS: the inference tokens the keyed hosts may
@@ -561,7 +560,6 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         live_threads=whole(env, "RROTOR_LIVE_THREADS", 16, 1, 64),
         redis=redis(env),
         redis_maxmemory=redis_maxmemory(env),
-        call_depth=count(env, "RROTOR_CALL_DEPTH", 4),
         call_runs=count(env, "RROTOR_CALL_RUNS", 32),
         call_seconds=count(env, "RROTOR_CALL_SECONDS", 900),
         inference_daily=count(env, "RROTOR_INFERENCE_DAILY_TOKENS", None),

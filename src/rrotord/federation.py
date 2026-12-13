@@ -86,17 +86,17 @@ def received(given: Mapping[str, str]) -> dict[str, Any] | None:
     }
 
 
-def joined(
-    sent: Mapping[str, Any], run_id: str, callee: str, depth_max: int, runs: int, seconds: float
-) -> tuple[dict[str, Any], int]:
+def joined(sent: Mapping[str, Any], run_id: str, callee: str, runs: int, seconds: float) -> tuple[dict[str, Any], int]:
     """The chain a run opened for a remote caller starts in, and the runs already counted spent of it so that what is
-    left is the smaller of this rrotor's budget and what was sent. Refused past this rrotor's depth (E_CALL_DEPTH)."""
+    left is the smaller of this rrotor's budget and what was sent: the budget is the chain's one brake, here as on
+    the caller's rrotor (no depth: a chain goes as deep as its budget), so one whose seconds are spent is refused
+    (E_BUDGET)."""
     depth = int(sent["chain"]["depth"]) + 1
-    if depth > depth_max:
-        raise Forbidden(f"{callee} would be {depth} deep, past this rrotor's {depth_max}.", code="E_CALL_DEPTH")
     budget = sent["budget"]
     left_runs = runs if budget.get("runs") is None else min(runs, int(budget["runs"]))
     left_seconds = seconds if budget.get("seconds") is None else min(seconds, float(budget["seconds"]))
+    if left_seconds <= 0:
+        raise Forbidden(f"{callee}: the calling chain's budget is spent.", code="E_BUDGET")
     started = dt.datetime.now(dt.UTC) - dt.timedelta(seconds=seconds - left_seconds)
     remote = {"origin": sent["origin"], "run": sent["run"], "chain": sent["chain"]["id"]}
     chain = {"id": run_id, "depth": depth, "path": [callee], "started": started.isoformat(), "remote": remote}

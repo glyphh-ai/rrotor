@@ -313,6 +313,47 @@ def test_a_programs_ctx_cli_is_asked_of_the_runner_and_answered(tmp_path, monkey
     assert str(sdk) in sys.path and sys.path.index(str(sdk)) > 0
 
 
+CALLS_ITSELF = """
+from rrotor import Result
+
+def start(ctx, inputs):
+    got = ctx.cli("claude", ["-p", "hi"])
+    below = ctx.call("me", "start", {"n": 1})
+    return Result.done({"out": got.stdout, "below": below})
+"""
+
+
+def test_a_call_parks_the_run_with_its_journal_and_the_run_again_is_answered_from_it(tmp_path):
+    folder = write(tmp_path / "p", CALLS_ITSELF)
+    clis: dict[str, Any] = {"claude": {"allow": [], "approvals": []}}
+    said ={"status": "done", "data": {"exit_code": 0, "stdout": "once", "stderr": ""}}
+
+    def parks(message: dict[str, Any], runner: Runner) -> None:
+        if message["op"] == "cli":
+            answer = {"status": "parked", "run_id": "child-1"} if "call" in message else said
+            runner.send("cli_result", id=message["id"], result=answer)
+        elif message["op"] == "result":
+            runner.send("release")  # parked: the worker goes, no `end`
+
+    first = run(start_for(folder, clis=clis), parks)
+    [stopped] = [m for m in first.got if m["op"] == "result"]
+    assert stopped["result"]["status"] == "parked" and first.code == 0  # type: ignore[attr-defined]
+    assert (stopped["pending"]["kind"], stopped["pending"]["run"]) == ("call", "child-1")
+    journal = stopped["pending"]["journal"]
+    assert [answer for answers in journal.values() for answer in answers] == [said]  # the call itself not kept
+    assert "ended" not in first.ops()
+
+    def answers(message: dict[str, Any], runner: Runner) -> None:
+        if message["op"] == "cli":
+            assert "call" in message  # the command was answered from the journal, never asked again
+            runner.send("cli_result", id=message["id"], result={"status": "done", "data": {"n": 1}})
+        elif message["op"] == "result":
+            runner.send("end")
+
+    again = run(start_for(folder, clis=clis, state={"journal": journal}), answers)
+    assert again.results()[0]["data"] == {"out": "once", "below": {"n": 1}}
+
+
 def test_a_ctx_cli_whose_runner_goes_away_fails(tmp_path):
     folder = write(tmp_path / "p", CALLS_A_CLI.replace("import glyphh_like", "pass").replace("glyphh_like.NAME", "1"))
 

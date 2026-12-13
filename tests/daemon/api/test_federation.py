@@ -244,12 +244,13 @@ def test_lineage_that_does_not_read_is_none_and_a_joined_chain_takes_the_smaller
         {federation.CHAIN: "x" * 5000},
     ):
         assert federation.received({**good, **broken}) is None
-    chain, spent = federation.joined(sent, "here", "echo.start", 8, 25, 300.0)
-    assert (chain["depth"], spent, chain["id"]) == (3, 22, "here")
+    chain, spent = federation.joined(sent, "here", "echo.start", 25, 300.0)
+    assert (chain["depth"], spent, chain["id"]) == (3, 22, "here")  # no depth refused: the budget is the brake
     unbounded = {**sent, "budget": {"runs": None, "seconds": None, "tokens": None}}
-    assert federation.joined(unbounded, "here", "echo.start", 8, 25, 300.0)[1] == 0
-    with pytest.raises(Forbidden):
-        federation.joined(sent, "here", "echo.start", 2, 25, 300.0)
+    assert federation.joined(unbounded, "here", "echo.start", 25, 300.0)[1] == 0
+    spent_out = {**sent, "budget": {"runs": 3, "seconds": 0, "tokens": None}}
+    with pytest.raises(Forbidden, match="budget"):  # its seconds spent
+        federation.joined(spent_out, "here", "echo.start", 25, 300.0)
     assert federation.headers("r", {"id": "c", "depth": 0}, None, {"runs": 1}, "")[federation.RUN] == "r"
     assert federation.ORIGIN not in federation.headers("r", {"id": "c", "depth": 0}, None, {}, "")
 

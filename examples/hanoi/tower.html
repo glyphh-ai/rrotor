@@ -60,7 +60,8 @@ button:focus-visible{outline:2px solid #ffb878;outline-offset:2px}
 (() => {
   const $ = (id) => document.getElementById(id);
   const NS = "http://www.w3.org/2000/svg";
-  const COLOURS = ["#ff9f43", "#ffc28a", "#ffd9a8", "#b9aeff", "#9b8cff"]; // depth 0 to 4
+  const COLOURS = ["#ff9f43", "#ffc28a", "#ffd9a8", "#b9aeff", "#9b8cff"]; // by depth, again from the sixth
+  const SHOWN = 7; // the tree's levels drawn: a run of 12 discs is 4,095 runs, past what a dot each can show
   const el = (tag, attrs, parent) => {
     const e = document.createElementNS(NS, tag);
     for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
@@ -75,18 +76,18 @@ button:focus-visible{outline:2px solid #ffb878;outline-offset:2px}
   function drawTree(root) {
     const svg = $("tree");
     svg.replaceChildren();
-    const levels = depthOf(root) + 1, W = 600, rowH = 62, top = 40, H = top + (levels - 1) * rowH + 20;
+    const levels = Math.min(depthOf(root) + 1, SHOWN), W = 600, rowH = 50, top = 40, H = top + (levels - 1) * rowH + 20;
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
     const place = (node, depth, lo, hi) => {
       const x = (lo + hi) / 2, y = top + depth * rowH;
-      node.children.forEach((c, i) => {
+      if (depth + 1 < SHOWN) node.children.forEach((c, i) => {
         const mid = (lo + hi) / 2, clo = i ? mid : lo, chi = i ? hi : mid, cx = (clo + chi) / 2, cy = top + (depth + 1) * rowH;
         el("path", { d: `M${x} ${y} C${x} ${(y + cy) / 2} ${cx} ${(y + cy) / 2} ${cx} ${cy}`, fill: "none",
           stroke: "rgba(255,255,255,.22)", "stroke-width": 1.5 }, svg);
         place(c, depth + 1, clo, chi);
       });
-      const r = Math.max(5, 14 - depth * 2.2);
-      const dot = el("circle", { cx: x, cy: y, r, fill: COLOURS[depth] || COLOURS[4] }, svg);
+      const r = Math.max(2.5, 14 - depth * 2.2);
+      const dot = el("circle", { cx: x, cy: y, r, fill: COLOURS[depth % COLOURS.length] }, svg);
       el("title", {}, dot).textContent = `${node.function}: ${node.discs} disc${node.discs === 1 ? "" : "s"} ${node.from}→${node.to}, ${node.moves} moves`;
       if (depth < 2) {
         const t = el("text", { x, y: y - r - 6, "text-anchor": "middle", fill: "#f3efe9", "font-size": 11,
@@ -95,13 +96,15 @@ button:focus-visible{outline:2px solid #ffb878;outline-offset:2px}
       }
     };
     place(root, 0, 0, W);
-    $("legend").replaceChildren(...["solve", "level 1", "level 2", "level 3", "level 4"].slice(0, levels).map((name, i) => {
+    const deepest = depthOf(root);
+    const names = Array.from({ length: levels }, (_, i) => i ? `depth ${i}` : "your call");
+    $("legend").replaceChildren(...names.map((name, i) => {
       const s = document.createElement("span");
       const dot = document.createElement("i");
-      dot.style.background = COLOURS[i];
+      dot.style.background = COLOURS[i % COLOURS.length];
       s.append(dot, document.createTextNode(name));
       return s;
-    }));
+    }), ...(deepest + 1 > levels ? [document.createTextNode(`and ${deepest + 1 - levels} levels more, to depth ${deepest}`)] : []));
   }
 
   function drawTower() {
@@ -146,7 +149,7 @@ button:focus-visible{outline:2px solid #ffb878;outline-offset:2px}
     const root = result.tree;
     state = { discs: root.discs, from: root.from, moves: result.moves || [] };
     const runs = count(root);
-    $("sub").textContent = `${root.discs} discs from ${root.from} to ${root.to}, solved by ${runs} runs on this rrotor: each one split its tower in two and called two more, four levels down.`;
+    $("sub").textContent = `${root.discs} discs from ${root.from} to ${root.to}, solved by ${runs} runs of solve on this rrotor: each one split its tower in two and called itself for each half, ${depthOf(root)} levels down.`;
     $("stats").replaceChildren(...[["Moves", state.moves.length], ["Runs", runs], ["Child runs", runs - 1], ["Levels", depthOf(root) + 1]].map(([k, v]) => {
       const s = document.createElement("span"); s.className = "stat"; s.innerHTML = `${k} <b>${v}</b>`; return s;
     }));

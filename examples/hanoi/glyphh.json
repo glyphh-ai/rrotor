@@ -1,43 +1,24 @@
 {
   "name": "hanoi",
   "version": 1,
-  "description": "The Tower of Hanoi solved by recursion through rrotor runs: each half of the tower is a child run, four deep",
+  "description": "The Tower of Hanoi solved by recursion through rrotor runs: solve calls itself for each half of the tower, down to one disc",
   "python": "3.13",
   "functions": {
     "solve": {
       "writes": false,
       "ui": "tower.html",
-      "description": "Move a tower of discs from one peg to another: the moves, and the tree of runs that found them",
+      "description": "Move a tower of discs from one peg to another: the moves, and the tree of runs that found them (n discs: 2^n - 2 child runs, within the rrotor's call budget)",
       "inputs": {
         "type": "object",
         "properties": {
-          "discs": { "type": "integer", "minimum": 0, "maximum": 12, "default": 5 },
+          "discs": { "type": "integer", "minimum": 0, "maximum": 16, "default": 5 },
           "from": { "type": "string", "enum": ["A", "B", "C"], "default": "A" },
           "to": { "type": "string", "enum": ["A", "B", "C"], "default": "C" }
         },
         "additionalProperties": false
       },
-      "calls": ["hanoi.level_1"]
-    },
-    "level_1": {
-      "writes": false,
-      "description": "One half of a tower, a level down: called by solve",
-      "calls": ["hanoi.level_2"]
-    },
-    "level_2": {
-      "writes": false,
-      "description": "One half of a tower, two levels down: called by level_1",
-      "calls": ["hanoi.level_3"]
-    },
-    "level_3": {
-      "writes": false,
-      "description": "One half of a tower, three levels down: called by level_2",
-      "calls": ["hanoi.level_4"]
-    },
-    "level_4": {
-      "writes": false,
-      "description": "One half of a tower, four levels down: the last a chain may reach, so it solves what is left itself"
+      "calls": ["hanoi.solve"]
     }
   },
-  "limits": { "seconds": 600, "memory_mb": 512 }
+  "limits": { "seconds": 60, "memory_mb": 128 }
 }

@@ -1,11 +1,11 @@
-"""hanoi: the Tower of Hanoi solved by recursion through rrotor runs (examples/hanoi/README.md).
+"""hanoi: the Tower of Hanoi solved by honest recursion through rrotor runs (examples/hanoi/README.md).
 
 To move n discs from one peg to another: move n - 1 out of the way, move the largest, move the n - 1 back on top.
-Each of the two halves is a child run (`ctx.call`): rrotor starts it in its own sandbox, records it, and answers its
-moves. A chain may go 4 deep and a function already on it may not be called again (docs/concepts/runs.md, calls), so
-each depth is its own function with the same body: `solve` (depth 0, the one a person calls), then `level_1` to
-`level_4`; the run at depth 4 solves what is left inside itself. Five discs or more: 2 + 4 + 8 + 16 = 30 child runs
-of the 32 a chain may start."""
+`solve` does exactly that, calling itself for each half (`ctx.call`): rrotor starts each call as a child run in its
+own sandbox, records it, and answers its moves. It recurses all the way down to one disc, so n discs are 2^n - 2
+child runs. Nothing in rrotor caps the depth; the chain's budget of runs and seconds (the owner's RROTOR_CALL_RUNS,
+32 by default, and RROTOR_CALL_SECONDS) is the one brake. While a child runs, its caller holds no thread or sandbox:
+it stops at the call and runs again from the start once the child ends, its first call answered from its record."""
 
 from __future__ import annotations
 
@@ -13,21 +13,9 @@ from typing import Any
 
 from rrotor import Ctx, Result
 
-PROGRAM = "hanoi"
-LEVELS = ("solve", "level_1", "level_2", "level_3", "level_4")  # the function at each depth of the chain
+PROGRAM, FUNCTION = "hanoi", "solve"
 PEGS = ("A", "B", "C")
-DISCS_MAX = 12  # 4,095 moves
-
-
-def moves_for(discs: int, source: str, target: str, spare: str) -> list[list[Any]]:
-    """The moves inside one run: [disc, from, to], smallest disc 1."""
-    if discs == 0:
-        return []
-    return [
-        *moves_for(discs - 1, source, spare, target),
-        [discs, source, target],
-        *moves_for(discs - 1, spare, target, source),
-    ]
+DISCS_MAX = 16  # 65,534 child runs: past it, a budget of its own
 
 
 def read(inputs: dict[str, Any]) -> tuple[int, str, str, str]:
@@ -41,40 +29,17 @@ def read(inputs: dict[str, Any]) -> tuple[int, str, str, str]:
     return discs, source, target, spare
 
 
-def split(ctx: Ctx, inputs: dict[str, Any], depth: int) -> Result:
+def solve(ctx: Ctx, inputs: dict[str, Any]) -> Result:
     try:
         discs, source, target, spare = read(inputs)
     except ValueError as e:
         return Result.failed("inputs", str(e))
-    node: dict[str, Any] = {"function": LEVELS[depth], "depth": depth, "discs": discs, "from": source, "to": target}
-    if discs <= 1 or depth == len(LEVELS) - 1:
-        moves = moves_for(discs, source, target, spare)
-        ctx.log("solved here", discs=discs, depth=depth, moves=len(moves))
+    node: dict[str, Any] = {"function": FUNCTION, "discs": discs, "from": source, "to": target}
+    if discs <= 1:  # the bottom: one disc moves (or none)
+        moves = [[1, source, target]] if discs else []
         return Result.done({"moves": moves, "tree": {**node, "moves": len(moves), "children": []}})
-    below = LEVELS[depth + 1]
-    first = ctx.call(PROGRAM, below, {"discs": discs - 1, "from": source, "to": spare}, key="first")
-    second = ctx.call(PROGRAM, below, {"discs": discs - 1, "from": spare, "to": target}, key="second")
+    first = ctx.call(PROGRAM, FUNCTION, {"discs": discs - 1, "from": source, "to": spare}, key="first")
+    second = ctx.call(PROGRAM, FUNCTION, {"discs": discs - 1, "from": spare, "to": target}, key="second")
     moves = [*first["moves"], [discs, source, target], *second["moves"]]
-    ctx.log("joined", discs=discs, depth=depth, moves=len(moves))
     tree = {**node, "moves": len(moves), "children": [first["tree"], second["tree"]]}
     return Result.done({"moves": moves, "tree": tree})
-
-
-def solve(ctx: Ctx, inputs: dict[str, Any]) -> Result:
-    return split(ctx, inputs, 0)
-
-
-def level_1(ctx: Ctx, inputs: dict[str, Any]) -> Result:
-    return split(ctx, inputs, 1)
-
-
-def level_2(ctx: Ctx, inputs: dict[str, Any]) -> Result:
-    return split(ctx, inputs, 2)
-
-
-def level_3(ctx: Ctx, inputs: dict[str, Any]) -> Result:
-    return split(ctx, inputs, 3)
-
-
-def level_4(ctx: Ctx, inputs: dict[str, Any]) -> Result:
-    return split(ctx, inputs, 4)

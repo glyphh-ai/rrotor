@@ -1,16 +1,19 @@
 """Calls between programs, end to end (ctx.call): real worker processes (the host's Python, no sandbox), the runner
-checking each call against the caller's `calls`, the access plan's grants of `call` and the chain (its depth, its
-path, its budget); the child running as its own program with no more clearance than its caller; a child that waits
-putting its caller in waiting; refusals audited and answered as the caller's own CallError."""
+checking each call against the caller's `calls`, the access plan's grants of `call` and the chain's budget (its one
+brake: a function may call itself); the caller parked while its child runs; the child running as its own program
+with no more clearance than its caller; a child that waits putting its caller in waiting; refusals audited and
+answered as the caller's own CallError."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from rrotor.ctx import RunState
 from rrotord.ada import Ada
 from rrotord.audit import Audit
 from rrotord.duck import Duck
@@ -86,7 +89,7 @@ async def env(tmp_path: Path, short_dir: Path) -> AsyncIterator[Env]:
 
 def deploy(env: Env) -> None:
     for at, name in enumerate(HOPS):
-        calls = [f"{other}.start" for other in HOPS if other != name] + ["lone.start", "gone.start", "asks.start"]
+        calls = [f"{other}.start" for other in HOPS] + ["lone.start", "gone.start", "asks.start"]
         install(env.programs, manifest(name, functions={"start": {"calls": calls}}), HOP, sha=f"{at}" * 40)
     install(env.programs, manifest("lone"), HOP, sha="a" * 40)
     install(env.programs, manifest("asks", functions={"start": {"approvals": ["go"]}}), ASKS, sha="b" * 40)
@@ -122,17 +125,127 @@ async def test_a_call_runs_the_callee_as_a_child_once_and_the_graph_holds_the_ed
     assert {(n["rel"], n["key"]) for n in out if n["rel"] == "calls"} >= {("calls", "p1"), ("calls", "asks")}
 
 
-async def test_a_cycle_and_a_chain_past_its_depth_are_refused(env):
+def bottom(said: dict[str, Any], deep: int) -> dict[str, Any]:
+    for _ in range(deep):
+        said = said["below"]
+    return said
+
+
+async def test_a_function_calls_itself_as_deep_as_the_budget_its_callers_parked(env):
     deploy(env)
-    cycle = await hop(env, "p1.start", "p0.start")
-    assert cycle["below"]["code"] == "E_CALL_CYCLE" and "p0.start → p1.start → p0.start" in cycle["below"]["message"]
-    deep = await hop(env, "p1.start", "p2.start", "p3.start", "p4.start", "p5.start")
-    at = deep
-    for _ in range(4):
-        at = at["below"]
-    assert at["code"] == "E_CALL_DEPTH"  # p5 would be 5 deep, past 4
+    cycle = await hop(env, "p1.start", "p0.start")  # A calls B calls A: no cycle refused
+    assert cycle == {"below": {"below": {"at": "end"}, "same": True}, "same": True}
+    itself = await hop(env, *["p0.start"] * 6)  # past the old depth of 4, the function calling itself
+    assert bottom(itself, 6) == {"at": "end"}
+    calls = [e for e in kinds(env, "run.call") if e.get("by") and e["program"] == "p0" and e["depth"] == 6]
+    child = env.records.load(calls[0]["run_id"])
+    assert child is not None and child.chain is not None and child.chain["path"][-1] == "p0.start"
+    caller = env.records.load(str(child.by))
+    assert caller is not None and caller.status == "done" and caller.called[0]["run_id"] == child.id
+    said = [line["event"] for line in env.records.lines(caller.id)]
+    assert said.count("parked") == 1 and said.count("woken") == 1  # its worker given back while its child ran
+    assert (env.runner.parked, env.runner.workers, env.runner.settling, env.runner.launches) == ({}, {}, {}, {})
+    env.runner.call_runs = 3  # the one brake: the chain's budget of runs
+    spent = await hop(env, *["p0.start"] * 6)
+    assert bottom(spent, 3)["code"] == "E_BUDGET"
     refused = [e for e in kinds(env, "run.call") if e["outcome"]["status"] == "refused"]
-    assert {e["outcome"]["code"] for e in refused} == {"E_CALL_CYCLE", "E_CALL_DEPTH"}
+    assert {e["outcome"]["code"] for e in refused} == {"E_BUDGET"}
+
+
+TOP = """
+from rrotor import Result
+
+def start(ctx, inputs):
+    return Result.done(ctx.call("mid", "start", {}))
+"""
+
+MID = """
+from rrotor import Result
+
+def start(ctx, inputs):
+    if not ctx.ask_approval("go", "Go on?"):
+        return Result.done({"went": False})
+    return Result.done({"below": ctx.call("p1", "start", {})})
+"""
+
+
+async def test_a_caller_answered_while_its_child_runs_parks_again_until_the_child_ends(env):
+    deploy(env)
+    install(env.programs, manifest("top", functions={"start": {"calls": ["mid.start"]}}), TOP, sha="c" * 40)
+    mid = manifest("mid", functions={"start": {"approvals": ["go"], "calls": ["p1.start"]}})
+    install(env.programs, mid, MID, sha="d" * 40)
+    guard = env.runner.guard
+    assert guard is not None
+    grants = [{"id": f"g-{p}", "to": "*", "action": "call", "on": {"program": p}} for p in ("mid", "p1")]
+    guard.access.set_plan({"grants": grants}, "test")
+    top = await env.runner.call(program="top", function="start", inputs={})
+    assert (top.status, (top.result or {}).get("step")) == ("needs_approval", "go")  # its child's question
+    done = await env.runner.resume(top.id, {"approved": True})  # the child goes on, and calls p1: top parks again
+    assert done.status == "done" and outcome(done)["data"] == {"below": {"at": "end"}}
+    said = [line["event"] for line in env.records.lines(top.id)]
+    assert said.count("parked") == 2 and said.count("woken") == 2
+    assert (env.runner.parked, env.runner.workers, env.runner.settling) == ({}, {}, {})
+
+
+async def test_a_function_that_answers_parked_with_no_call_fails(env):
+    odd = "from rrotor import Result\n\ndef start(ctx, inputs):\n    return Result('parked')\n"
+    install(env.programs, manifest("odd"), odd, sha="e" * 40)
+    run = await env.runner.call(program="odd", function="start", inputs={})
+    assert run.status == "failed" and outcome(run)["data"]["code"] == "E_BAD_RESULT"
+
+
+SLOW = """
+import time
+from rrotor import Result
+
+def start(ctx, inputs):
+    time.sleep(30)
+    return Result.done(1)
+"""
+
+
+async def test_a_parked_caller_cancelled_ends_with_its_child(env):
+    deploy(env)
+    install(env.programs, manifest("p1"), SLOW, sha="f" * 40)  # p0 calls p1, which sleeps
+    going = asyncio.create_task(env.runner.call(program="p0", function="start", inputs={"next": ["p1.start"]}))
+    for _ in range(200):
+        if env.runner.parked:
+            break
+        await asyncio.sleep(0.05)
+    [caller] = env.runner.parked
+    cancelled = await asyncio.wait_for(env.runner.cancel(caller), 20)
+    assert cancelled.status == "cancelled" and (await going).status == "cancelled"
+    [child] = [env.records.load(c) for c in RunState.from_json(cancelled.state).calls.values()]
+    assert child is not None and child.status == "cancelled"  # ended with its caller
+    assert (env.runner.parked, env.runner.settling) == ({}, {})
+
+
+class Gone:
+    alive = False
+
+    async def send(self, op: str, **data: Any) -> bool:
+        return True
+
+    async def stop(self, grace: float = 5.0) -> None:
+        return None
+
+
+async def test_a_caller_parked_on_a_child_that_ended_already_is_woken_at_once(env, monkeypatch):
+    deploy(env)
+    child = await env.runner.call(program="lone", function="start", inputs={})
+    caller = await env.runner.call(program="lone", function="start", inputs={})
+    went: list[str] = []
+
+    async def go(run, found, answer):
+        went.append(run.id)
+
+    monkeypatch.setattr(env.runner, "_go", go)
+    found = env.programs.get("lone", None)
+    await env.runner._park(caller, Gone(), found, {"kind": "call", "run": child.id})
+    await asyncio.gather(*env.runner.calling)
+    assert went == [caller.id] and env.runner.parked == {}
+    await env.runner._woken(caller.id, child.id)  # parked no more (woken, or ended): nothing
+    assert went == [caller.id]
 
 
 async def test_an_undeclared_call_and_an_ungranted_one_are_refused(env):

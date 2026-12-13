@@ -148,8 +148,8 @@ async def test_each_refusal_of_a_call_is_audited(env):
     await hop(env, "lone.start")  # E_CALL_DENIED
     run = await env.runner.call(program="lone", function="start", inputs={"next": ["p1.start"]})
     assert outcome(run)["data"]["code"] == "E_CALL_UNDECLARED"
-    await hop(env, "p1.start", "p0.start")  # E_CALL_CYCLE
-    await hop(env, "p1.start", "p2.start", "p3.start", "p4.start", "p5.start")  # E_CALL_DEPTH
+    await hop(env, "p1.start", "p0.start")  # a cycle: no refusal
+    await hop(env, "p1.start", "p2.start", "p3.start", "p4.start", "p5.start")  # nor a chain 5 deep
     env.runner.call_runs = 1
     await hop(env, "p1.start", "p2.start")  # E_BUDGET
     env.runner.call_runs = 32
@@ -157,7 +157,7 @@ async def test_each_refusal_of_a_call_is_audited(env):
     await hop(env, "p1.start")
     env.runner.readonly = lambda: False
     refused = {e["outcome"]["code"] for e in events(env.runner, "run.call") if e["outcome"]["status"] == "refused"}
-    assert refused == {"E_CALL_DENIED", "E_CALL_UNDECLARED", "E_CALL_CYCLE", "E_CALL_DEPTH", "E_BUDGET", "E_NOT_HEAD"}
+    assert refused == {"E_CALL_DENIED", "E_CALL_UNDECLARED", "E_BUDGET", "E_NOT_HEAD"}
     assert events(env.runner, "access.deny")[0]["callee"] == "lone.start"
 
 

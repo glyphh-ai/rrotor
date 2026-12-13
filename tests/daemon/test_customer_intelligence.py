@@ -59,7 +59,6 @@ PIPELINE = (
     "pipeline_monitor",
 )
 ADDED = "customer_expansion_opportunity"
-DEPTH = 8  # the chain from a source to customer_expansion_opportunity is 7 runs deep (RROTOR_CALL_DEPTH, README)
 SOURCE_DATASETS = {
     "duck:crm_ingest_customers/customers",
     "duck:crm_ingest_opportunities/opportunities",
@@ -95,8 +94,7 @@ class Stack:
             audit=self.audit,
             graph=graph,
             ada=self.ada,
-            guard=guard,
-            call_depth=DEPTH,
+            guard=guard,  # the chain from a source to customer_expansion_opportunity is 7 runs deep: no depth to set
         )
         self.triggers = Triggers(data, self.programs, self.runner, audit=self.audit)
         guard.on_published = self.triggers.published

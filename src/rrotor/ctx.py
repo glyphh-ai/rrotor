@@ -44,10 +44,31 @@ class RunState:
     answers: dict[str, Any] = field(default_factory=dict)
     checkpoints: dict[str, Any] = field(default_factory=dict)
     calls: dict[str, str] = field(default_factory=dict)  # each call's step (ctx.call): the child run rrotor opened
+    # what rrotor answered the run's asks before it stopped at a call (its CLIs, connections, agents, graph, Ada,
+    # DuckDB, catalog, once and recur), by each ask's digest, in order: answered again, not asked, when it runs again
+    journal: dict[str, list[Any]] = field(default_factory=dict)
+    replayed: dict[str, int] = field(default_factory=dict)  # this time through: each digest's asks so far (not kept)
 
     def to_json(self) -> dict[str, Any]:
         kept = {"approvals": self.approvals, "answers": self.answers, "checkpoints": self.checkpoints}
-        return kept | ({"calls": self.calls} if self.calls else {})
+        return (
+            kept | ({"calls": self.calls} if self.calls else {}) | ({"journal": self.journal} if self.journal else {})
+        )
+
+    def asked(self, op: str, ask: dict[str, Any], asking: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        """rrotor's answer to an ask: the one it gave this ask (its op and what it asks, the n-th time through) before
+        the run stopped at a call, else asked now and kept. A call itself is never kept here (its child answers
+        it), nor an answer other than done (one that failed, or waits)."""
+        digest = hashlib.sha256(json.dumps([op, ask], sort_keys=True, default=str).encode()).hexdigest()[:24]
+        nth = self.replayed.get(digest, 0)
+        self.replayed[digest] = nth + 1
+        held = self.journal.get(digest, [])
+        if nth < len(held):
+            return dict(held[nth])
+        answer = asking()
+        if "call" not in ask and answer.get("status", "done") == "done":
+            self.journal.setdefault(digest, []).append(answer)
+        return answer
 
     def record(self, pending: dict[str, str], answer: Any) -> None:
         """Keep a continue's answer where the function reads it: an approval by its step ({"approved": bool}), an
@@ -60,7 +81,7 @@ class RunState:
     @classmethod
     def from_json(cls, data: dict[str, Any] | None) -> RunState:
         data = data or {}
-        kept = (dict(data.get(k, {})) for k in ("approvals", "answers", "checkpoints", "calls"))
+        kept = (dict(data.get(k, {})) for k in ("approvals", "answers", "checkpoints", "calls", "journal"))
         return cls(*kept)
 
 
@@ -384,10 +405,13 @@ class Ctx:
         clearance than this run. Once per run, like a checkpoint: the same call (its inputs and `key`) answers what
         it answered. A child that waits for a person puts this run in waiting with the child's step; the person's
         answer to this run goes to the child. `version`: that version of the callee, the active one or one before
-        it, not the active one. A child that fails, or a call refused, raises `CallError` with its code
-        (E_CALL_UNDECLARED, E_CALL_DENIED, E_CALL_DEPTH, E_CALL_CYCLE, E_BUDGET, E_VERSION_MISSING,
-        E_VERSION_UNAPPROVED, or the child's own). Its `calls` may name patterns (`<program>.*`, `*`, `@DECIDE`):
-        each callee still needs a grant."""
+        it, not the active one. A function may call itself, as deep as the chain's budget lets it: while the child
+        runs, this function stops at the call and its run holds no thread or sandbox; once the child ends, the
+        function runs again from its start, its checkpoints and earlier calls answering what they answered, so the
+        code before a call must be safe to run again (put what acts once in a checkpoint). A child that fails, or a
+        call refused, raises `CallError` with its code (E_CALL_UNDECLARED, E_CALL_DENIED, E_BUDGET,
+        E_VERSION_MISSING, E_VERSION_UNAPPROVED, or the child's own). Its `calls` may name patterns (`<program>.*`,
+        `*`, `@DECIDE`): each callee still needs a grant."""
         given = _json_value(dict(inputs or {}), "A call's inputs")
         step = call_step(program, function, given, key, version)
         if step in self._state.checkpoints:
@@ -397,9 +421,14 @@ class Ctx:
         status, data = answer.get("status"), answer.get("data")
         if status == "done":
             return self.checkpoint(step, lambda: data)
+        # the child runs, or waits: this function stops here and runs again once it ends or waits, the asks it made
+        # so far answered from its journal (sent with the stop, kept in its state by rrotor)
+        pending = {"kind": "call", "key": step, "run": str(answer.get("run_id") or ""), "journal": self._state.journal}
+        if status == "parked":
+            raise Wait(Result("parked", None, step=step), pending)
         if status in ("needs_input", "needs_approval"):
             waiting = Result(str(status), data, step=answer.get("step"), prompt=answer.get("prompt"))
-            raise Wait(waiting, {"kind": "call", "key": step, "run": str(answer.get("run_id") or "")})
+            raise Wait(waiting, pending)
         failed: dict[str, Any] = data if isinstance(data, dict) else {}
         why = failed.get("reason") or f"the run ended {status}"
         raise CallError(f"{program}.{function}: {why}", str(failed.get("code") or "E_CALL"))
