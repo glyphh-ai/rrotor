@@ -2,3 +2,12 @@ Glyphh
 Copyright 2026 Chris Timmerman / Glyphh AI LLC (https://glyphh.ai)
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The pages rrotor serves inline three fonts (src/rrotord/api/welcome/), each under the SIL Open Font License,
+Version 1.1 (https://openfontlicense.org), taken from the Fontsource packages:
+
+- Montserrat (montserrat-900.woff2): Copyright 2011 The Montserrat Project Authors
+  (https://github.com/JulietaUla/Montserrat)
+- Inter (inter.woff2): Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+- JetBrains Mono (jetbrains-mono.woff2): Copyright 2020 The JetBrains Mono Project Authors
+  (https://github.com/JetBrains/JetBrainsMono)

@@ -1,7 +1,8 @@
-"""Error pages: what a browser is shown when rrotor refuses it or fails, in the platform's look (welcome/error.html and
-welcome/platform.css: the platform's sign-in card, its tokens and its fonts), everything inlined, under a policy that
-lets in nothing else. A browser is told by what it asks: a GET or HEAD that
-accepts text/html; every other caller (an MCP client, the SDKs, curl, a page's own fetch) keeps the JSON refusal.
+"""Error pages: what a browser is shown when rrotor refuses it or fails, in Glyphh's look, the one glyphh.ai and the
+Bridging Business & Technology channel share (welcome/error.html and welcome/look.css: ink with its grid, a glass
+card, Montserrat titles, Inter, the bridge gradient), everything inlined, under a policy that lets in nothing else.
+A browser is told by what it asks: a GET or HEAD that accepts text/html; every other caller (an MCP client, the
+SDKs, curl, a page's own fetch) keeps the JSON refusal.
 
 Each page keeps the refusal's status, its `Retry-After` (and refreshes itself after it, a minute at most) and its
 code in `X-Error`; it says what happened in words, the refusal's own message under it, and offers to try again or go
@@ -82,17 +83,24 @@ def wants_page(request: web.Request) -> bool:
 
 @lru_cache
 def style() -> str:
-    """The platform's look (its dark-hc tokens, its sign-in card, its buttons) with its two fonts inlined."""
+    """Glyphh's look (its tokens, its glass card, its pill buttons) with its three fonts inlined."""
     return (
-        (resources.files("rrotord.api") / "welcome" / "platform.css")
+        (resources.files("rrotord.api") / "welcome" / "look.css")
         .read_text()
-        .replace("__GEIST__", inlined("geist.woff2", "font/woff2"))
+        .replace("__MONTSERRAT__", inlined("montserrat-900.woff2", "font/woff2"))
+        .replace("__INTER__", inlined("inter.woff2", "font/woff2"))
         .replace("__MONO__", inlined("jetbrains-mono.woff2", "font/woff2"))
     )
 
 
+@lru_cache
+def faces() -> str:
+    """The look's three fonts alone (its @font-face rules), for a page with a stylesheet of its own: the panels."""
+    return "\n".join(line for line in style().splitlines() if line.startswith("@font-face"))
+
+
 def styled(name: str) -> str:
-    """One of welcome/'s pages in the platform's look, with rrotor's logo, its mark and Glyphh's logo inlined."""
+    """One of welcome/'s pages in Glyphh's look, with rrotor's logo, its mark and Glyphh's logo inlined."""
     return (
         (resources.files("rrotord.api") / "welcome" / name)
         .read_text()

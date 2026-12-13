@@ -4,9 +4,9 @@ button that copies it and a line on adding it to any MCP client, and nothing els
 key or person, so nobody need sign in to see it (rrotord/api/gate.py, `welcoming`). The app the admin sets at the
 root (`app_default`) is served there instead; that is how an org makes the root its own (docs/concepts/apps.md).
 
-One page from welcome/ in the platform's look (rrotord/api/pages.py, `styled`), everything inlined (the platform's
-stylesheet and fonts, rrotor's logo, its mark as the icon, Glyphh's logo as the platform serves it, the script), under
-a policy that lets in nothing else: no outside script, style, font or image."""
+One page from welcome/ in Glyphh's look (rrotord/api/pages.py, `styled`), everything inlined (its stylesheet and
+fonts, rrotor's logo, its mark as the icon, Glyphh's logo, the script), under a policy that lets in nothing else:
+no outside script, style, font or image."""
 
 from __future__ import annotations
 
