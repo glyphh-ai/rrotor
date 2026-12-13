@@ -35,8 +35,9 @@ How an iteration runs:
 - **The limits are the loop's, not each run's.** A next iteration past `max` iterations, past `seconds` since the
   first, or past `tokens` of inference (all iterations together) is refused `E_RECUR_LIMIT`. The run asking can
   still end as it chooses.
-- **An undeclared self-call is still refused.** A function without `recurs` that calls `ctx.recur` is refused
-  `E_RECUR_UNDECLARED`, and a function that calls itself with `ctx.call` is still refused `E_CALL_CYCLE`.
+- **An undeclared loop is refused.** A function without `recurs` that calls `ctx.recur` is refused
+  `E_RECUR_UNDECLARED`. A function that calls itself with `ctx.call` (declared in its `calls`) is a recursion, braked
+  by its chain's budget ([calls](runs.md#calls)).
 
 To stop a loop, use `loop_cancel` (MCP), or REST `POST /v1/loops/{id}/cancel`. It cancels the running iteration and
 starts no other. `loop_status` (MCP), or `GET /v1/loops/{id}`, reads one: its program, its running iteration

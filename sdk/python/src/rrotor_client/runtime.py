@@ -454,7 +454,7 @@ class Connection:
 @dataclass(frozen=True)
 class DeadEvent:
     """A trigger's event (a function's `on`: published, completed, graph or hook) whose runs failed past its
-    `retry`, or that its chain refused (E_CALL_CYCLE, E_CALL_DEPTH): the dead letter. A replay answers it again,
+    `retry`, or that its chain's budget refused (E_BUDGET): the dead letter. A replay answers it again,
     waiting in the queue (`state` pending) with its attempts from 0."""
 
     id: int

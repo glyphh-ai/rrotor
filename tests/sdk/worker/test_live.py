@@ -214,6 +214,22 @@ def test_a_released_run_gives_its_thread_back_and_starts_again_later(tmp_path):
     served.close()
 
 
+def test_a_run_that_gets_no_thread_fails_at_once(tmp_path, monkeypatch):
+    served = Served(write(tmp_path / "p", PROGRAM), ends_each)
+    served.start("a", "hello")
+    served.ended("a")  # its thread joined once the next run starts
+
+    def refused(self: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", refused)
+    served.start("b", "hello")
+    served.ended("b")
+    assert served.results("b")[0]["data"]["code"] == "E_WORKER"
+    monkeypatch.undo()
+    served.close()
+
+
 def test_what_a_run_asks_is_answered_by_its_id_and_others_are_ignored(tmp_path):
     def react(message: dict[str, Any], runner: Runner) -> None:
         if message["op"] == "cli":

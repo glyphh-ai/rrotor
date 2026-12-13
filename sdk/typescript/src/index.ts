@@ -1590,8 +1590,8 @@ export interface HookQueued {
 }
 
 /**
- * A trigger's event whose runs failed past its function's `retry`, or that its chain refused (E_CALL_CYCLE,
- * E_CALL_DEPTH): the dead letter. A replay answers it waiting in the queue again (`state` pending), attempts from 0.
+ * A trigger's event whose runs failed past its function's `retry`, or that its chain's budget refused
+ * (E_BUDGET): the dead letter. A replay answers it waiting in the queue again (`state` pending), attempts from 0.
  */
 export interface DeadEvent {
   id: number;

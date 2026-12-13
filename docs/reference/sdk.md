@@ -81,8 +81,11 @@ Ada with `ctx.ada`, not with the SDK: the sandbox has no route to a local rrotor
   channel (the `cli` request with `call`), and the call is a checkpoint: the same call (callee, inputs and `key`)
   answers what it answered, so a resumed run never opens a second child. A child that waits puts this run in
   waiting with the child's step and prompt; the answer to this run goes to the child, and the function runs again.
-  A refusal or a child that ends other than `done` raises `CallError` with its `code`: `E_CALL_UNDECLARED`,
-  `E_CALL_DENIED`, `E_CALL_DEPTH`, `E_CALL_CYCLE`, `E_BUDGET`, the child's own code, or `E_CALL`.
+  A function may call itself, as deep as the chain's budget lets it. While the child runs, the function stops at the
+  call and its run holds no thread or sandbox; once the child ends, the function runs again from its start, its
+  checkpoints, calls and asks of rrotor answered from the run's record. Its own effects outside a checkpoint (files,
+  HTTP, `emit`) run again. A refusal or a child that ends other than `done` raises `CallError` with its `code`:
+  `E_CALL_UNDECLARED`, `E_CALL_DENIED`, `E_BUDGET`, the child's own code, or `E_CALL`.
 - **`ctx.history`** ([history](../concepts/runs.md#history)) reads the runs of every program here: `runs(...)`
   newest first, each `{id, program, function, version, status, caller, created_at, seconds, by}` (`caller` its kind
   alone), and `counts(since=None)`, `{programs: {program: {function: {status: n}}}, calls: [{from, to, via,

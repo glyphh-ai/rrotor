@@ -17,8 +17,8 @@ mends, and what is promised when something stops.
   source on a schedule runs on its cron ([schedules](../concepts/schedules.md)).
 - **Grant what each reads and calls** in the access plan: `read` of another program's dataset, `call` of another
   program ([access control](../concepts/access-control.md)). Discovery never grants either.
-- **Set the bounds** ([configuration](../reference/configuration.md#calls-and-triggers)): `RROTOR_CALL_DEPTH` for the
-  longest chain of calls and triggers (the customer intelligence reference needs 8), `RROTOR_TRIGGER_CONCURRENCY`,
+- **Set the bounds** ([configuration](../reference/configuration.md#calls-and-triggers)): `RROTOR_CALL_RUNS` and
+  `RROTOR_CALL_SECONDS`, the budget a chain of calls and triggers may spend (its one brake), `RROTOR_TRIGGER_CONCURRENCY`,
   `RROTOR_TRIGGER_QUEUE`, `RROTOR_UNATTENDED_CLEARANCE`, and `RROTOR_DUCK_MAX`.
 
 ## Watching
@@ -113,7 +113,7 @@ Every refusal semantic pipelines added, and the audit event it leaves:
 | A write of a `_rrotor_` table (the journal, the watermarks) | `E_DUCK_DENIED` | `access.denied` |
 | A read of a dataset with no grant (a callee's too: a callee's grants are not its caller's) | `E_ACCESS_DENIED` | `access.deny` |
 | A call the function does not declare, or no grant of `call` | `E_CALL_UNDECLARED`, `E_CALL_DENIED` | `run.call` refused (and `access.deny`) |
-| A cycle, a chain too deep, a budget spent | `E_CALL_CYCLE`, `E_CALL_DEPTH`, `E_BUDGET` | `run.call` refused; a triggered one `trigger.dead` |
+| A chain's budget spent (a runaway recursion, a trigger loop) | `E_BUDGET` | `run.call` refused; a triggered one `trigger.dead` |
 | A grade with no approval under `"learn": "approved"` | `E_GRADE_UNAPPROVED` | `ada.unapproved` |
 | A hook while the queue is full | `E_QUEUE_FULL` | `trigger.hook` refused |
 | A hook with no key | `E_AUTH` (401) | `access.denied` |

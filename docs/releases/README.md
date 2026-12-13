@@ -12,6 +12,7 @@ go forwards only.
 
 | Version | Date | In short |
 |---|---|---|
+| [1.8.0](../../CHANGELOG.md#180---2026-12-13) | 2026-12-13 | Unlimited recursion: no call depth or cycle rule, the chain budget (`RROTOR_CALL_RUNS`, `RROTOR_CALL_SECONDS`) the one brake; a caller parks while its child runs and runs again after, its effects outside a checkpoint again too; same `/data`, see Migration |
 | [1.4.1](../../CHANGELOG.md#141---2026-12-05) | 2026-12-05 | Error pages: a browser is shown every refusal as a page in the welcome page's look, never JSON; a public app's page and reads no longer count against an address's minute; same `/data`, nothing to do |
 | [1.4.0](../../CHANGELOG.md#140---2026-12-05) | 2026-12-05 | The app server: Redis in the image, cached functions, published state, warm workers, a fair queue for public calls, ETags, live events across nodes; same `/data`, nothing to do |
 | [1.3.3](../../CHANGELOG.md#133---2026-12-05) | 2026-12-05 | History, expiry and approvals read the runs from memory, not every run's file each time; same `/data`, nothing to do |

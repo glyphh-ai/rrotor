@@ -195,7 +195,13 @@ class Live:
                 gone.join()
                 self.started.remove(gone)
             started = self.lanes[run] = Lane(self, run, message)
-            started.thread.start()
+            try:
+                started.thread.start()
+            except RuntimeError as err:  # no thread to be had (the data limit): the run fails now, never hangs
+                del self.lanes[run]
+                started.send("result", result=failure("run", "E_WORKER", f"No thread for the run: {err}").to_json())
+                started.send("ended", result=None)
+                return
             self.started.append(started.thread)
             return
         lane = self.lanes.get(run)

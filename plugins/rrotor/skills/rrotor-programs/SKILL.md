@@ -178,7 +178,8 @@ A function may call another program's function, and may run on an event rather t
   skill writes the grant, agreed with the person). A call is a checkpoint: the same callee, inputs and `key` answer
   what they answered, so a resumed run never opens a second child. A child that waits puts this run in waiting with
   its step and prompt; the answer goes to the child, and the function runs again. A refusal or a child that ends
-  other than `done` raises `CallError` with its `code` (`E_CALL_DEPTH` past 4 deep, `E_CALL_CYCLE`, `E_BUDGET`, the
+  other than `done` raises `CallError` with its `code` (`E_BUDGET` once the chain's runs or seconds, the
+  owner's `RROTOR_CALL_RUNS` and `RROTOR_CALL_SECONDS`, are spent: the one brake, so a function may call itself; the
   child's own).
 - **`on`** (at most 50), each exactly one of `{"published": "<dataset>"}` (a publication of that dataset applied),
   `{"completed": "<program>.<function>"}` (a run of it ended `done`), `{"graph": "<type>"}` (nodes or edges of that

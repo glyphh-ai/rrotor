@@ -76,7 +76,7 @@ tokens}` left of its chain) and `Rrotor-Origin` (this rrotor's address). Any oth
 the initiator, a person's id, never leaves for a server the manifest does not say is a rrotor.
 
 A rrotor receiving them on `/mcp` starts a `program_call`'s run as a member of the caller's chain: one deeper
-(refused past its own depth, `E_CALL_DEPTH`), its runs and seconds the smaller of its own budget and what was sent,
+(refused `E_BUDGET` once the seconds sent are spent; no depth cap), its runs and seconds the smaller of its own budget and what was sent,
 and its initiator `{type: "remote", id: <origin>, via: <origin>, initiator: <sent>, caller: <who authenticated>}`:
 what was sent is a claim, kept beside the caller the gate authenticated, never in its place. Headers that do not
 read are ignored whole.

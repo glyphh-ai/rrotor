@@ -141,7 +141,7 @@ graph writer) chains them by events or calls, not by schedules that hope to line
   (`runs_dead`, `run_replay`: the rrotor skill).
 - `"calls": ["enrich.start"]` and `ctx.call("enrich", "start", inputs)` run another program's function as a step and
   answer its data; the access plan must grant `call` (the rrotor skill).
-- A trigger that would loop (a function triggered by what it writes itself) is stopped, dead letter `E_CALL_CYCLE`.
+- A trigger that would loop (a function triggered by what it writes itself) is stopped by the chain's budget, dead letter `E_BUDGET`.
 
 **A source that only Claude can reach** (a claude.ai connector with no API key): read it in this session and write
 it with `graph_upsert` directly (2,000 nodes and 10,000 edges a call). That loads it once; it does not keep it
