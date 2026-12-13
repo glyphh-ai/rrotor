@@ -86,4 +86,5 @@ ignore = ["S603", "S607", "ASYNC109", "ASYNC240", "PT018"]
 "programs/**/tests/**" = ["S101", "S105", "S106"]
 
 [tool.uv.sources]
-glyphh-kernel = { git = "https://github.com/glyphh-ai/glyphh", subdirectory = "kernel", rev = "5440ac7e8280f61db1906acbeeb0fefb9efef3d4" }
+# vendored from glyphh-ai/glyphh kernel/ at 5440ac7e (vendor/glyphh-kernel/VENDORED.md): rrotor builds from itself
+glyphh-kernel = { path = "vendor/glyphh-kernel" }
