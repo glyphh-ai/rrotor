@@ -159,8 +159,9 @@ moved and its `evolution` names a migration. A refused change lists its consumer
 
 **D9. `ctx.call(program, function, inputs)` runs another program as a child run.** It needs the callee in the
 caller's `calls`, and an access-plan grant of the new action `call`. The child runs as itself with its own grants,
-and with the least of the chain's clearances (no escalation by calling); the chain carries a depth (default 4), the
-programs already in it (a repeat is `E_CALL_CYCLE`), and a budget of runs and seconds the children share. On a
+and with the least of the chain's clearances (no escalation by calling); the chain carries a budget of runs and
+seconds the children share (as specified it also carried a depth, default 4, and refused a repeated program,
+`E_CALL_CYCLE`; both were removed in 1.8.0, and the budget is the one brake). On a
 cluster every call goes to the head. Discovery never grants a call.
 
 **D10. Triggers are events, deduped by id.** A function's `on` names `published` (a dataset), `completed` (a

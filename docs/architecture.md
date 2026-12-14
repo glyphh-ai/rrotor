@@ -5,6 +5,11 @@ sandbox with no network but the hosts it declares, holds every run to rules, and
 own address. It keeps Ada models, a graph and an audit log on its own volume. It is fully open: no licence key, no
 plans, no node limits, and no server it must call.
 
+This is the map of what is built. In the research architecture ([research](research/README.md)) a program is a
+computational cell of a Composable Hopfield Network; the network's own dynamics (an associative field, independent
+admission, promotion of compositions) are not built and are not on this map
+([what exists against the specification](research/chn-reconciliation.md)).
+
 ```mermaid
 flowchart TB
     Clients["MCP clients (Claude Code, …)<br/>apps with the glyphh SDKs<br/>curl"]

@@ -238,7 +238,7 @@ Between the implementation and its own documentation:
 4. `docs/specs/chn-completion.md:27` and `:48`, and `docs/specs/semantic-pipelines.md:10`, `:163` and `:196`, still
    describe `E_CALL_CYCLE`, `E_CALL_DEPTH` and `RROTOR_CALL_DEPTH`, removed in 1.8.0. (Marked in this change.)
 5. `src/rrotord/federation.py:13` says a joined run is "refused past this rrotor's depth"; line 92 of the same file
-   and the code say there is no depth. A comment only; left for the next code change.
+   and the code say there is no depth. (The comment is corrected in this change; no behaviour changes.)
 6. `docs/specs/nous.md:8` calls Nous "the first public instance" of such a network. Nous had no field, and its
    rrotor no longer runs. (Marked in this change.)
 7. The title of `docs/specs/chn-completion.md`, "the runtime's last primitives", says the substrate is complete.
