@@ -1,8 +1,12 @@
 # CHN completion: the runtime's last primitives
 
-Status: being built (branch `chn-completion`, one pull request per phase).
+Status: built. This spec completed the runtime's primitives for a network's **units** and their composition. It did
+not build the network's dynamics (the associative field, its learning, independent admission): those are research
+([research](../research/README.md), [what exists against the specification](../research/chn-reconciliation.md)).
+Since 1.8.0 a chain of calls has no depth cap and a function may call itself; where this spec says a depth limit,
+`E_CALL_DEPTH` or `E_CALL_CYCLE`, read [runs](../concepts/runs.md#calls): the chain's budget is the one brake.
 
-rrotor is a substrate for Computational Hopfield Networks (CHNs): programs that compute, call each other, keep
+rrotor is a substrate for Composable Hopfield Networks (CHNs): programs that compute, call each other, keep
 state and are held to rules outside them. Nous, a model router, an enterprise application and an integration
 pipeline are things built *on* rrotor; none of them is a feature *of* rrotor.
 

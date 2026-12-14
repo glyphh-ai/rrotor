@@ -10,8 +10,8 @@ carries its lineage, and the other joins it.
 - `Rrotor-Origin`: this rrotor's own address.
 
 **Received.** A rrotor's `/mcp` reads them (`received`) for the request in hand. A run it opens for that request
-(`program_call`) starts as a chain member: one deeper than the caller's chain (refused past this rrotor's depth),
-its runs and seconds the smaller of its own budget and what was sent (`joined`). Its initiator is
+(`program_call`) starts as a chain member: one deeper than the caller's chain (no depth refuses it: the budget is the
+one brake), its runs and seconds the smaller of its own budget and what was sent (`joined`). Its initiator is
 `{type: "remote", id: <origin>, via: <origin>, initiator: <sent>, caller: <the authenticated caller>}`: what was sent
 is a claim kept beside who authenticated, never in its place. Headers that do not read are ignored whole: a request
 without lineage starts its own, as any other."""

@@ -27,32 +27,45 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-Rrotor is an open-source runtime for constructing, executing and evolving Computational Hopfield Networks (CHNs):
-persistent networks of semantically interconnected executable programs.
+Rrotor (Recursive Reasoning on Top of Reasoning) is an open-source, experimental computational substrate: the
+machinery for investigating whether problem-solving capability can accumulate, compose and evolve in an explicit
+network of executable programs, outside a foundation model's weights, while still using those weights.
 
-Rather than relying exclusively on generative inference to repeatedly solve problems, rrotor enables reasoning to be
-expressed as executable computational capabilities that can be retained, discovered, composed and reused.
+It is not an agent framework, an agent harness or a workflow engine. Agents, applications, automation and decision
+systems can be built on it; they are not its purpose.
 
-Each new capability expands the computational foundation upon which subsequent reasoning can operate.
+The research hypothesis is **recursive cognitive amplification**: a frozen foundation model coupled to an evolving
+Composable Hopfield Network (CHN) gains capability over time, because what reasoning produces is verified, kept and
+made available to the next reasoning. The model is not retrained. The network changes. The aim is not to remove the
+model; it is to stop the model being the fixed upper bound of the combined system.
 
-Foundation models can construct these capabilities, but their subsequent execution does not inherently require a
-foundation model.
+**What is built and what is research.** rrotor today is a complete runtime for the network's units: versioned,
+sandboxed programs with enforced contracts that call each other, keep state and are held to rules by proof. The
+network's dynamics (a learned associative field, activation and settling, independent admission of new units,
+promotion of compositions) are research and are not in the runtime. [Research](docs/research/README.md) has the
+hypotheses, [what exists against the specification](docs/research/chn-reconciliation.md) and
+[the plan](docs/research/chn-engineering-plan.md). No experiment has reported a result yet.
 
-Rrotor brings together deterministic computation, hyperdimensional computing, semantic graphs, retrieval, persistent
-data, mathematical verification and optional agentic reasoning within a unified execution architecture.
+## Composable Hopfield Networks
 
-The result is an extensible computational substrate upon which increasingly sophisticated systems of intelligence can
-be constructed.
+A Composable Hopfield Network is a recurrent, sparsely connected network of contract-bearing executable programs,
+in which associative activation guides computation and a verified composition can be kept as a new unit.
 
-## Computational Hopfield Networks
+The architecture has five elements:
 
-A Computational Hopfield Network is a recurrent, extensible network of semantically interconnected executable
-computational units whose activation transforms persistent state toward defined objectives.
+- **Computational cells**: the units. A cell is a program, not a neuron and not an agent: `Pᵢ : (S, Xᵢ) → (S′, Yᵢ)`.
+  A verified composition `Pₖ = Pⱼ ∘ Pᵢ` is a cell too. *Built.*
+- **An associative activation field**: learned, symmetric weights between cells that guide which cells activate.
+  *Research; not built.*
+- **Persistent computational knowledge**: state, relationships, precedents and outcomes that later reasoning reads.
+  *Built.*
+- **A shared, optional foundation-model interface**: a frozen model that interprets, proposes and synthesizes for
+  many cells. It is not the controller, and a cell runs without it. *Built as `ctx.agent` and `ctx.cli`; the switch
+  that removes it completely is research.*
+- **A recursive learning and verification mechanism**: what reasoning produces is kept only after independent
+  verification. *Partly built: a program can propose a program, and a person approves it.*
 
-Unlike traditional neural networks, the fundamental computational unit is not a neuron with a predefined activation
-function. It is an executable program.
-
-Each program may:
+Each cell may:
 
 - perform deterministic computation;
 - read and publish persistent data;
@@ -64,38 +77,38 @@ Each program may:
 - activate subsequent computational processes;
 - invoke generative reasoning when necessary.
 
-Programs can participate in multiple computational pathways and contribute to multiple higher-order capabilities.
-The network can expand through the addition of new programs and relationships without requiring retraining of the
-underlying foundation models.
+A cell can take part in many computational pathways. The network grows by adding cells and relationships, with no
+retraining of the foundation model.
 
-CHNs are inspired by Hopfield networks but do not assume the mathematical convergence guarantees of classical
-Hopfield architectures. Convergence, computational efficiency, objective satisfaction and network coherence are
-explicit areas of research.
+A CHN is inspired by Hopfield networks and does not inherit their guarantees. The energy descent of a Hopfield
+network holds only for a restricted associative field (bipolar activations, symmetric weights, zero diagonal, a
+fixed cue, one unit updated at a time). It does not extend to executing programs or to a network that is changing.
+Low field energy, termination and correctness are three separate properties.
 
-| Primitive | Role in a CHN |
-|---|---|
-| Programs | units |
-| Catalog | discovery |
-| Semantic graph | connectivity |
-| DuckDB | state |
-| Ada | HDC associative decisions |
-| RAG | retrieval |
-| ACP | optional generative reasoning |
-| Program calls | composition |
-| Event triggers | activation |
-| Data publications | propagation |
-| Z3 | verification |
-| Versioning | evolution |
-| Applets | human interaction |
-| Governance | boundaries |
-| Declared loops | recurrence |
-| Contracts | what a unit takes, gives and promises |
-| Outcomes and grades | what worked |
-| Network tests | a change proven before it is live |
-| Federation | networks across rrotors |
-| Bundles and backups | a network kept and moved |
+What each part of the runtime is for in the architecture, and whether it does that today:
 
-**Reason when necessary. Compute whenever possible. Retain what works.**
+| Runtime mechanism | Responsibility in a CHN | Today |
+|---|---|---|
+| Programs and functions | computational cells | built |
+| Contracts (`inputs`, `outputs`, `pre`, `post`) | what a cell takes, gives and promises | built, enforced |
+| Program calls (`ctx.call`) | composition | built |
+| Declared loops (`ctx.recur`) | bounded recurrence | built |
+| `ctx.find` | contract-compatible discovery | built, without ranking |
+| The context graph | persistent knowledge and relationships | built; it holds no learned weights |
+| DuckDB | computational data and analytical state | built |
+| Ada | a cell's decisions from precedents (HDC); not the associative field | built |
+| Agents and CLIs (`ctx.agent`, `ctx.cli`) | the optional foundation-model interface | built, metered |
+| Outcomes and grades | outcome feedback | recorded; nothing learns from them yet |
+| Run history | observed trajectories | status and counts, not states |
+| Z3 | verification of declared constraints | built |
+| Network tests | isolated verification | built |
+| Versions, bundles and backups | checkpoints | built, for a whole rrotor |
+| Federation | networks across rrotors | one remote call |
+| Governance | execution and admission boundaries | execution built; admission is a person's |
+| The associative field, its learning and settling | activation | research; not built |
+| Independent admission and promotion of compositions | recursive learning | research; not built |
+
+**Reason. Compute. Verify. Retain. Compose. Repeat.**
 
 What a network needs beyond its units, each a part of rrotor:
 
@@ -228,6 +241,9 @@ flowchart LR
 | Where the model is used | Everywhere | Where the program asks: `ctx.agent`, over the Agent Client Protocol |
 | Where knowledge goes | The conversation | The context graph and Ada's precedents, read by later runs |
 | What holds it to its intent | Its instructions | Rules outside the program, checked by proof against what the run did |
+
+This is how a single cell uses a model today. It is the unit's side of the architecture, not the whole of it: the
+model as a shared interface to a network of cells is [research](docs/research/README.md).
 
 The usual design puts an agent with skills in charge of the loop: the model decides each next step. rrotor turns
 that round. A deterministic, versioned program runs the loop, and calls an agent over the Agent Client Protocol

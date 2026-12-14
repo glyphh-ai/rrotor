@@ -1,8 +1,20 @@
 # rrotor documentation
 
-rrotor is an open-source, self-hosted runtime for programs: versioned, sandboxed and held to rules. A program can
+rrotor (Recursive Reasoning on Top of Reasoning) is an open-source, self-hosted, experimental computational
+substrate from Glyphh Labs: the machinery for investigating whether capability can accumulate and compose in a
+network of executable programs outside a foundation model's weights ([research](research/README.md)). What is built
+is the runtime for that network's units: programs, versioned, sandboxed and held to rules. A program can
 call Ada decision models, agents, the context graph, DuckDB, CLIs, secrets, approvals and schedules, and the whole of it answers
-over REST and MCP. Every access to data passes one access plan. It is a research project from Glyphh Labs. These pages describe what is built.
+over REST and MCP. Every access to data passes one access plan. These pages describe what is built; the research
+pages say what is not.
+
+## Research
+
+| Page | What |
+|---|---|
+| [Research](research/README.md) | The architecture in brief, the hypotheses H1 to H3, the interaction measure, the experiments and their state |
+| [Reconciliation](research/chn-reconciliation.md) | The runtime as it is, mapped against the Composable Hopfield Network specification: what is reused, what is missing, contradictions, decisions, limits |
+| [Engineering plan](research/chn-engineering-plan.md) | The phases that would add the research mechanisms, each with its tests and what it unblocks |
 
 ## Getting started
 

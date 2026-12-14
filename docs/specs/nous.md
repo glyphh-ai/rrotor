@@ -5,8 +5,12 @@ streams (`ctx.emit`), passes that keep a page from riding a session, and governe
 the admin, screened by `review_guard` and held to the admin's rules over proposals
 ([apps](../concepts/apps.md), [reviews](../concepts/reviews.md)).**
 
-Nous, at `nous.glyphh.app`, is the first public instance of a Computational Hopfield Network (CHN) hosted within
-rrotor ([README](../../README.md#computational-hopfield-networks)): a dedicated rrotor whose interconnected programs
+**A historical record (2026-12-14).** Nous's rrotor no longer runs, and Nous had no associative field: it was a
+set of programs on a rrotor, planned as a first instance. What a Composable Hopfield Network needs beyond programs
+is in [research](../research/README.md).
+
+Nous, at `nous.glyphh.app`, was planned as the first public instance of a Composable Hopfield Network (CHN) hosted
+within rrotor ([README](../../README.md#composable-hopfield-networks)): a dedicated rrotor whose interconnected programs
 collectively make up what it can do. It is not a standalone agent framework, not a chatbot with a growing set of
 tools, and not a simulation of human cognition. Everything it is runs as programs, apps, Ada models, graph nodes and
 DuckDB tables on that rrotor; nothing of it is a separate service. What Nous needs that rrotor lacks is a runtime
