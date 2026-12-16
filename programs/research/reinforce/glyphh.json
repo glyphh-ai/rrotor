@@ -1,0 +1,68 @@
+{
+  "name": "reinforce",
+  "description": "Recursively assign signed credit along an executed path.",
+  "contract": {
+    "deterministic": true,
+    "side_effects": "none"
+  },
+  "functions": {
+    "start": {
+      "writes": false,
+      "calls": [
+        "reinforce.start"
+      ],
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "previous": {"type": "string"},
+                "goal": {"type": "string"},
+                "cue": {"type": "string"},
+                "action": {"type": "string"}
+              },
+              "required": ["previous","goal","cue","action"],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 12
+          },
+          "success": {"type": "boolean"}
+        },
+        "required": ["steps","success"],
+        "additionalProperties": false
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "previous": {"type": "string"},
+                "goal": {"type": "string"},
+                "cue": {"type": "string"},
+                "action": {"type": "string"},
+                "credit": {
+                  "type": "integer",
+                  "minimum": -1000,
+                  "maximum": 1000
+                }
+              },
+              "required": ["previous","goal","cue","action","credit"],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 12
+          }
+        },
+        "required": ["rows"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

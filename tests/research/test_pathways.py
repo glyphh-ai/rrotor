@@ -1,0 +1,44 @@
+"""Run both pathway programs through the worker and the recursive call gate."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from rrotor_research.models import Models
+from tests.daemon.runner import test_calls
+from tests.fakes import install
+
+env = test_calls.env
+
+
+@pytest.mark.parametrize(("success", "sign"), [(True, 1), (False, -1)])
+async def test_recursive_credit_and_context(env, success, sign):
+    r = env.runner
+    r.models = Models()
+    for name in ("activate", "reinforce"):
+        src = Path(__file__).resolve().parents[2] / "programs/research" / name
+        install(env.programs, json.loads((src / "glyphh.json").read_text()), (src / "program.py").read_text())
+    grant = {"id": "g-r", "to": "*", "action": "call", "on": {"program": "reinforce"}}
+    r.guard.access.set_plan({"grants": [grant]}, "test")
+    steps = [
+        {"previous": p, "action": a, "goal": "sorted", "cue": "larger"} for p, a in (("", "a"), ("a", "b"), ("b", "c"))
+    ]
+    root = await r.call(program="reinforce", function="start", inputs={"steps": steps, "success": success}, model="off")
+    assert root.status == "done", root.result
+    assert len(root.called) == 1
+    child = env.records.load(root.called[0]["run_id"])
+    assert child.model_access == "off" and len(child.called) == 1
+    assert not env.records.load(child.called[0]["run_id"]).called
+    rows = root.result["data"]["rows"]
+    assert rows == [{**s, "credit": sign * c} for s, c in zip(steps, (640, 800, 1000), strict=True)]
+    for previous, goal, cue, expected in [
+        ("a", "sorted", "larger", [0, sign * 400, 0]),
+        ("b", "sorted", "larger", [sign * 500, 0, 0]),
+        ("a", "larger", "sorted", [0, 0, 0]),
+        ("x", "sorted", "larger", [0, 0, 0]),
+    ]:
+        inputs = {"previous": previous, "goal": goal, "cue": cue, "names": ["c", "b", "a"], "memory": rows}
+        result = await r.call(program="activate", function="start", inputs=inputs, model="off")
+        assert result.status == "done", result.result
+        assert result.result["data"]["bias"] == expected

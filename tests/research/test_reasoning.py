@@ -6,7 +6,7 @@ import pytest
 
 from rrotor_research.field import Weights
 from rrotor_research.models import Models
-from rrotor_research.reasoning import Budget, Episode, reason
+from rrotor_research.reasoning import Activate, Budget, Episode, reason
 from rrotor_research.retrieval import Catalog, Cell, State, similarity, tokens
 from rrotord.manifest import Function
 from tests.daemon.runner import test_calls, test_cells
@@ -51,7 +51,13 @@ def test_stable_ties_and_limits():
 
 
 async def play(
-    *names: str, descent: bool = False, calls: int = 9, depth: int = 3, goal: int = 2, weights: Weights | None = None
+    *names: str,
+    descent: bool = False,
+    calls: int = 9,
+    depth: int = 3,
+    goal: int = 2,
+    weights: Weights | None = None,
+    activate: Activate | None = None,
 ) -> Episode:
     async def apply(cell: Cell, state: State) -> State:
         x = state["x"]
@@ -74,7 +80,27 @@ async def play(
         apply=apply,
         budget=Budget(calls, depth, 4),
         descent=descent,
+        activate=activate,
     )
+
+
+async def test_bias_enters_energy_and_tracks_the_current_branch():
+    contexts = []
+
+    async def activate(path, descriptor, names):
+        contexts.append((path, descriptor, names))
+        return (0, 500) if path else (500, 0)
+
+    w = Weights({"a": {"b": -100}, "b": {"a": -100}})
+    episode = await play("a", "b", activate=activate, weights=w)
+    assert episode.path == ("a", "b")
+    assert contexts == [((), "dead", ("a", "b")), (("a",), "dead", ("a", "b"))]
+    for step in episode.steps:
+        d = step.decision
+        assert d.field.cue == d.bias and d.field.energy == -400
+        assert d.field.fixed and d.field.updates[-1].energy == -600
+    with pytest.raises(ValueError, match="integer bias"):
+        await play("a", activate=activate)
 
 
 async def test_detour_backtracking_and_matched_arms():
