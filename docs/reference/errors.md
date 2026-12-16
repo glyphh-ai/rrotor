@@ -9,6 +9,17 @@ an exception to its caller. Over MCP a refusal is a tool error carrying the same
 The codes below are every code in `src/`. Where a status is given it is the one the API answers with; a code
 without one is a failed run's, or is raised inside a cluster or at start.
 
+## Research runs
+
+| Code | Status | When |
+|---|---|---|
+| `E_RESEARCH` | 400 | The model switch or offline checkpoints require research mode |
+| `E_MODEL` | 400 | A program call's model setting is neither `on` nor `off` |
+| `E_MODEL_OFF` | Run or 403 | A run needs a disabled capability, or continuing it would change its model policy |
+| `E_TRAJECTORY_DENIED` | Run | The learner commit or requested cell lacks an operator grant, or this is a trial |
+| `E_TRAJECTORY` | Run | Invalid observation query or failure to retain an observation |
+| `E_CHECKPOINT` | Offline | Invalid network selection, incompatible snapshot, integrity failure or destination conflict |
+
 ## The API in general
 
 | Code | Status | When |
