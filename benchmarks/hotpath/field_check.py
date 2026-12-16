@@ -24,7 +24,7 @@ from tests.fakes import install, manifest  # noqa: E402
 import rrotor  # noqa: E402
 from rrotor_research.checkpoints import Checkpoints  # noqa: E402
 from rrotor_research.field import Weights  # noqa: E402
-from rrotor_research.reasoning import Activate, Budget, Episode, Propagate, Propagation, identity, reason  # noqa: E402
+from rrotor_research.reasoning import Activate, Budget, Carry, Episode, Propagate, Propagation, identity, reason  # noqa: E402
 from rrotor_research.retrieval import Catalog, Cell, State  # noqa: E402
 from rrotord.config import Config  # noqa: E402
 from rrotord.daemon import Daemon  # noqa: E402
@@ -38,6 +38,7 @@ TRAIN = Budget(calls=42, depth=2, sweeps=12)
 EVAL = Budget(calls=18, depth=3, sweeps=12)
 LONG_EVAL = Budget(calls=18, depth=5, sweeps=12)
 LONG_SEEDS = (2101, 2102, 2103)
+REPLICATION_SEEDS = (2104, 2105, 2106)
 PER_DEPTH = 8
 FRESH_SEED = 1204
 LONG_ARMS = ("semantic", "pathway", "one_step", "bidirectional", "mispaired", "wave_only")
@@ -216,10 +217,10 @@ def fresh_rows(original: list[Task]) -> list[Task]:
     return batch
 
 
-def long_tasks() -> list[Task]:
-    used: set[tuple[str, ...]] = set()
+def long_tasks(*, replicate: bool = False) -> list[Task]:
+    used = {t.reference for t in long_tasks()} if replicate else set()
     batch = []
-    for seed in LONG_SEEDS:
+    for seed in REPLICATION_SEEDS if replicate else LONG_SEEDS:
         rng = random.Random(seed)  # noqa: S311 (synthetic fixture)
         for depth in (4, 5):
             batch.extend(generate(rng, depth, PER_DEPTH, used, require_minimum=True))
@@ -265,11 +266,25 @@ def executed_steps(task: Task, episode: Episode) -> list[State]:
     ]
 
 
-def shuffle_memory(memory: list[State]) -> list[State]:
+def permutation() -> dict[str, str]:
     names = sorted(NAMES)
     shuffled = names.copy()
     random.Random(SEED).shuffle(shuffled)  # noqa: S311 (reproducible control)
-    key = dict(zip(names, shuffled, strict=True)) | {"": ""}
+    return dict(zip(names, shuffled, strict=True))
+
+
+def carry_variants() -> dict[str, Carry]:
+    return {
+        "persistent": Carry(),
+        "warm_start": Carry(gain=0),
+        "trace_only": Carry(warm=False),
+        "damped": Carry(damp_fired=True),
+        "scrambled": Carry(sources=tuple(permutation().items())),
+    }
+
+
+def shuffle_memory(memory: list[State]) -> list[State]:
+    key = permutation() | {"": ""}
     return [{**row, "previous": key[row["previous"]], "action": key[row["action"]]} for row in memory]
 
 
@@ -413,11 +428,22 @@ def report(**fields: Any) -> None:
 
 
 async def check(
-    root: Path, pathways: bool = False, bidirectional: bool = False, *, long_paths: bool = False, fresh: bool = False
+    root: Path,
+    pathways: bool = False,
+    bidirectional: bool = False,
+    *,
+    long_paths: bool = False,
+    fresh: bool = False,
+    activation_memory: bool = False,
+    replicate: bool = False,
 ) -> None:
     training, evaluation = tasks()
+    activation_memory = activation_memory or replicate
+    seeds = REPLICATION_SEEDS if replicate else LONG_SEEDS
+    long_paths = long_paths or activation_memory
+    variants = carry_variants() if activation_memory else {}
     if long_paths:
-        evaluation = long_tasks()
+        evaluation = long_tasks(replicate=replicate)
     elif fresh:
         evaluation = fresh_rows(evaluation)
     bidirectional = bidirectional or long_paths or fresh
@@ -502,7 +528,9 @@ async def check(
             else:
                 controls[arm] = frozen
                 memories[arm] = memories["pathway"]
-    if long_paths:
+    if activation_memory:
+        controls = dict.fromkeys(("bidirectional", *variants), frozen)
+    elif long_paths:
         controls = {arm: controls[arm] for arm in LONG_ARMS}
     policies = ("first_choice", "bounded") if long_paths else ("bounded", "descent")
     report(
@@ -516,7 +544,8 @@ async def check(
         k=K,
         train_budget=asdict(TRAIN),
         eval_budget=asdict(budget),
-        evaluation_seeds=LONG_SEEDS if long_paths else (FRESH_SEED if fresh else SEED,),
+        evaluation_seeds=seeds if long_paths else (FRESH_SEED if fresh else SEED,),
+        carry={name: asdict(config) for name, config in variants.items()},
     )
     net = await network(target, digest, neurons)
     solved: Counter[str] = Counter()
@@ -536,7 +565,9 @@ async def check(
             for search in policies:
                 baseline = None
                 learned_episode = None
+                opening = None
                 for arm, weights in controls.items():
+                    selector = "bidirectional" if arm in variants else arm
                     first = len(net.runs)
                     start = len(net.neuron_runs)
                     first_wave = len(net.edge_visits)
@@ -550,11 +581,17 @@ async def check(
                         budget=budget,
                         descent=search == "descent",
                         backtrack=search != "first_choice",
-                        activate=net.activation(task.describe(task.initial), memories[arm])
-                        if arm in memories
+                        activate=net.activation(task.describe(task.initial), memories[selector])
+                        if selector in memories
                         else None,
-                        propagate=net.propagation(graph, task.goal, arm) if arm in WAVES else None,
+                        propagate=net.propagation(graph, task.goal, selector) if selector in WAVES else None,
+                        carry=variants.get(arm),
                     )
+                    if activation_memory:
+                        if opening is None:
+                            opening = episode.steps[0]
+                        elif episode.steps[0] != opening:
+                            raise RuntimeError("Activity changed an opening decision")
                     if search == "first_choice":
                         if len(episode.steps) > budget.depth or any(
                             len(step.decision.path) != i for i, step in enumerate(episode.steps)
@@ -588,7 +625,7 @@ async def check(
                         checkpoint=digest,
                         task=index,
                         reference_depth=len(task.reference),
-                        evaluation_seed=LONG_SEEDS[index // (2 * PER_DEPTH)]
+                        evaluation_seed=seeds[index // (2 * PER_DEPTH)]
                         if long_paths
                         else FRESH_SEED
                         if fresh
@@ -635,8 +672,20 @@ if __name__ == "__main__":
         "--long-paths", action="store_true", help="Compare first choices with retries at depths four and five"
     )
     cases.add_argument("--fresh-rows", action="store_true", help="Repeat the bidirectional pilot with new examples")
+    cases.add_argument(
+        "--replicate-memory", action="store_true", help="Test identical memory settings on disjoint long sequences"
+    )
+    cases.add_argument("--activation-memory", action="store_true", help="Compare branch-local activity on long paths")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="rr-") as folder:
         asyncio.run(
-            check(Path(folder), args.pathways, args.bidirectional, long_paths=args.long_paths, fresh=args.fresh_rows)
+            check(
+                Path(folder),
+                args.pathways,
+                args.bidirectional,
+                long_paths=args.long_paths,
+                fresh=args.fresh_rows,
+                activation_memory=args.activation_memory,
+                replicate=args.replicate_memory,
+            )
         )

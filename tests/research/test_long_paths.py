@@ -24,6 +24,8 @@ def test_sequences_and_replacement_examples(pilot):
     sequences = {t.reference for t in batch}
     assert len(sequences) == 48 and sequences.isdisjoint(t.reference for t in train + short)
     assert Counter(map(len, sequences)) == {4: 24, 5: 24}
+    replication = {t.reference for t in pilot.long_tasks(replicate=True)}
+    assert replication.isdisjoint(sequences) and Counter(map(len, replication)) == {4: 24, 5: 24}
     for task in batch:
         for inputs, target in ((task.initial, task.goal), (task.hidden, task.target)):
             for op in task.reference:

@@ -90,6 +90,11 @@ with backtracking**. A separate check found a viable path through the top six ca
 39 tasks. The field's first choice kept a solution open on 16, its first two choices on 7
 and its first three on 1. The short-task result did not carry over to reliable longer paths.
 
+The [activation memory test](docs/research/activation-memory.md) repeated those 48 tasks and
+added 48 new sequences. Carrying settled activity forward solved 2 of 96 without retries,
+compared with 3 for the original field. With backtracking both solved the same 6 tasks.
+The research controller still starts each decision from the current cue by default.
+
 ## Composable Hopfield Networks
 
 A Composable Hopfield Network is a recurrent, sparsely connected network of contract-bearing executable programs,

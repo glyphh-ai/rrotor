@@ -10,6 +10,8 @@ Pass `--fresh-rows` to repeat that comparison on different examples for the same
 Pass `--long-paths` for the [four- and five-step test](../docs/research/long-paths.md) of first
 choices and bounded retries. Run `python benchmarks/hotpath/long_report.py trace.jsonl` on its output
 to check the recorded choices against attainable paths.
+Use `--activation-memory` for the [persistent activation comparison](../docs/research/activation-memory.md)
+and `--replicate-memory` to repeat it on disjoint sequences. The same report reads either trace.
 
 The [Phase 1 isolation check](../docs/research/phase1-isolation.md#paired-check) runs an offline
 model fixture through the Linux sandbox and keyed proxy, then verifies both arms from the run records.
