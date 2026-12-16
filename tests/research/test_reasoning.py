@@ -6,7 +6,7 @@ import pytest
 
 from rrotor_research.field import Weights
 from rrotor_research.models import Models
-from rrotor_research.reasoning import Activate, Budget, Episode, Propagate, Propagation, reason
+from rrotor_research.reasoning import Activate, Activity, Budget, Carry, Episode, Propagate, Propagation, reason
 from rrotor_research.retrieval import Catalog, Cell, State, similarity, tokens
 from rrotord.manifest import Function
 from tests.daemon.runner import test_calls, test_cells
@@ -60,6 +60,7 @@ async def play(
     activate: Activate | None = None,
     propagate: Propagate | None = None,
     backtrack: bool = True,
+    carry: Carry | None = None,
 ) -> Episode:
     async def apply(cell: Cell, state: State) -> State:
         x = state["x"]
@@ -85,7 +86,59 @@ async def play(
         activate=activate,
         propagate=propagate,
         backtrack=backtrack,
+        carry=carry,
     )
+
+
+async def test_carry_uses_final_signs_and_restores_parent_on_backtrack():
+    # At the root the first flip changes a to negative and b wins.
+    weights = Weights({"a": {"b": -100}, "b": {"a": -100}})
+    paired = await play("a", "b", weights=weights, carry=Carry())
+    assert paired.steps[0].decision.field.start == (1, 1)
+    assert paired.steps[0].decision.field.updates[0].value == -1
+    # b is a no-op at the root, then a advances. The repeated state contributed no trace.
+    assert paired.path == ("a", "b")
+    assert paired.steps[1].decision.activity == ()
+    child = paired.steps[2].decision
+    assert child.field.start == (-1, 1) and child.field.cue == (-240, 240)
+    assert child.activity == (Activity("a", -1, -240), Activity("b", 1, 240))
+    swapped = await play("a", "b", weights=weights, carry=Carry(sources=(("a", "b"), ("b", "a"))))
+    assert swapped.steps[2].decision.field.start == (1, -1)
+    assert swapped.steps[2].decision.field.cue == (240, -240)
+
+
+async def test_decay_and_damping_are_branch_local():
+    run = await play("up", goal=3, carry=Carry(warm=False))
+    assert [s.decision.bias for s in run.steps] == [(0,), (240,), (432,)]
+    # A reset leaves the next cell eligible and the field can still choose it.
+    damped = await play("up", goal=3, carry=Carry(damp_fired=True))
+    assert damped.path == ("up",) * 3
+    assert [s.decision.bias for s in damped.steps] == [(0,), (-240,), (-240,)]
+    branches = await play("dead", "up", goal=7, depth=2, calls=10, carry=Carry(damp_fired=True))
+    siblings = {s.decision.path: s.decision.activity for s in branches.steps}
+    assert siblings[()] == ()
+    assert siblings[("dead",)] == (Activity("dead", -1, -240), Activity("up", -1, -240))
+    assert siblings[("up",)] == (Activity("dead", 1, 240), Activity("up", -1, -240))
+
+
+async def test_activity_follows_names_across_changes_in_retrieval():
+    async def apply(cell, state):
+        return {"x": state["x"] + 1}
+
+    run = await reason(
+        library("a", "b", k=1),
+        Weights({}),
+        {"x": 0},
+        describe=lambda state: "aba"[state["x"]],
+        distance=lambda state: 3 - state["x"],
+        apply=apply,
+        budget=Budget(3, 3, 2),
+        descent=False,
+        carry=Carry(),
+    )
+    assert run.path == ("a", "b", "a")
+    assert [s.decision.field.cue for s in run.steps] == [(0,), (0,), (192,)]
+    assert run.steps[2].decision.activity == (Activity("a", 1, 192), Activity("b", 1, 240))
 
 
 async def test_first_choice_never_retries_or_returns_to_a_parent():

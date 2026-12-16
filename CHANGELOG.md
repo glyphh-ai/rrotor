@@ -10,6 +10,9 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+- Add opt-in [activation memory](docs/research/activation-memory.md) to the research controller.
+  Each branch keeps its own settled activity. Compare warm starts, decaying cues and damping
+  on the original long tasks and a second set of disjoint sequences.
 - Add a first-choice controller and a [longer composition test](docs/research/long-paths.md)
   with verified minimum lengths, a five-step activation horizon and offline reachability checks.
 - Add an opt-in [bidirectional activation pilot](docs/research/bidirectional.md) that learns

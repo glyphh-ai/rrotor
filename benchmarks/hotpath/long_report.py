@@ -1,4 +1,4 @@
-"""Post-run checks for --long-paths. This diagnostic may inspect hidden labels. The controller cannot."""
+"""Offline checks for --long-paths or --activation-memory. Only this diagnostic may inspect hidden labels."""
 
 from __future__ import annotations
 
@@ -10,7 +10,18 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from field_check import LONG_ARMS, LONG_EVAL, LONG_SEEDS, OPS, PER_DEPTH, K, Task, long_tasks
+from field_check import (
+    LONG_ARMS,
+    LONG_EVAL,
+    LONG_SEEDS,
+    OPS,
+    PER_DEPTH,
+    REPLICATION_SEEDS,
+    K,
+    Task,
+    carry_variants,
+    long_tasks,
+)
 from seed_check import expected
 
 from rrotor_research.reasoning import identity
@@ -65,7 +76,6 @@ def solutions(task: Task) -> set[tuple[str, ...]]:
 
 
 def analyze(path: Path) -> dict[str, Any]:
-    tasks = long_tasks()
     records: dict[tuple[int, str, str], State] = {}
     snapshot: State | None = None
     summary: State | None = None
@@ -84,24 +94,29 @@ def analyze(path: Path) -> dict[str, Any]:
     if (
         snapshot is None
         or summary is None
-        or len(records) != len(tasks) * len(LONG_ARMS) * 2
         or snapshot["eval_budget"] != asdict(LONG_EVAL)
         or snapshot["k"] != K
-        or summary["tasks"] != len(tasks)
         or summary["model_calls"]
         or summary["inference_tokens"]
     ):
         raise ValueError("Expected a complete offline long-path run")
+    seeds = tuple(snapshot["evaluation_seeds"])
+    if seeds not in (LONG_SEEDS, REPLICATION_SEEDS):
+        raise ValueError("Unknown evaluation seeds")
+    tasks = long_tasks(replicate=seeds == REPLICATION_SEEDS)
+    arms = ("bidirectional", *carry_variants()) if snapshot.get("carry") else LONG_ARMS
+    if summary["tasks"] != len(tasks) or len(records) != len(tasks) * len(arms) * 2:
+        raise ValueError("Incomplete evaluation")
     stats: dict[str, Counter[str]] = {}
     possible: Counter[str] = Counter()
     details = []
     for i, task in enumerate(tasks):
         paths = solutions(task)
-        seed = LONG_SEEDS[i // (2 * PER_DEPTH)]
+        seed = seeds[i // (2 * PER_DEPTH)]
         depth = len(task.reference)
         possible[str(depth)] += bool(paths)
         winners: list[str] = []
-        for arm in LONG_ARMS:
+        for arm in arms:
             for policy in ("first_choice", "bounded"):
                 record = records[i, policy, arm]
                 episode = record["episode"]
@@ -142,6 +157,13 @@ def analyze(path: Path) -> dict[str, Any]:
                 count["edge_visits"] += sum(record["edge_visits"])
                 if policy == "first_choice":
                     sequence = tuple(step["selected"] for step in steps)
+                    if snapshot.get("carry"):
+                        first = records[i, policy, "bidirectional"]["episode"]["steps"]
+                        if first[0] != steps[0]:
+                            raise ValueError("Opening decision mismatch")
+                        count["changed_second"] += len(first) > 1 and first[1]["selected"] != sequence[1]
+                        count["reused_operation"] += len(sequence) != len(set(sequence))
+                        count["repeated_state"] += episode["terminal"] == "repeated_state"
                     for n in range(1, 5):
                         count[f"viable_prefix_{n}"] += len(sequence) >= n and any(p[:n] == sequence[:n] for p in paths)
         details.append({"task": i, "seed": seed, "depth": depth, "solutions": sorted(paths), "solved_by": winners})
