@@ -77,6 +77,11 @@ The [recursive credit check](docs/research/pathways.md) added pathway support to
 settling. It changed the first operation on five of those tasks. Bounded success fell from five to four,
 and strict descent fell from four to three. Both policies lost the same task and gained none.
 
+In the [bidirectional activation pilot](docs/research/bidirectional.md), the field combined each
+candidate's predicted effects with support propagated backward from the visible goal. It solved
+8 of the same 20 tasks under bounded search, 7 without backtracking. Direct one-step overlap
+solved 7 at much lower graph cost and beat the full wave under strict descent, 5 to 4.
+
 ## Composable Hopfield Networks
 
 A Composable Hopfield Network is a recurrent, sparsely connected network of contract-bearing executable programs,

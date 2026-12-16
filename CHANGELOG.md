@@ -10,6 +10,8 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+- Add an opt-in [bidirectional activation pilot](docs/research/bidirectional.md) that learns
+  feature transitions from visible training steps and measures first-choice solutions and graph work.
 - Add recursive credit assignment and a context-dependent input to the existing research field.
   The [pathway check](docs/research/pathways.md) compares frozen, empty and shuffled memory.
 - Add a shared contract-filtered retriever, a sparse bipolar field with exact energy checks and two bounded

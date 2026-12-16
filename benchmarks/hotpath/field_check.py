@@ -24,7 +24,7 @@ from tests.fakes import install, manifest  # noqa: E402
 import rrotor  # noqa: E402
 from rrotor_research.checkpoints import Checkpoints  # noqa: E402
 from rrotor_research.field import Weights  # noqa: E402
-from rrotor_research.reasoning import Activate, Budget, Episode, identity, reason  # noqa: E402
+from rrotor_research.reasoning import Activate, Budget, Episode, Propagate, Propagation, identity, reason  # noqa: E402
 from rrotor_research.retrieval import Catalog, Cell, State  # noqa: E402
 from rrotord.config import Config  # noqa: E402
 from rrotord.daemon import Daemon  # noqa: E402
@@ -38,6 +38,8 @@ TRAIN = Budget(calls=42, depth=2, sweeps=12)
 EVAL = Budget(calls=18, depth=3, sweeps=12)
 NAMES = [f"{name}.apply" for name in SEEDS]
 NEURONS = ("activate", "reinforce")
+WAVES = ("bidirectional", "one_step", "mispaired", "wave_only")
+type Graph = dict[str, dict[str, dict[str, int]]]
 DRIVER = """
 from rrotor import Result
 
@@ -67,7 +69,7 @@ def apply(ctx, inputs):
 """
 
 
-def install_cells(runner: Runner, pathways: bool) -> None:
+def install_cells(runner: Runner, neurons: tuple[str, ...]) -> None:
     schema = {
         "type": "object",
         "required": list(state([])),
@@ -94,10 +96,9 @@ def install_cells(runner: Runner, pathways: bool) -> None:
             contract={"deterministic": True, "side_effects": "none"},
         )
         sources.append((spec, BODY.replace("EXPRESSION", expression)))
-    if pathways:
-        for name in NEURONS:
-            src = ROOT / "programs/research" / name
-            sources.append((json.loads((src / "glyphh.json").read_text()), (src / "program.py").read_text()))
+    for name in neurons:
+        src = ROOT / "programs/research" / name
+        sources.append((json.loads((src / "glyphh.json").read_text()), (src / "program.py").read_text()))
     for spec, code in sources:
         sha = hashlib.sha1((identity(spec) + code).encode(), usedforsecurity=False).hexdigest()
         version = install(runner.programs, spec, code, sha=sha)
@@ -169,6 +170,29 @@ def tasks() -> tuple[list[Task], list[Task]]:
     return generate(2, 24), generate(2, 10) + generate(3, 10)
 
 
+def features(rows: list[list[int]]) -> list[str]:
+    """Use the same three observable projections for every row and every operation."""
+    values = []
+    for xs in rows:
+        order = (xs == sorted(xs), xs == sorted(xs, reverse=True))
+        parity = tuple(sorted({x % 2 for x in xs}))
+        shape = (len(xs), order, len(set(xs)) != len(xs), parity)
+        values.extend([f"shape:{shape}", f"first:{xs[0] if xs else None}", f"last:{xs[-1] if xs else None}"])
+    return values
+
+
+def observe(graph: Graph, episode: Episode) -> None:
+    """Only verified visible training transitions. Include detours and failed branches."""
+    for step in episode.steps:
+        if step.status == "rejected":
+            continue
+        before = features(step.decision.state["rows"])
+        after = features(step.answer["rows"])
+        for source, target in zip(before, after, strict=True):
+            counts = graph.setdefault(source, {}).setdefault(step.selected, {})
+            counts[target] = counts.get(target, 0) + 1
+
+
 def executed_steps(task: Task, episode: Episode) -> list[State]:
     """Credit only one complete branch. A call cutoff by itself gives no negative evidence."""
     path = episode.path
@@ -198,6 +222,7 @@ class Network:
         self.runner, self.checkpoint = runner, checkpoint
         self.pathways = pathways
         self.neuron_runs: list[str] = []
+        self.edge_visits: list[int] = []
         self.runs: list[str] = []
         self.cells: dict[str, Cell] = {}
 
@@ -261,6 +286,23 @@ class Network:
 
         return activate
 
+    def propagation(self, graph: Graph, goal: State, arm: str) -> Propagate:
+        rows = goal["rows"]
+        target = features(rows[1:] + rows[:1] if arm == "mispaired" else rows)
+
+        async def propagate(current: State, names: tuple[str, ...], remaining: int) -> Propagation:
+            pairs = [[x, y] for x, y in zip(features(current["rows"]), target, strict=True)]
+            depth = 1 if arm == "one_step" else remaining
+            payload = {"graph": graph, "pairs": pairs, "names": list(names), "depth": depth}
+            answer = await self.neuron("propagate", payload)
+            signal = Propagation(tuple(map(tuple, answer["support"])), answer["edge_visits"])
+            if len(signal.support) != depth:
+                raise RuntimeError("Incomplete goal wave")
+            self.edge_visits.append(signal.edge_visits)
+            return signal
+
+        return propagate
+
     async def apply(self, cell: Cell, before: State) -> State:
         program = cell.name.split(".")[0]
         if self.runner.programs.get(program, cell.version).commit_sha != cell.commit:
@@ -300,26 +342,31 @@ class Network:
         return len(records)
 
 
-async def network(root: Path, digest: str | None, pathways: bool) -> Network:
+async def network(root: Path, digest: str | None, neurons: tuple[str, ...]) -> Network:
     config = Config(
         root / "data", "local", "http://127.0.0.1:1", 0, 0, "ab" * 32, Path(rrotor.__file__).parent, root, research=True
     )
     runner = Daemon(config, await probe()).runner
     if digest is None:
-        install_cells(runner, pathways)
-    return Network(runner, digest, pathways)
+        install_cells(runner, neurons)
+    return Network(runner, digest, bool(neurons))
 
 
 def report(**fields: Any) -> None:
     print(json.dumps(fields, sort_keys=True, separators=(",", ":")), flush=True)
 
 
-async def check(root: Path, pathways: bool = False) -> None:
+async def check(root: Path, pathways: bool = False, bidirectional: bool = False) -> None:
     training, evaluation = tasks()
     source = root / "train"
     data = source / "data"
     path = root / "snapshot.bundle"
-    net = await network(source, None, pathways)
+    pathways = pathways or bidirectional
+    neurons = NEURONS if pathways else ()
+    if bidirectional:
+        neurons = (*neurons, "propagate")
+    net = await network(source, None, neurons)
+    graph: Graph = {}
     memory: list[State] = []
     learned = Weights({})
     try:
@@ -337,6 +384,8 @@ async def check(root: Path, pathways: bool = False) -> None:
                 descent=False,
             )
             exact = await net.score(episode, task)
+            if bidirectional:
+                observe(graph, episode)
             learned = learned.learn(episode.path, reward=int(exact) * 2, baseline=1, rate=240, bound=960, prune=12)
             start = len(net.neuron_runs)
             if pathways and (steps := executed_steps(task, episode)):
@@ -356,11 +405,13 @@ async def check(root: Path, pathways: bool = False) -> None:
     reinforcement_runs = len(net.neuron_runs)
     for name in SEEDS:
         write_json(data / "research/weights" / f"{name}.json", dict(learned.rows.get(f"{name}.apply", {})))
-    programs = ["driver", *SEEDS]
+    programs = ["driver", *SEEDS, *neurons]
     memory_path = Path("research/weights/activate.json")
+    graph_path = Path("research/weights/propagate.json")
     if pathways:
-        programs.extend(NEURONS)
         write_json(data / memory_path, {"rows": memory})
+    if bidirectional:
+        write_json(data / graph_path, graph)
     digest = Checkpoints(data, research=True).export(programs, path)
     target = root / "evaluate"
     destination = target / "data"
@@ -376,19 +427,32 @@ async def check(root: Path, pathways: bool = False) -> None:
             raise RuntimeError("Pathway memory missing or changed during restore")
         memories = {"pathway": restored_rows, "path_empty": [], "path_shuffled": shuffle_memory(restored_rows)}
         controls.update(dict.fromkeys(memories, frozen))
+    if bidirectional:
+        restored_graph = read_json(destination / graph_path)
+        if not restored_graph or restored_graph != graph:
+            raise RuntimeError("Transition graph missing or changed during restore")
+        graph = restored_graph
+        for arm in WAVES:
+            if arm == "wave_only":
+                controls[arm] = Weights({})
+            else:
+                controls[arm] = frozen
+                memories[arm] = memories["pathway"]
     report(
         phase="snapshot",
         digest=digest,
         catalog=catalog.digest(),
         weights={n: dict(row) for n, row in frozen.rows.items()},
         memory=memory,
+        graph=graph,
         seed=SEED,
         k=K,
         train_budget=asdict(TRAIN),
         eval_budget=asdict(EVAL),
     )
-    net = await network(target, digest, pathways)
+    net = await network(target, digest, neurons)
     solved: Counter[str] = Counter()
+    uninterrupted: Counter[str] = Counter()
     ranks = []
     matched = 0
     try:
@@ -406,6 +470,7 @@ async def check(root: Path, pathways: bool = False) -> None:
                 for arm, weights in controls.items():
                     first = len(net.runs)
                     start = len(net.neuron_runs)
+                    first_wave = len(net.edge_visits)
                     episode = await reason(
                         restored,
                         weights,
@@ -418,6 +483,7 @@ async def check(root: Path, pathways: bool = False) -> None:
                         activate=net.activation(task.describe(task.initial), memories[arm])
                         if arm in memories
                         else None,
+                        propagate=net.propagation(graph, task.goal, arm) if arm in WAVES else None,
                     )
                     if arm == "learned":
                         learned_episode = episode
@@ -437,6 +503,7 @@ async def check(root: Path, pathways: bool = False) -> None:
                     exact = await net.score(episode, task)
                     search = "descent" if descent else "bounded"
                     solved[f"{search}/{arm}"] += int(exact)
+                    uninterrupted[f"{search}/{arm}"] += int(exact and len(episode.steps) == len(episode.path))
                     report(
                         phase="evaluation",
                         checkpoint=digest,
@@ -449,6 +516,7 @@ async def check(root: Path, pathways: bool = False) -> None:
                         episode=asdict(episode),
                         runs=net.runs[first:],
                         neuron_runs=net.neuron_runs[start:],
+                        edge_visits=net.edge_visits[first_wave:],
                     )
     finally:
         await net.runner.shutdown()
@@ -457,9 +525,12 @@ async def check(root: Path, pathways: bool = False) -> None:
         tasks=len(evaluation),
         training_runs=train_runs,
         reinforcement_runs=reinforcement_runs,
-        activation_runs=len(net.neuron_runs),
+        activation_runs=len(net.neuron_runs) - len(net.edge_visits),
+        propagation_runs=len(net.edge_visits),
+        edge_visits=sum(net.edge_visits),
         evaluation_runs=net.audit(destination),
         solved=dict(solved),
+        uninterrupted=dict(uninterrupted),
         matched_decisions=matched,
         model_calls=0,
         inference_tokens=0,
@@ -471,6 +542,9 @@ async def check(root: Path, pathways: bool = False) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pathways", action="store_true", help="Also compare recursive pathway credit and controls")
+    parser.add_argument(
+        "--bidirectional", action="store_true", help="Include goal propagation and all pathway controls"
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="rr-") as folder:
-        asyncio.run(check(Path(folder), args.pathways))
+        asyncio.run(check(Path(folder), args.pathways, args.bidirectional))

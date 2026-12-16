@@ -12,6 +12,22 @@ from tests.fakes import install
 env = test_calls.env
 
 
+async def test_goal_wave_crosses_only_observed_edges(env):
+    src = Path(__file__).resolve().parents[2] / "programs/research/propagate"
+    install(env.programs, json.loads((src / "glyphh.json").read_text()), (src / "program.py").read_text())
+    env.runner.models = Models()
+    graph = {
+        "x": {"a": {"middle": 3, "dead": 1}, "b": {"end": 1}},
+        "middle": {"bridge": {"near": 1}},
+        "near": {"finish": {"end": 1}},
+    }
+    for target, expected in [("end", [[0, 1000], [0, 0], [480, 0]]), ("lost", [[0, 0]] * 3)]:
+        inputs = {"graph": graph, "pairs": [["x", target]] * 2, "names": ["a", "b"], "depth": 3}
+        run = await env.runner.call(program="propagate", function="start", inputs=inputs, model="off")
+        assert run.status == "done" and not run.called, run.result
+        assert run.result["data"] == {"support": expected, "edge_visits": 28}
+
+
 @pytest.mark.parametrize(("success", "sign"), [(True, 1), (False, -1)])
 async def test_recursive_credit_and_context(env, success, sign):
     r = env.runner
