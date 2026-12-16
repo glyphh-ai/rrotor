@@ -1,0 +1,68 @@
+{
+  "name": "activate",
+  "description": "Compute pathway support for each field candidate.",
+  "contract": {
+    "deterministic": true,
+    "side_effects": "none"
+  },
+  "functions": {
+    "start": {
+      "writes": false,
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "previous": {"type": "string"},
+          "goal": {"type": "string"},
+          "cue": {"type": "string"},
+          "names": {
+            "type": "array",
+            "items": {"type": "string"},
+            "minItems": 1,
+            "maxItems": 256,
+            "uniqueItems": true
+          },
+          "memory": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "previous": {"type": "string"},
+                "goal": {"type": "string"},
+                "cue": {"type": "string"},
+                "action": {"type": "string"},
+                "credit": {
+                  "type": "integer",
+                  "minimum": -1000,
+                  "maximum": 1000
+                }
+              },
+              "required": ["previous","goal","cue","action","credit"],
+              "additionalProperties": false
+            },
+            "minItems": 0,
+            "maxItems": 4096
+          }
+        },
+        "required": ["previous","goal","cue","names","memory"],
+        "additionalProperties": false
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "bias": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "minItems": 1,
+            "maxItems": 256
+          }
+        },
+        "required": ["bias"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

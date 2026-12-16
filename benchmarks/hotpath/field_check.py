@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import hashlib
 import json
@@ -23,7 +24,7 @@ from tests.fakes import install, manifest  # noqa: E402
 import rrotor  # noqa: E402
 from rrotor_research.checkpoints import Checkpoints  # noqa: E402
 from rrotor_research.field import Weights  # noqa: E402
-from rrotor_research.reasoning import Budget, Episode, identity, reason  # noqa: E402
+from rrotor_research.reasoning import Activate, Budget, Episode, identity, reason  # noqa: E402
 from rrotor_research.retrieval import Catalog, Cell, State  # noqa: E402
 from rrotord.config import Config  # noqa: E402
 from rrotord.daemon import Daemon  # noqa: E402
@@ -36,6 +37,7 @@ K, SEED = 6, 1203
 TRAIN = Budget(calls=42, depth=2, sweeps=12)
 EVAL = Budget(calls=18, depth=3, sweeps=12)
 NAMES = [f"{name}.apply" for name in SEEDS]
+NEURONS = ("activate", "reinforce")
 DRIVER = """
 from rrotor import Result
 
@@ -65,7 +67,7 @@ def apply(ctx, inputs):
 """
 
 
-def install_cells(runner: Runner) -> None:
+def install_cells(runner: Runner, pathways: bool) -> None:
     schema = {
         "type": "object",
         "required": list(state([])),
@@ -92,6 +94,10 @@ def install_cells(runner: Runner) -> None:
             contract={"deterministic": True, "side_effects": "none"},
         )
         sources.append((spec, BODY.replace("EXPRESSION", expression)))
+    if pathways:
+        for name in NEURONS:
+            src = ROOT / "programs/research" / name
+            sources.append((json.loads((src / "glyphh.json").read_text()), (src / "program.py").read_text()))
     for spec, code in sources:
         sha = hashlib.sha1((identity(spec) + code).encode(), usedforsecurity=False).hexdigest()
         version = install(runner.programs, spec, code, sha=sha)
@@ -163,9 +169,35 @@ def tasks() -> tuple[list[Task], list[Task]]:
     return generate(2, 24), generate(2, 10) + generate(3, 10)
 
 
+def executed_steps(task: Task, episode: Episode) -> list[State]:
+    """Credit only one complete branch. A call cutoff by itself gives no negative evidence."""
+    path = episode.path
+    if not path:
+        for step in reversed(episode.steps):
+            if step.status == "limit" and len(step.decision.path) + 1 == TRAIN.depth:
+                path = (*step.decision.path, step.selected)
+                break
+    cues = {(*s.decision.path, s.selected): s.decision.descriptor for s in episode.steps}
+    goal = task.describe(task.initial)
+    return [
+        {"previous": path[i - 1] if i else "", "action": name, "goal": goal, "cue": cues[path[: i + 1]]}
+        for i, name in enumerate(path)
+    ]
+
+
+def shuffle_memory(memory: list[State]) -> list[State]:
+    names = sorted(NAMES)
+    shuffled = names.copy()
+    random.Random(SEED).shuffle(shuffled)  # noqa: S311 (reproducible control)
+    key = dict(zip(names, shuffled, strict=True)) | {"": ""}
+    return [{**row, "previous": key[row["previous"]], "action": key[row["action"]]} for row in memory]
+
+
 class Network:
-    def __init__(self, runner: Runner, checkpoint: str | None) -> None:
+    def __init__(self, runner: Runner, checkpoint: str | None, pathways: bool) -> None:
         self.runner, self.checkpoint = runner, checkpoint
+        self.pathways = pathways
+        self.neuron_runs: list[str] = []
         self.runs: list[str] = []
         self.cells: dict[str, Cell] = {}
 
@@ -174,7 +206,8 @@ class Network:
         if not r.cells or not r.guard:
             raise RuntimeError("A dedicated research daemon is required")
         driver = r.programs.get("driver")
-        grants = [{"id": f"g-{n}", "to": "*", "action": "call", "on": {"program": n}} for n in SEEDS]
+        targets = [*SEEDS, "reinforce"] if self.pathways else list(SEEDS)
+        grants = [{"id": f"g-{n}", "to": "*", "action": "call", "on": {"program": n}} for n in targets]
         r.guard.access.set_plan({"grants": grants}, "dry")
         for name in SEEDS:
             if not r.cells.admit(driver, r.programs.get(name), "apply"):
@@ -194,6 +227,39 @@ class Network:
             raise RuntimeError(f"Driver failed or changed checkpoint: {run.result}")
         self.runs.append(run.id)
         return run
+
+    async def neuron(self, program: str, inputs: State) -> State:
+        run = await asyncio.wait_for(
+            self.runner.call(program=program, function="start", inputs=inputs, model="off"), 30
+        )
+        answer = (run.result or {}).get("data")
+        if run.status != "done" or not isinstance(answer, dict):
+            raise RuntimeError(f"{program} failed: {run.result}")
+        self.neuron_runs.append(run.id)
+        depth = len(inputs["steps"]) if program == "reinforce" else 1
+        for _ in range(depth - 1):
+            (call,) = run.called
+            child = self.runner.records.load(call["run_id"])
+            if not child or child.by != run.id or child.program != program or child.status != "done":
+                raise RuntimeError("Invalid recursive call")
+            self.neuron_runs.append(child.id)
+            run = child
+        if run.called:
+            raise RuntimeError("Unexpected child call")
+        return answer
+
+    def activation(self, goal: str, memory: list[State]) -> Activate:
+        async def activate(path: tuple[str, ...], cue: str, names: tuple[str, ...]) -> tuple[int, ...]:
+            payload = {
+                "goal": goal,
+                "cue": cue,
+                "previous": path[-1] if path else "",
+                "names": list(names),
+                "memory": memory,
+            }
+            return tuple((await self.neuron("activate", payload))["bias"])
+
+        return activate
 
     async def apply(self, cell: Cell, before: State) -> State:
         program = cell.name.split(".")[0]
@@ -220,7 +286,7 @@ class Network:
 
     def audit(self, data: Path) -> int:
         records = Records(data).all()
-        if self.runner.parked or {r.id for r in records} != set(self.runs):
+        if self.runner.parked or {r.id for r in records} != set(self.runs + self.neuron_runs):
             raise RuntimeError("Unaccounted runs")
         for run in records:
             if (
@@ -234,26 +300,27 @@ class Network:
         return len(records)
 
 
-async def network(root: Path, digest: str | None) -> Network:
+async def network(root: Path, digest: str | None, pathways: bool) -> Network:
     config = Config(
         root / "data", "local", "http://127.0.0.1:1", 0, 0, "ab" * 32, Path(rrotor.__file__).parent, root, research=True
     )
     runner = Daemon(config, await probe()).runner
     if digest is None:
-        install_cells(runner)
-    return Network(runner, digest)
+        install_cells(runner, pathways)
+    return Network(runner, digest, pathways)
 
 
 def report(**fields: Any) -> None:
     print(json.dumps(fields, sort_keys=True, separators=(",", ":")), flush=True)
 
 
-async def check(root: Path) -> None:
+async def check(root: Path, pathways: bool = False) -> None:
     training, evaluation = tasks()
     source = root / "train"
     data = source / "data"
     path = root / "snapshot.bundle"
-    net = await network(source, None)
+    net = await network(source, None, pathways)
+    memory: list[State] = []
     learned = Weights({})
     try:
         catalog = await net.freeze()
@@ -271,13 +338,30 @@ async def check(root: Path) -> None:
             )
             exact = await net.score(episode, task)
             learned = learned.learn(episode.path, reward=int(exact) * 2, baseline=1, rate=240, bound=960, prune=12)
-            report(phase="train", task=index, exact=exact, episode=asdict(episode), runs=net.runs[first:])
+            start = len(net.neuron_runs)
+            if pathways and (steps := executed_steps(task, episode)):
+                result = await net.neuron("reinforce", {"steps": steps, "success": exact})
+                memory.extend(result["rows"])
+            report(
+                phase="train",
+                task=index,
+                exact=exact,
+                episode=asdict(episode),
+                runs=net.runs[first:],
+                neuron_runs=net.neuron_runs[start:],
+            )
     finally:
         await net.runner.shutdown()
     train_runs = net.audit(data)
+    reinforcement_runs = len(net.neuron_runs)
     for name in SEEDS:
         write_json(data / "research/weights" / f"{name}.json", dict(learned.rows.get(f"{name}.apply", {})))
-    digest = Checkpoints(data, research=True).export(["driver", *SEEDS], path)
+    programs = ["driver", *SEEDS]
+    memory_path = Path("research/weights/activate.json")
+    if pathways:
+        programs.extend(NEURONS)
+        write_json(data / memory_path, {"rows": memory})
+    digest = Checkpoints(data, research=True).export(programs, path)
     target = root / "evaluate"
     destination = target / "data"
     await Checkpoints(destination, research=True).restore(path, digest)
@@ -285,17 +369,25 @@ async def check(root: Path) -> None:
     if frozen != learned or not frozen.rows:
         raise RuntimeError("Weights missing or changed during restore")
     controls = {"semantic": None, "learned": frozen, "equal": Weights({}), "shuffled": frozen.permuted(NAMES, SEED)}
+    memories: dict[str, list[State]] = {}
+    if pathways:
+        restored_rows = read_json(destination / memory_path)["rows"]
+        if not restored_rows or restored_rows != memory:
+            raise RuntimeError("Pathway memory missing or changed during restore")
+        memories = {"pathway": restored_rows, "path_empty": [], "path_shuffled": shuffle_memory(restored_rows)}
+        controls.update(dict.fromkeys(memories, frozen))
     report(
         phase="snapshot",
         digest=digest,
         catalog=catalog.digest(),
         weights={n: dict(row) for n, row in frozen.rows.items()},
+        memory=memory,
         seed=SEED,
         k=K,
         train_budget=asdict(TRAIN),
         eval_budget=asdict(EVAL),
     )
-    net = await network(target, digest)
+    net = await network(target, digest, pathways)
     solved: Counter[str] = Counter()
     ranks = []
     matched = 0
@@ -310,8 +402,10 @@ async def check(root: Path) -> None:
             seen: dict[str, Any] = {}
             for descent in (False, True):
                 baseline = None
+                learned_episode = None
                 for arm, weights in controls.items():
                     first = len(net.runs)
+                    start = len(net.neuron_runs)
                     episode = await reason(
                         restored,
                         weights,
@@ -321,7 +415,14 @@ async def check(root: Path) -> None:
                         apply=net.apply,
                         budget=EVAL,
                         descent=descent,
+                        activate=net.activation(task.describe(task.initial), memories[arm])
+                        if arm in memories
+                        else None,
                     )
+                    if arm == "learned":
+                        learned_episode = episode
+                    if arm == "path_empty" and episode != learned_episode:
+                        raise RuntimeError("Empty pathway memory changed the learned field")
                     if arm == "semantic":
                         baseline = episode
                     if arm == "equal" and episode != baseline:
@@ -347,6 +448,7 @@ async def check(root: Path) -> None:
                         reference_rank=ranks[-1],
                         episode=asdict(episode),
                         runs=net.runs[first:],
+                        neuron_runs=net.neuron_runs[start:],
                     )
     finally:
         await net.runner.shutdown()
@@ -354,6 +456,8 @@ async def check(root: Path) -> None:
         phase="summary",
         tasks=len(evaluation),
         training_runs=train_runs,
+        reinforcement_runs=reinforcement_runs,
+        activation_runs=len(net.neuron_runs),
         evaluation_runs=net.audit(destination),
         solved=dict(solved),
         matched_decisions=matched,
@@ -365,5 +469,8 @@ async def check(root: Path) -> None:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pathways", action="store_true", help="Also compare recursive pathway credit and controls")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="rr-") as folder:
-        asyncio.run(check(Path(folder)))
+        asyncio.run(check(Path(folder), args.pathways))

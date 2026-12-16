@@ -73,6 +73,10 @@ The [Phase 2 dry check](docs/research/phase2-field.md) exercised the retriever a
 tasks with model access off. Under bounded search, learned and semantic ranking solved the same five tasks.
 Shuffled weights solved seven. The held-out test of a learned advantage remains open.
 
+The [recursive credit check](docs/research/pathways.md) added pathway support to the same field before
+settling. It changed the first operation on five of those tasks. Bounded success fell from five to four,
+and strict descent fell from four to three. Both policies lost the same task and gained none.
+
 ## Composable Hopfield Networks
 
 A Composable Hopfield Network is a recurrent, sparsely connected network of contract-bearing executable programs,

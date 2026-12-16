@@ -13,6 +13,7 @@ from rrotor_research.retrieval import Candidate, Catalog, Cell, State
 type Apply = Callable[[Cell, State], Awaitable[State]]
 type Describe = Callable[[State], str]
 type Distance = Callable[[State], int]
+type Activate = Callable[[tuple[str, ...], str, tuple[str, ...]], Awaitable[tuple[int, ...]]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +34,7 @@ class Decision:
     descriptor: str
     candidates: tuple[Candidate, ...]
     field: Settlement
+    bias: tuple[int, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +66,7 @@ async def reason(
     apply: Apply,
     budget: Budget,
     descent: bool,
+    activate: Activate | None = None,
 ) -> Episode:
     """Depth-first backtracking. At most K * depth pending choices. Every attempted transition costs one call."""
     cells = {cell.name: cell for cell in catalog.cells}
@@ -72,7 +75,7 @@ async def reason(
     seen = {identity(initial): 0}
     stopped = "nothing_admissible"
 
-    def expand(state: State, path: tuple[str, ...]) -> None:
+    async def expand(state: State, path: tuple[str, ...]) -> None:
         descriptor = describe(state)
         candidates = catalog.retrieve(state, descriptor)
         if not candidates:
@@ -80,15 +83,19 @@ async def reason(
         names = tuple(c.name for c in candidates)
         # Center on the mean without rounding. Each cue is n times the deviation from the mean.
         total = sum(c.score for c in candidates)
-        cue = tuple(len(names) * c.score - total for c in candidates)
+        # Context can change between decisions. Hold it fixed throughout this settlement.
+        bias = (0,) * len(names) if activate is None else await activate(path, descriptor, names)
+        if len(bias) != len(names) or any(type(b) is not int for b in bias):
+            raise ValueError("Expected one integer bias per candidate")
+        cue = tuple(len(names) * c.score - total + b for c, b in zip(candidates, bias, strict=True))
         field = settle(weights or Weights({}), names, cue, sweeps=budget.sweeps)
-        decision = Decision(state, path, descriptor, candidates, field)
-        order = names if weights is None else field.order
+        decision = Decision(state, path, descriptor, candidates, field, bias)
+        order = names if weights is None and activate is None else field.order
         frontier.extend((decision, choice) for choice in reversed(order))
 
     if distance(initial) == 0:
         return Episode("goal", (), ())
-    expand(initial, ())
+    await expand(initial, ())
     while frontier:
         if len(steps) >= budget.calls:
             return Episode("limit", (), tuple(steps))
@@ -114,6 +121,6 @@ async def reason(
         else:
             status = "advanced"
             seen[key] = len(path)
-            expand(answer, path)
+            await expand(answer, path)
         steps.append(Step(decision, choice, answer, status))
     return Episode(stopped, (), tuple(steps))
