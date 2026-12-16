@@ -4,6 +4,8 @@ The [Phase 2 field check](../docs/research/phase2-field.md) compares four select
 two search policies on 20 synthetic tasks. It emits per-step candidates, activations and energy as JSONL.
 Pass `--pathways` for the [recursive credit check](../docs/research/pathways.md) with three additional
 variants of the same field. Mount `programs/research` read-only alongside the benchmark sources.
+Use `--bidirectional` for the [goal propagation comparison](../docs/research/bidirectional.md),
+including the original controls, per-horizon scores and graph edge counts.
 
 The [Phase 1 isolation check](../docs/research/phase1-isolation.md#paired-check) runs an offline
 model fixture through the Linux sandbox and keyed proxy, then verifies both arms from the run records.

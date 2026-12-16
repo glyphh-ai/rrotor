@@ -17,6 +17,28 @@ type Activate = Callable[[tuple[str, ...], str, tuple[str, ...]], Awaitable[tupl
 
 
 @dataclass(frozen=True, slots=True)
+class Propagation:
+    """Forward/goal overlap by horizon in candidate order, and the cost of computing it."""
+
+    support: tuple[tuple[int, ...], ...]
+    edge_visits: int
+
+    def bias(self, size: int, remaining: int) -> tuple[int, ...]:
+        if not 1 <= len(self.support) <= remaining or any(
+            len(row) != size or any(type(score) is not int or not 0 <= score <= 1000 for score in row)
+            for row in self.support
+        ):
+            raise ValueError("Expected one support score per horizon and candidate")
+        # Use the same thousandths and centering as retrieval. A uniform signal cancels.
+        scores = tuple(map(max, zip(*self.support, strict=True)))
+        total = sum(scores)
+        return tuple(size * score - total for score in scores)
+
+
+type Propagate = Callable[[State, tuple[str, ...], int], Awaitable[Propagation]]
+
+
+@dataclass(frozen=True, slots=True)
 class Budget:
     calls: int
     depth: int
@@ -35,6 +57,7 @@ class Decision:
     candidates: tuple[Candidate, ...]
     field: Settlement
     bias: tuple[int, ...]
+    propagation: Propagation | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +90,7 @@ async def reason(
     budget: Budget,
     descent: bool,
     activate: Activate | None = None,
+    propagate: Propagate | None = None,
 ) -> Episode:
     """Depth-first backtracking. At most K * depth pending choices. Every attempted transition costs one call."""
     cells = {cell.name: cell for cell in catalog.cells}
@@ -87,10 +111,16 @@ async def reason(
         bias = (0,) * len(names) if activate is None else await activate(path, descriptor, names)
         if len(bias) != len(names) or any(type(b) is not int for b in bias):
             raise ValueError("Expected one integer bias per candidate")
+        signal = None
+        if propagate is not None:
+            remaining = budget.depth - len(path)
+            signal = await propagate(deepcopy(state), names, remaining)
+            offset = signal.bias(len(names), remaining)
+            bias = tuple(a + b for a, b in zip(bias, offset, strict=True))
         cue = tuple(len(names) * c.score - total + b for c, b in zip(candidates, bias, strict=True))
         field = settle(weights or Weights({}), names, cue, sweeps=budget.sweeps)
-        decision = Decision(state, path, descriptor, candidates, field, bias)
-        order = names if weights is None and activate is None else field.order
+        decision = Decision(state, path, descriptor, candidates, field, bias, signal)
+        order = names if weights is None and activate is None and propagate is None else field.order
         frontier.extend((decision, choice) for choice in reversed(order))
 
     if distance(initial) == 0:

@@ -6,7 +6,7 @@ import pytest
 
 from rrotor_research.field import Weights
 from rrotor_research.models import Models
-from rrotor_research.reasoning import Activate, Budget, Episode, reason
+from rrotor_research.reasoning import Activate, Budget, Episode, Propagate, Propagation, reason
 from rrotor_research.retrieval import Catalog, Cell, State, similarity, tokens
 from rrotord.manifest import Function
 from tests.daemon.runner import test_calls, test_cells
@@ -58,6 +58,7 @@ async def play(
     goal: int = 2,
     weights: Weights | None = None,
     activate: Activate | None = None,
+    propagate: Propagate | None = None,
 ) -> Episode:
     async def apply(cell: Cell, state: State) -> State:
         x = state["x"]
@@ -81,7 +82,28 @@ async def play(
         budget=Budget(calls, depth, 4),
         descent=descent,
         activate=activate,
+        propagate=propagate,
     )
+
+
+async def test_propagation_uses_live_state_and_remaining_depth():
+    observed = []
+
+    async def wave(state, names, remaining):
+        observed.append((state.pop("x"), names, remaining))
+        if remaining == 2:
+            return Propagation(((0, 100), (800, 0)), 4)
+        return Propagation(((0, 1000),), 2)
+
+    episode = await play("a", "b", depth=2, propagate=wave)
+    assert episode.path == ("a", "b")
+    assert observed == [(0, ("a", "b"), 2), (-1, ("a", "b"), 1)]
+    assert episode.steps[0].decision.field.cue == (700, -700)
+    assert episode.steps[1].decision.field.cue == (-1000, 1000)
+    assert Propagation(((900, 900),), 2).bias(2, 1) == (0, 0)
+    for rows in ((), ((5,),), ((1001, 0),), ((1, 2), (3, 4))):
+        with pytest.raises(ValueError, match="support"):
+            Propagation(rows, 1).bias(2, 1)
 
 
 async def test_bias_enters_energy_and_tracks_the_current_branch():

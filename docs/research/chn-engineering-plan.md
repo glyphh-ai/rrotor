@@ -4,7 +4,8 @@
 
 Written 2026-12-14 against the [reconciliation](chn-reconciliation.md) and the white paper, version 0.3.
 The [Phase 0 runtime report](phase0-runtime.md), [Phase 1 paired check](phase1-isolation.md),
-[Phase 2 field check](phase2-field.md) and [recursive credit check](pathways.md) track the
+[Phase 2 field check](phase2-field.md), [recursive credit check](pathways.md) and
+[bidirectional activation pilot](bidirectional.md) track the
 implementation, measurements and remaining experiment gates separately from the acceptance criteria below.
 
 ## Rules for every phase
