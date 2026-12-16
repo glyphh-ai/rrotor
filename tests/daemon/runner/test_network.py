@@ -143,6 +143,17 @@ async def test_a_network_runs_together_on_fixtures_and_forked_stores(env):
     assert env.records.load(said["entry"]["run_id"]).view()["network"] == said["test"]
 
 
+async def test_network_waits_for_entry_loop_before_removing_fork(env):
+    # Recur at the root so a parent resuming cannot race the pending iteration.
+    install(env.programs, manifest("counter", functions={"start": {"recurs": {"max": 3}}}), BACK)
+    result = await env.runner.network_test(
+        {"programs": {"counter": 1}, "entry": {"program": "counter", "inputs": {"n": 1}}}
+    )
+    assert result["passed"] and len(result["runs"]) == 3
+    assert all(r["status"] == "done" for r in result["runs"])
+    assert not env.runner.networks and not env.runner.looping
+
+
 async def test_a_missing_fixture_fails_the_test_and_nothing_reaches_out(env):
     install(env.programs, manifest("lone", connections=CRM), MISSING)
     said = await env.runner.network_test({"programs": {"lone": 1}, "entry": {"program": "lone"}})
