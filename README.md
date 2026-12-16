@@ -81,6 +81,14 @@ In the [bidirectional activation pilot](docs/research/bidirectional.md), the fie
 candidate's predicted effects with support propagated backward from the visible goal. It solved
 8 of the same 20 tasks under bounded search, 7 without backtracking. Direct one-step overlap
 solved 7 at much lower graph cost and beat the full wave under strict descent, 5 to 4.
+With fresh examples for the same 20 sequences, both methods solved 8 under bounded search.
+The full wave solved all 8 without retries, compared with 5 for direct overlap.
+
+The [longer composition test](docs/research/long-paths.md) used 48 unseen tasks requiring at
+least four or five operations. The full wave solved **1 of 48 on first choices and 4 of 48
+with backtracking**. A separate check found a viable path through the top six candidates on
+39 tasks. The field's first choice kept a solution open on 16, its first two choices on 7
+and its first three on 1. The short-task result did not carry over to reliable longer paths.
 
 ## Composable Hopfield Networks
 
@@ -92,12 +100,12 @@ The architecture has five elements:
 - **Computational cells**: the units. A cell is a program, not a neuron and not an agent: `Pᵢ : (S, Xᵢ) → (S′, Yᵢ)`.
   A verified composition `Pₖ = Pⱼ ∘ Pᵢ` is a cell too. *Built.*
 - **An associative activation field**: learned, symmetric weights between cells that guide which cells activate.
-  *Research; not built.*
+  *Implemented in the opt-in research harness.*
 - **Persistent computational knowledge**: state, relationships, precedents and outcomes that later reasoning reads.
   *Built.*
 - **A shared, optional foundation-model interface**: a frozen model that interprets, proposes and synthesizes for
-  many cells. It is not the controller, and a cell runs without it. *Built as `ctx.agent` and `ctx.cli`; the switch
-  that removes it completely is research.*
+  many cells. A cell can run without a model. *Built as `ctx.agent` and `ctx.cli`. The opt-in
+  [research switch](docs/research/phase1-isolation.md) blocks model access across a run and its descendants.*
 - **A recursive learning and verification mechanism**: what reasoning produces is kept only after independent
   verification. *Partly built: a program can propose a program, and a person approves it.*
 
@@ -134,7 +142,7 @@ What each part of the runtime is for in the architecture, and whether it does th
 | DuckDB | computational data and analytical state | built |
 | Ada | a cell's decisions from precedents (HDC); not the associative field | built |
 | Agents and CLIs (`ctx.agent`, `ctx.cli`) | the optional foundation-model interface | keyed usage metered, opaque TLS counted by connection |
-| Outcomes and grades | outcome feedback | recorded; nothing learns from them yet |
+| Outcomes and grades | outcome feedback | recorded by the runtime. Research pilots learn from verified replay |
 | Run history | observed trajectories | status and counts, plus opt-in research trajectories for a pinned learner |
 | Z3 | verification of declared constraints | built |
 | Network tests | isolated verification | built |

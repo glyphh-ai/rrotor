@@ -10,6 +10,8 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+- Add a first-choice controller and a [longer composition test](docs/research/long-paths.md)
+  with verified minimum lengths, a five-step activation horizon and offline reachability checks.
 - Add an opt-in [bidirectional activation pilot](docs/research/bidirectional.md) that learns
   feature transitions from visible training steps and measures first-choice solutions and graph work.
 - Add recursive credit assignment and a context-dependent input to the existing research field.

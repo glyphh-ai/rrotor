@@ -89,10 +89,11 @@ async def reason(
     apply: Apply,
     budget: Budget,
     descent: bool,
+    backtrack: bool = True,
     activate: Activate | None = None,
     propagate: Propagate | None = None,
 ) -> Episode:
-    """Depth-first backtracking. At most K * depth pending choices. Every attempted transition costs one call."""
+    """With backtracking off, keep only the first choice at each decision. Every attempt costs one call."""
     cells = {cell.name: cell for cell in catalog.cells}
     steps: list[Step] = []
     frontier: list[tuple[Decision, str]] = []
@@ -121,7 +122,7 @@ async def reason(
         field = settle(weights or Weights({}), names, cue, sweeps=budget.sweeps)
         decision = Decision(state, path, descriptor, candidates, field, bias, signal)
         order = names if weights is None and activate is None and propagate is None else field.order
-        frontier.extend((decision, choice) for choice in reversed(order))
+        frontier.extend((decision, choice) for choice in reversed(order if backtrack else order[:1]))
 
     if distance(initial) == 0:
         return Episode("goal", (), ())
@@ -146,6 +147,8 @@ async def reason(
                 stopped = status
         elif descent and distance(answer) >= distance(before):
             status = "nondecreasing"
+            if not backtrack:
+                stopped = status
         elif len(path) >= budget.depth:
             status = stopped = "limit"
         else:

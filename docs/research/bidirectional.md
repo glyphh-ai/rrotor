@@ -49,6 +49,15 @@ This single-seed pilot reuses development tasks. It does not establish a general
 multi-step propagation, learned symmetric weights or recursive credit. A fresh comparison should
 measure no-backtracking success and total cost against direct overlap across seeds and longer paths.
 
+## Sensitivity to the examples
+
+The `--fresh-rows` run kept the same training data, evaluation sequences, weights, graph, memory,
+budgets and controls. Seed 1204 supplied new visible and hidden rows. The wave again solved 8 of 20
+under bounded search, this time all eight on the first path. Direct overlap also solved eight,
+five on the first path. Under strict descent, direct overlap solved eight and the full wave solved
+six. Across both sets of examples, the wave used fewer bounded attempts and more graph work.
+These 20 sequences appear in both runs. The [longer composition test](long-paths.md) uses new ones.
+
 ## Where the two signals meet
 
 The [benchmark](../../benchmarks/hotpath/field_check.py) records what each operation did during
