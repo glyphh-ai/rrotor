@@ -26,6 +26,13 @@ async def test_goal_wave_crosses_only_observed_edges(env):
         run = await env.runner.call(program="propagate", function="start", inputs=inputs, model="off")
         assert run.status == "done" and not run.called, run.result
         assert run.result["data"] == {"support": expected, "edge_visits": 28}
+    graph["near"] = {"next": {"p": 1}}
+    graph["p"] = {"next": {"q": 1}}
+    graph["q"] = {"finish": {"end": 1}}
+    inputs = {"graph": graph, "pairs": [["x", "end"]], "names": ["a"], "depth": 5}
+    run = await env.runner.call(program="propagate", function="start", inputs=inputs, model="off")
+    assert run.status == "done", run.result
+    assert run.result["data"]["support"] == [[0], [0], [0], [0], [306]]
 
 
 @pytest.mark.parametrize(("success", "sign"), [(True, 1), (False, -1)])

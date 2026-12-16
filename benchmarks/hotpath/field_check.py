@@ -36,6 +36,11 @@ from rrotord.store import read_json, write_json  # noqa: E402
 K, SEED = 6, 1203
 TRAIN = Budget(calls=42, depth=2, sweeps=12)
 EVAL = Budget(calls=18, depth=3, sweeps=12)
+LONG_EVAL = Budget(calls=18, depth=5, sweeps=12)
+LONG_SEEDS = (2101, 2102, 2103)
+PER_DEPTH = 8
+FRESH_SEED = 1204
+LONG_ARMS = ("semantic", "pathway", "one_step", "bidirectional", "mispaired", "wave_only")
 NAMES = [f"{name}.apply" for name in SEEDS]
 NEURONS = ("activate", "reinforce")
 WAVES = ("bidirectional", "one_step", "mispaired", "wave_only")
@@ -138,36 +143,87 @@ class Task:
         return " ".join(words)
 
 
+def sample(path: tuple[str, ...], rng: random.Random) -> Task | None:
+    rows = [[rng.randint(-6, 9) for _ in range(rng.randint(5, 9))] for _ in range(7)]
+    current = state(rows)
+    for op in path:
+        answer = expected(op, current)
+        if isinstance(answer, str) or answer["rows"][:4] == current["rows"][:4]:
+            return None
+        current = answer
+    if current["rows"][:4] == rows[:4]:
+        return None
+    return Task(path, state(rows[:4]), state(current["rows"][:4]), state(rows[4:]), state(current["rows"][4:]))
+
+
+def minimal(task: Task) -> bool:
+    """Reject any shorter visible solution, including repetitions and cells outside the top K."""
+    frontier = [task.initial]
+    seen = {identity(task.initial)}
+    for _ in range(len(task.reference) - 1):
+        following = []
+        for before in frontier:
+            for name in SEEDS:
+                after = expected(name, before)
+                if isinstance(after, str):
+                    continue
+                if after == task.goal:
+                    return False
+                key = identity(after)
+                if key not in seen:
+                    seen.add(key)
+                    following.append(after)
+        frontier = following
+    return True
+
+
+def generate(
+    rng: random.Random, depth: int, count: int, used: set[tuple[str, ...]], *, require_minimum: bool = False
+) -> list[Task]:
+    paths = list(permutations(SEEDS, depth))
+    rng.shuffle(paths)
+    batch = []
+    for path in paths:
+        if path in used:
+            continue
+        task = sample(path, rng)
+        if task is None or (require_minimum and not minimal(task)):
+            continue
+        used.add(path)
+        batch.append(task)
+        if len(batch) == count:
+            return batch
+    raise RuntimeError("Insufficient distinct synthetic tasks")
+
+
 def tasks() -> tuple[list[Task], list[Task]]:
     rng = random.Random(SEED)  # noqa: S311 (synthetic fixture)
     used: set[tuple[str, ...]] = set()
+    return generate(rng, 2, 24, used), generate(rng, 2, 10, used) + generate(rng, 3, 10, used)
 
-    def generate(depth: int, count: int) -> list[Task]:
-        paths = list(permutations(SEEDS, depth))
-        rng.shuffle(paths)
-        batch = []
-        for path in paths:
-            if path in used:
-                continue
-            rows = [[rng.randint(-6, 9) for _ in range(rng.randint(5, 9))] for _ in range(7)]
-            current = state(rows)
-            for op in path:
-                answer = expected(op, current)
-                if isinstance(answer, str) or answer["rows"][:4] == current["rows"][:4]:
-                    break
-                current = answer
-            else:
-                if current["rows"][:4] == rows[:4]:
-                    continue
-                used.add(path)
-                batch.append(
-                    Task(path, state(rows[:4]), state(current["rows"][:4]), state(rows[4:]), state(current["rows"][4:]))
-                )
-                if len(batch) == count:
-                    return batch
-        raise RuntimeError("Insufficient distinct synthetic tasks")
 
-    return generate(2, 24), generate(2, 10) + generate(3, 10)
+def fresh_rows(original: list[Task]) -> list[Task]:
+    rng = random.Random(FRESH_SEED)  # noqa: S311 (synthetic fixture)
+    batch = []
+    for prior in original:
+        for _ in range(10000):
+            task = sample(prior.reference, rng)
+            if task is not None:
+                batch.append(task)
+                break
+        else:
+            raise RuntimeError("Could not replace example rows")
+    return batch
+
+
+def long_tasks() -> list[Task]:
+    used: set[tuple[str, ...]] = set()
+    batch = []
+    for seed in LONG_SEEDS:
+        rng = random.Random(seed)  # noqa: S311 (synthetic fixture)
+        for depth in (4, 5):
+            batch.extend(generate(rng, depth, PER_DEPTH, used, require_minimum=True))
+    return batch
 
 
 def features(rows: list[list[int]]) -> list[str]:
@@ -356,8 +412,16 @@ def report(**fields: Any) -> None:
     print(json.dumps(fields, sort_keys=True, separators=(",", ":")), flush=True)
 
 
-async def check(root: Path, pathways: bool = False, bidirectional: bool = False) -> None:
+async def check(
+    root: Path, pathways: bool = False, bidirectional: bool = False, *, long_paths: bool = False, fresh: bool = False
+) -> None:
     training, evaluation = tasks()
+    if long_paths:
+        evaluation = long_tasks()
+    elif fresh:
+        evaluation = fresh_rows(evaluation)
+    bidirectional = bidirectional or long_paths or fresh
+    budget = LONG_EVAL if long_paths else EVAL
     source = root / "train"
     data = source / "data"
     path = root / "snapshot.bundle"
@@ -438,6 +502,9 @@ async def check(root: Path, pathways: bool = False, bidirectional: bool = False)
             else:
                 controls[arm] = frozen
                 memories[arm] = memories["pathway"]
+    if long_paths:
+        controls = {arm: controls[arm] for arm in LONG_ARMS}
+    policies = ("first_choice", "bounded") if long_paths else ("bounded", "descent")
     report(
         phase="snapshot",
         digest=digest,
@@ -448,7 +515,8 @@ async def check(root: Path, pathways: bool = False, bidirectional: bool = False)
         seed=SEED,
         k=K,
         train_budget=asdict(TRAIN),
-        eval_budget=asdict(EVAL),
+        eval_budget=asdict(budget),
+        evaluation_seeds=LONG_SEEDS if long_paths else (FRESH_SEED if fresh else SEED,),
     )
     net = await network(target, digest, neurons)
     solved: Counter[str] = Counter()
@@ -464,7 +532,8 @@ async def check(root: Path, pathways: bool = False, bidirectional: bool = False)
             names = [c.name for c in restored.retrieve(task.initial, task.describe(task.initial))]
             ranks.append(names.index(reference) + 1 if reference in names else 0)
             seen: dict[str, Any] = {}
-            for descent in (False, True):
+            direct: dict[str, Episode] = {}
+            for search in policies:
                 baseline = None
                 learned_episode = None
                 for arm, weights in controls.items():
@@ -478,13 +547,24 @@ async def check(root: Path, pathways: bool = False, bidirectional: bool = False)
                         describe=task.describe,
                         distance=task.distance,
                         apply=net.apply,
-                        budget=EVAL,
-                        descent=descent,
+                        budget=budget,
+                        descent=search == "descent",
+                        backtrack=search != "first_choice",
                         activate=net.activation(task.describe(task.initial), memories[arm])
                         if arm in memories
                         else None,
                         propagate=net.propagation(graph, task.goal, arm) if arm in WAVES else None,
                     )
+                    if search == "first_choice":
+                        if len(episode.steps) > budget.depth or any(
+                            len(step.decision.path) != i for i, step in enumerate(episode.steps)
+                        ):
+                            raise RuntimeError("First-choice controller retried a decision")
+                        direct[arm] = episode
+                    elif arm in direct:
+                        prefix = direct[arm].steps
+                        if episode.steps[: len(prefix)] != prefix:
+                            raise RuntimeError("Controllers diverged before backtracking")
                     if arm == "learned":
                         learned_episode = episode
                     if arm == "path_empty" and episode != learned_episode:
@@ -501,13 +581,18 @@ async def check(root: Path, pathways: bool = False, bidirectional: bool = False)
                         if seen.setdefault(key, candidates) != candidates:
                             raise RuntimeError("Matched candidate scores diverged")
                     exact = await net.score(episode, task)
-                    search = "descent" if descent else "bounded"
                     solved[f"{search}/{arm}"] += int(exact)
                     uninterrupted[f"{search}/{arm}"] += int(exact and len(episode.steps) == len(episode.path))
                     report(
                         phase="evaluation",
                         checkpoint=digest,
                         task=index,
+                        reference_depth=len(task.reference),
+                        evaluation_seed=LONG_SEEDS[index // (2 * PER_DEPTH)]
+                        if long_paths
+                        else FRESH_SEED
+                        if fresh
+                        else SEED,
                         arm=arm,
                         search=search,
                         exact=exact,
@@ -545,6 +630,13 @@ if __name__ == "__main__":
     parser.add_argument(
         "--bidirectional", action="store_true", help="Include goal propagation and all pathway controls"
     )
+    cases = parser.add_mutually_exclusive_group()
+    cases.add_argument(
+        "--long-paths", action="store_true", help="Compare first choices with retries at depths four and five"
+    )
+    cases.add_argument("--fresh-rows", action="store_true", help="Repeat the bidirectional pilot with new examples")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="rr-") as folder:
-        asyncio.run(check(Path(folder), args.pathways, args.bidirectional))
+        asyncio.run(
+            check(Path(folder), args.pathways, args.bidirectional, long_paths=args.long_paths, fresh=args.fresh_rows)
+        )

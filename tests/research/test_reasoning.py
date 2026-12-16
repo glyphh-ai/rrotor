@@ -59,6 +59,7 @@ async def play(
     weights: Weights | None = None,
     activate: Activate | None = None,
     propagate: Propagate | None = None,
+    backtrack: bool = True,
 ) -> Episode:
     async def apply(cell: Cell, state: State) -> State:
         x = state["x"]
@@ -83,7 +84,18 @@ async def play(
         descent=descent,
         activate=activate,
         propagate=propagate,
+        backtrack=backtrack,
     )
+
+
+async def test_first_choice_never_retries_or_returns_to_a_parent():
+    direct = await play("a", "b", backtrack=False)
+    assert direct.terminal == "repeated_state"
+    assert [s.selected for s in direct.steps] == ["a", "a"]
+    assert (await play("a", "b")).path == ("a", "b")
+    assert (await play("up", "noop", backtrack=False, goal=3)).terminal == "repeated_state"
+    assert (await play("up", backtrack=False, goal=3)).path == ("up",) * 3
+    assert (await play("dead", "up", descent=True, backtrack=False)).terminal == "nondecreasing"
 
 
 async def test_propagation_uses_live_state_and_remaining_depth():

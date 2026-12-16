@@ -6,6 +6,10 @@ Pass `--pathways` for the [recursive credit check](../docs/research/pathways.md)
 variants of the same field. Mount `programs/research` read-only alongside the benchmark sources.
 Use `--bidirectional` for the [goal propagation comparison](../docs/research/bidirectional.md),
 including the original controls, per-horizon scores and graph edge counts.
+Pass `--fresh-rows` to repeat that comparison on different examples for the same sequences.
+Pass `--long-paths` for the [four- and five-step test](../docs/research/long-paths.md) of first
+choices and bounded retries. Run `python benchmarks/hotpath/long_report.py trace.jsonl` on its output
+to check the recorded choices against attainable paths.
 
 The [Phase 1 isolation check](../docs/research/phase1-isolation.md#paired-check) runs an offline
 model fixture through the Linux sandbox and keyed proxy, then verifies both arms from the run records.
