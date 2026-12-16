@@ -11,6 +11,10 @@
       "inputs": {
         "type": "object",
         "properties": {
+          "scoring": {
+            "type": "string",
+            "enum": ["overlap", "unmet", "progress"]
+          },
           "graph": {
             "type": "object",
             "maxProperties": 512,

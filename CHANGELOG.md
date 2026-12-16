@@ -10,6 +10,8 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+- Compare [remaining-goal scoring](docs/research/remaining-goal.md) with ordinary goal overlap.
+  Add controls for goal pairing and the retrieval score's contribution to activation.
 - Add opt-in [activation memory](docs/research/activation-memory.md) to the research controller.
   Each branch keeps its own settled activity. Compare warm starts, decaying cues and damping
   on the original long tasks and a second set of disjoint sequences.
