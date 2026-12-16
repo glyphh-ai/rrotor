@@ -1,5 +1,8 @@
 # Benchmarks
 
+The [Phase 1 isolation check](../docs/research/phase1-isolation.md#paired-check) runs an offline
+model fixture through the Linux sandbox and keyed proxy, then verifies both arms from the run records.
+
 The [CHN runtime benchmark](../docs/research/phase0-runtime.md#reproduction) measures ordinary and inline
 cell applications, checks that cost stays flat as the catalog grows, and exercises worker retirement. The
 [seed check](hotpath/seed_check.py) compares both execution paths against an independent reference.

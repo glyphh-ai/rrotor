@@ -63,6 +63,12 @@ With 200 programs installed, median ordinary application time on the development
 operations. These measurements establish runtime speed and execution parity. The learning hypotheses require
 the matched experiments described in the [research plan](docs/research/chn-engineering-plan.md).
 
+[Phase 1](docs/research/phase1-isolation.md) adds a model switch inherited by child calls and loops,
+per-run inference counters, opt-in cell trajectories and offline network checkpoints. In the isolated
+Linux dry check, each arm ran the same 100 inputs from one snapshot. The local provider fixture
+reported 100 calls and 700 tokens with the model enabled. With it disabled, the records showed zero
+calls and zero tokens. This checks isolation and accounting before testing learning.
+
 ## Composable Hopfield Networks
 
 A Composable Hopfield Network is a recurrent, sparsely connected network of contract-bearing executable programs,

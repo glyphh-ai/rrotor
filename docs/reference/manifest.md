@@ -32,6 +32,7 @@
 | `limits` | `seconds` (1 to 3600, default 300) and `memory_mb` (64 to 8192, default 512) per run; run live, `memory_mb` is the version's worker's, shared by the runs it serves |
 | `reuse` | `true` (the default): its calls share its version's live worker, each on a thread of its own, the program imported once; its module's globals are every run's, and it cannot install a signal handler. `false`: a process for each run ([live programs](../concepts/sandbox.md#live-programs)) |
 | `pure` | Optional, research only. Declares that the program's functions depend only on inputs and never use `ctx`. Running in a caller's worker also requires explicit [admission](../research/phase0-runtime.md#admission). |
+| `trajectory` | Optional, research only. Set to `true` to retain inputs and outputs of successful applications for the [pinned learner](../research/phase1-isolation.md#trajectories). |
 | `secrets` | The secrets it reads by name, `^[A-Z][A-Z0-9_]{0,63}$` ([secrets](../concepts/secrets.md)) |
 | `optional_secrets` | Of its `secrets`, those a run goes without when they are not set (an optional API key: `ctx.secrets.get` is None); one not in `secrets` is refused |
 | `schedules` | Functions the runtime calls by itself: each `{function, cron, tz?, input?, name?}` ([schedules](../concepts/schedules.md)) |

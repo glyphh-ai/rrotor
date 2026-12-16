@@ -299,15 +299,16 @@ async def test_a_cli_whose_install_fails_leaves_nothing(tmp_path, repo: GitRepo)
 APP = {"name": "board", "kind": "app", "app": {"title": "Board"}}
 
 
-async def test_pure_deploy_requires_an_explicit_research_daemon(tmp_path):
+@pytest.mark.parametrize("flag", ["pure", "trajectory"])
+async def test_pure_deploy_requires_an_explicit_research_daemon(tmp_path, flag):
     d = deployer(tmp_path)
-    data = manifest(pure=True, contract={"deterministic": True, "side_effects": "none"})
+    data = manifest(contract={"deterministic": True, "side_effects": "none"}) | {flag: True}
     files = {"glyphh.json": json.dumps(data).encode(), "program.py": b"def start(ctx, inputs): pass"}
     with pytest.raises(DeployError, match="RROTOR_RESEARCH"):
         await d.from_files(files)
     d.research = True
     found, created = await d.from_files(files)
-    assert created and found.manifest.pure
+    assert created and getattr(found.manifest, flag)
 
 
 async def test_from_files_commits_the_page_and_deploys_it_as_an_app(tmp_path):

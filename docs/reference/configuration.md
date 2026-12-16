@@ -39,6 +39,8 @@ is required, or malformed, stops it at start with `E_CONFIG`, naming the variabl
 | `RROTOR_LIVE` | `60` | The seconds a program version's live worker is kept with no call: started on its first call, it serves every call of that version on threads and stops once idle this long (0 to 3600; 0: none kept live, a process for each run) ([live programs](../concepts/sandbox.md#live-programs)) |
 | `RROTOR_LIVE_THREADS` | `16` | The runs one live worker serves at once; past it another is started, four a version at most (1 to 64) |
 | `RROTOR_RESEARCH` | `off` | Set to `on` only on a dedicated experiment instance. Allows deployment of [pure cells](../research/phase0-runtime.md#admission) and loads the local admission list at startup. |
+| `RROTOR_MODEL` | `on` | Research only. Set to `off` to deny model access to all runs. A caller cannot override this setting. |
+| `RROTOR_MODEL_HOSTS` | Empty | Research only. Comma-separated exact names or `*.example.org` patterns to add to the [model host list](../research/phase1-isolation.md#model-access). |
 | `RROTOR_ADMIN_KEYS_SHA256` | none | The runtime keys that are the admin's, by their SHA-256, comma-separated; none: every runtime key is |
 | `RROTOR_FOLDERS` | none | The folders of this machine a run may be given, absolute paths joined by `:` ([the machine's folders](../concepts/folders.md)) |
 | `RROTOR_PLATFORM_ORIGIN` | none | The one web origin whose pages may read this rrotor from a browser (`GET /v1/folders`, `/v1/work`) |

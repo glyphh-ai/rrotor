@@ -45,7 +45,7 @@ CONTRACT = {"deterministic": True, "side_effects": "none"}
 SCHEMA = {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}
 
 
-def setup(e: Any, source: str = CELL, memo: bool = False) -> Admissions:
+def setup(e: Any, source: str = CELL, memo: bool = False, trajectory: bool = False) -> Admissions:
     e.runner.live = Pool(idle=30)
     driver = install(e.programs, manifest("driver", functions={"start": {"calls": ["cell.start"]}}), DRIVER)
     fn = {
@@ -55,7 +55,11 @@ def setup(e: Any, source: str = CELL, memo: bool = False) -> Admissions:
         "pre": {"vars": {"n": "int"}, "rules": ["n >= 0"]},
         "post": {"vars": {"in_n": "int", "out_n": "int"}, "rules": ["out_n == in_n + 1"]},
     }
-    cell = install(e.programs, manifest("cell", functions={"start": fn}, contract=CONTRACT, pure=not memo), source)
+    cell = install(
+        e.programs,
+        manifest("cell", functions={"start": fn}, contract=CONTRACT, pure=not memo, trajectory=trajectory),
+        source,
+    )
     grant = {"id": "g-cell", "to": "*", "action": "call", "on": {"program": "cell"}}
     e.runner.guard.access.set_plan({"grants": [grant]}, "test")
     root = e.programs.root.parent

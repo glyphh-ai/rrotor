@@ -3,9 +3,11 @@ as tool errors, and the JSON-RPC rules."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from typing import Any
 
+from rrotor_research.models import Models
 from rrotord.api import mcp
 from tests.daemon.api.conftest import Api, linked
 from tests.fakes import DONE_PROGRAM, GitRepo, install, manifest, token
@@ -138,6 +140,21 @@ async def test_initialize_discover_ping_and_the_tools_listed(api):
     assert tools[4]["annotations"]["readOnlyHint"] is True and tools[5]["inputSchema"]["required"] == ["program"]
     assert tools[3]["inputSchema"]["properties"]["visibility"]["enum"] == ["private", "public"]
     assert tools[1]["inputSchema"]["required"] == ["name", "title", "files"]
+
+
+async def test_model_switch_is_research_only(api):
+    s = api.services
+    install(s.programs, manifest("sample"), DONE_PROGRAM)
+    for mode in (None, "off"):
+        assert (await tool(api, "program_call", program="sample", model=mode))["isError"]
+    s.config = dataclasses.replace(s.config, research=True)
+    s.runner.models = Models()
+    tools = (await rpc(api, "tools/list"))[1]["result"]["tools"]
+    schema = next(t for t in tools if t["name"] == "program_call")["inputSchema"]
+    assert schema["properties"]["model"]["enum"] == ["on", "off"]
+    assert "model" not in mcp.BY_NAME["program_call"].schema["properties"]
+    answer = await tool(api, "program_call", program="sample", model="off")
+    assert answer["structuredContent"]["model"] == "off"
 
 
 async def test_the_tools_run_programs_and_read_runs(api):

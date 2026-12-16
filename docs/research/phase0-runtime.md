@@ -55,7 +55,10 @@ application uses one of the existing 1,000 checkpoint slots and counts toward th
 Three fresh host daemons per checkout ran 100 direct applications and five compositions each after warmup,
 with 198 units plus the driver and composition. The median ordinary application took 393.96 ms on `b2b3ed7`
 and 5.86 ms on the experiment branch. Median composition time fell from 1,279.68 ms to 52.00 ms. The host
-soak completed 11,695 mixed batches over 1,800 seconds with zero parked callers.
+soak completed 11,695 mixed batches over 1,800 seconds with zero parked callers. The separate Linux
+sandbox soak completed 13,467 mixed batches in 1,800.1 seconds with zero parked callers. Its paired
+200-program measurements were 237.3 ordinary and 2,593.0 inline applications per second. The verifier
+passed both throughput thresholds and the scaling and waiting checks.
 
 The isolated Linux sandbox benchmark used seven warmed samples per size. Each sample measured 100 ordinary
 and 900 inline applications. At each size both modes ran on the same daemon.

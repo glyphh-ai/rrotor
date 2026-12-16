@@ -70,7 +70,9 @@ from urllib.parse import urlsplit
 from opentelemetry.trace import Span
 
 from rrotor.ctx import RunState, cli_step
+from rrotor_research import models as model_policy
 from rrotor_research.cells import Admissions
+from rrotor_research.trajectories import Trajectories
 from rrotord import ada as adas
 from rrotord import clis, contracts, federation
 from rrotord import duck as ducks
@@ -102,6 +104,7 @@ from rrotord.runner.worker import Worker
 from rrotord.sandbox import bwrap
 from rrotord.sandbox.probe import Layers
 from rrotord.state import States
+from rrotord.store import read_json
 from rrotord.streams import Streams
 from rrotord.vault import Vault
 
@@ -236,6 +239,7 @@ class Runner:
         warm: int = 0,
         live: Pool | None = None,
         research: bool = False,
+        models: model_policy.Models | None = None,
     ) -> None:
         self.call_runs, self.call_seconds = call_runs, call_seconds
         self.chain_tokens = chain_tokens  # the inference tokens one chain's runs may spend together; none: no budget
@@ -249,6 +253,8 @@ class Runner:
         # what a chain spent, a loop kept and a lineage's once keys answered, on /data (rrotord/lineage.py)
         data = records.root.parent
         self.cells = Admissions(data, programs) if research else None
+        self.trajectories = Trajectories(data) if research else None
+        self.models = (models or model_policy.Models()) if research else None
         self.memo: dict[str, dict[str, str]] = {}  # chain -> digest of version, function and inputs -> child id
         self.chains, self.loops, self.once = Chains(data / "chains"), Loops(data / "loops"), Once(data / "once")
         self.outcomes = outcomes_.Outcomes(data)  # each run's outcome and grades, a row (rrotord/outcomes.py)
@@ -333,6 +339,7 @@ class Runner:
         loop: dict[str, Any] | None = None,
         network: str | None = None,
         acting: dict[str, Any] | None = None,
+        model: str | None = None,
     ) -> Run:
         """A run opened and its first Result (once it ends or waits for a person: a run parked on a call it made is
         not answered until then); the call is an audit event either way (`refused` with its code when it
@@ -364,6 +371,7 @@ class Runner:
                 loop,
                 network,
                 acting,
+                model,
             )
         except RrotorError as err:
             asked = {"program": program, "version": version, "function": function, "run_id": run_id}
@@ -397,12 +405,14 @@ class Runner:
         loop: dict[str, Any] | None = None,
         network: str | None = None,
         acting: dict[str, Any] | None = None,
+        model: str | None = None,
     ) -> Run:
         if not self.layers.ready:
             raise Unavailable(
                 f"The sandbox is not ready, so no program runs: {self.layers.why()}", code="E_SANDBOX_UNAVAILABLE"
             )
         found = self.programs.get(program, version)
+        access = model_policy.select(self.models, model, chain)
         if found.manifest.kind == "cli":
             raise BadRequest(f"{program} is a CLI, not a program: run it with cli_run.", code="E_NOT_PROGRAM")
         fn = found.manifest.functions.get(function)
@@ -417,6 +427,9 @@ class Runner:
         run.owner = owner_of(current().actor)
         run.chain, run.by, run.trial, run.loop, run.network = chain, by, trial, loop, network
         run.acting = acting
+        run.model_access = access
+        if access:
+            run.checkpoint = read_json(found.root / "checkpoint.json")
         if network is not None:
             self.networks[network].runs.append(run.id)
         run.initiator = initiator or initiator_now()  # a root's, from who asked; else the root's, unchanged
@@ -507,7 +520,9 @@ class Runner:
                 raise BadRequest("prompt is what to ask the agent, as text.", code="E_INPUTS")
             line = clis.command_line(speaks.args)
             subject = by.subject if by is not None else clis.subject_of(current().actor)
-            run = await self._cli_call(found, speaks.args, line, None, files, caller, origin, subject, agent=prompt)
+            run = await self._cli_call(
+                found, speaks.args, line, None, files, caller, origin, subject, agent=prompt, parent=by
+            )
         except RrotorError as err:
             asked = {"program": cli, "version": None, "function": CLI, "run_id": None, "command": line}
             self._audit("run.call", **asked, **opened, outcome={"status": "refused", "code": err.code})
@@ -547,6 +562,7 @@ class Runner:
         login: bool = False,
         approved: bool = False,
         agent: str | None = None,
+        parent: Run | None = None,
     ) -> Run:
         cli = found.manifest.cli
         assert cli is not None  # noqa: S101  (checked by _cli_found)
@@ -564,6 +580,11 @@ class Runner:
         text, given = clis.check_stdin(stdin), clis.check_files(files)
         run = Run(new_id(self.node()), found.program, found.version, found.commit_sha, CLI, {}, caller, origin)
         run.subject, run.owner, run.initiator = subject, owner_of(current().actor), initiator_now()
+        if parent and self.models:
+            run.by = parent.id
+            run.chain = self.chained(self.chain_of(parent), run.program, CLI)
+            run.checkpoint = parent.checkpoint
+        run.model_access = model_policy.select(self.models, None, run.chain)
         work = self.records.folder(run.id) / WORK
         work.mkdir(parents=True)
         run.inputs = {"args": args, "stdin": text, "files": clis.write_files(work, given)}
@@ -629,7 +650,7 @@ class Runner:
         own = urlsplit(self.address) if OWN_ADDRESS in given.values() else None  # it asks this rrotor itself
         reached = {own.hostname} if own is not None and own.scheme == "https" and own.hostname else set()
         hosts = frozenset(manifest.hosts) | reached
-        record = lambda e: self.records.log(run.id, e)  # noqa: E731
+        record = self._proxy_record(run)
         meter = self._meter(run) if keyed and self.inference is not None else None
         socket = await self.proxy.open(run.id, hosts, record, keyed, meter) if hosts or keyed else None
         folder = self.programs.folder(run.program)
@@ -732,6 +753,11 @@ class Runner:
             run = self.get(run_id)
             if run.status not in WAITING:
                 raise Conflict("This run is not waiting for an answer.", code="E_RUN_STATE", run_status=run.status)
+            # A restart may tighten policy. Do not relabel an earlier on run as an off observation.
+            if model_policy.select(self.models, run.model_access, run.chain) != run.model_access:
+                raise Forbidden("Research policy changed. Start a fresh run.", code=model_policy.OFF)
+            if run.research_counts is not None:
+                self.asked.setdefault(run.id, run.research_counts)
             if (run.pending or {}).get("kind") == CALL:  # it waits on a child it called: the answer is the child's
                 child = str((run.pending or {}).get("run"))
                 with contextlib.suppress(RrotorError):  # one that ended meanwhile: the caller reads how, run again
@@ -863,8 +889,22 @@ class Runner:
         refused["data"]["missing"] = missing
         return {}, refused
 
+    def _proxy_record(self, run: Run) -> Callable[[dict[str, Any]], None]:
+        def record(event: dict[str, Any]) -> None:
+            route = event.get("proxy")
+            if self.models and (route == "keyed" or (route == "allowed" and self.models.recognizes(event["host"]))):
+                self._count(run, "model_calls")
+                if route == "allowed":
+                    self._count(run, "model_tunnels")
+            self.records.log(run.id, event)
+
+        return record
+
     async def _go(self, run: Run, found: Version, answer: Any) -> None:
         manifest = found.manifest
+        if run.model_access == "off" and self.models and self.models.refuses(manifest):
+            await self._finish(run, failed(run.function, model_policy.OFF, model_policy.WHY))
+            return
         if manifest.kind == "cli":
             await self._go_cli(run, found)
             return
@@ -884,14 +924,16 @@ class Runner:
             self.guard.sqlite(run.program, self.programs.data(run.program) / "db.sqlite3")
         hosts = frozenset() if run.trial else manifest.egress()  # its hosts, and each MCP connection's
         given = tuple((g.path, g.write) for g in shared)
-        lane = None if run.trial or given else await self._take_live(run, found)
-        held = None if run.trial or given or lane is not None else await self._take_warm(run, found)
+        # A model tunnel must belong to one run, including requests during module import.
+        private = run.trial or given or (self.models and self.models.exposed(manifest))
+        lane = None if private else await self._take_live(run, found)
+        held = None if private or lane is not None else await self._take_warm(run, found)
         if lane is not None:
             mounts = lane.live.mounts
         elif held is not None:
             mounts = held.mounts
         else:
-            socket = await self.proxy.open(run.id, hosts, lambda e: self.records.log(run.id, e)) if hosts else None
+            socket = await self.proxy.open(run.id, hosts, self._proxy_record(run)) if hosts else None
             mounts = dataclasses.replace(self._mounts(run.program, found, socket), folders=given)
         if run.trial:  # its files and data read, never written; what else it asks is refused here (`_held`)
             mounts = dataclasses.replace(mounts, readonly=True)
@@ -927,6 +969,8 @@ class Runner:
         (rrotord/connections.py). Counted among the run's facts, noted in its log and an audit event `connection.call`
         with the program, the connection, the tool and the outcome, never the arguments. Answers a Result: `done`
         with the tool's result."""
+        if run.model_access == "off":
+            return failed("connection", model_policy.OFF, model_policy.WHY)
         if isinstance(ask.get("remote"), dict):  # ctx.remote: a run on another rrotor, followed
             return await self.program_remote(run, str(ask.get("connection") or ""), ask["remote"])
         name, tool = str(ask.get("connection") or ""), ask.get("tool")
@@ -1054,6 +1098,8 @@ class Runner:
         connection the manifest says is another rrotor (`"rrotor": true`): any other server is sent none."""
         link = manifest.connections.get(name)
         lineage = self.sent_with(run) if link is not None and link.rrotor else None
+        if self.models and link and link.host and self.models.recognizes(link.host):
+            self._count(run, "model_calls")
         made = (
             self.connections.follow(run.program, manifest, name, tool, arguments, lineage)
             if follow
@@ -1154,6 +1200,8 @@ class Runner:
             return self.program_find(run, ask["find"])
         if isinstance(ask.get("grade"), dict):  # ctx.grade: a score on another run
             return await self.program_grade(run, ask["grade"])
+        if run.model_access == "off" and not any(isinstance(ask.get(key), dict) for key in ("propose", "call")):
+            return failed(CLI, model_policy.OFF, model_policy.WHY)
         if run.trial and run.network is not None and "propose" not in ask:
             return await self._networked(run, name, ask)
         if run.trial:
@@ -1182,7 +1230,7 @@ class Runner:
             line = masked(clis.command_line(argv), self._hidden_now(version))
             caller = f"program:{run.program}"
             done = await self._cli_call(
-                version, argv, line, stdin, None, caller, "program", run.subject, approved=approved
+                version, argv, line, stdin, None, caller, "program", run.subject, approved=approved, parent=run
             )
         except RrotorError as err:
             asked = {"program": name, "version": None, "function": CLI, "run_id": None, "by": run.id}
@@ -1285,9 +1333,13 @@ class Runner:
 
     def chain_of(self, run: Run) -> dict[str, Any]:
         """The chain a run is part of: its own, or one it starts (depth 0, its function alone in the path)."""
-        if run.chain is not None:
-            return run.chain
-        return {"id": run.id, "depth": 0, "path": [f"{run.program}.{run.function}"], "started": run.created_at}
+        chain = run.chain or {
+            "id": run.id,
+            "depth": 0,
+            "path": [f"{run.program}.{run.function}"],
+            "started": run.created_at,
+        }
+        return chain | {"model": run.model_access} if run.model_access else chain
 
     def chained(self, parent: dict[str, Any], program: str, function: str, budget: str | None = None) -> dict[str, Any]:
         """The chain a child of `parent` runs in, one deeper with `program.function` at the end of its path (its last
@@ -1299,11 +1351,12 @@ class Runner:
         budget."""
         callee, depth = f"{program}.{function}", int(parent["depth"]) + 1
         path = [*(str(p) for p in parent["path"]), callee][-PATH_KEPT:]
+        access = {"model": parent["model"]} if "model" in parent else {}
         if budget is not None:
             lineage = dict(parent.get("lineage") or {"runs": 0, "started": parent["started"]})
             lineage["runs"] = int(lineage["runs"]) + 1
             self._within_budget(lineage["runs"], str(lineage["started"]), "This trigger lineage's")
-            return {"id": budget, "depth": depth, "path": path, "started": now(), "lineage": lineage}
+            return {"id": budget, "depth": depth, "path": path, "started": now(), "lineage": lineage, **access}
         self._within_budget(self.chains.spent(parent["id"])["runs"] + 1, parent["started"], "This chain's")
         if self.chain_tokens is not None and self.chain_spent(parent["id"]) >= self.chain_tokens:
             raise Forbidden(
@@ -1311,7 +1364,7 @@ class Runner:
                 code="E_BUDGET",
             )
         self.chains.add(parent["id"], runs=1)
-        chain = {"id": parent["id"], "depth": depth, "path": path, "started": parent["started"]}
+        chain = {"id": parent["id"], "depth": depth, "path": path, "started": parent["started"], **access}
         return chain | ({"lineage": parent["lineage"]} if "lineage" in parent else {})
 
     def _within_budget(self, runs: int, started: str, whose: str) -> None:
@@ -1366,6 +1419,11 @@ class Runner:
         if not self._within(run, {"op": "checkpoint", "key": step, "value": answer.get("data")}):
             return failed(CALL, "E_BUDGET", "The run's checkpoint limit was reached.")
         checked = self._outputs(run.id, found, function, inputs, answer)
+        if checked["status"] == "done" and self.trajectories:
+            try:
+                self.trajectories.record(run, found, function, inputs, checked.get("data"), "inline", step)
+            except Unavailable as err:
+                checked = failed(CALL, err.code, err.message)
         run.called.append(
             {
                 "program": found.program,
@@ -1401,6 +1459,8 @@ class Runner:
         fn = found.manifest.functions.get(function)
         if not fn or not (fn.memo or found.manifest.pure):
             return None
+        if run.model_access == "off" and self.models and self.models.refuses(found.manifest):
+            return None
         if self.triggers and any(self.triggers.targets("completed", f"{program}.{function}")):
             return None  # completion events need a real run id
         if self.rules and (self.rules.held(DEFAULT) or self.rules.held(program)):
@@ -1413,6 +1473,10 @@ class Runner:
             previous = (memo or {}).get(self._digest(found, function, inputs))
             child = self.records.load(previous) if previous else None
             if child and child.status == "done":
+                if self.trajectories:
+                    self.trajectories.record(
+                        run, found, function, inputs, (child.result or {}).get("data"), "memo", step
+                    )
                 run.called.append(
                     {
                         "program": program,
@@ -1818,6 +1882,7 @@ class Runner:
                     by=run.id,
                     initiator=run.initiator,
                     loop=loop,
+                    model=run.model_access,
                     trial=run.trial,
                     network=run.network,
                     acting=run.acting,  # the person the loop is for, held to what they may use in every iteration
@@ -2014,6 +2079,9 @@ class Runner:
                 raise Forbidden(
                     f'{run.program} does not say "history": "read" in glyphh.json.', code="E_HISTORY_UNDECLARED"
                 )
+            if self.trajectories and ask.get("op") == "trajectories":
+                rows = await asyncio.to_thread(self.trajectories.read, run, ask)
+                return {"status": "done", "data": rows}
             found = await asyncio.to_thread(self.records.light)
             if ask.get("op") == "counts":
                 tokens = self.inference.tokens() if self.inference is not None else None
@@ -2426,6 +2494,8 @@ class Runner:
                 result,
                 now(),
             )
+            if run.model_access:
+                run.research_counts = self.asked.get(run.id, {})
             self.records.save(run)
             self.records.log(run.id, {"event": "waiting", "status": result["status"], "step": result.get("step")})
             if isinstance(worker, Lane):  # a live worker's thread given back: its answer starts it again
@@ -2480,8 +2550,16 @@ class Runner:
             result = failed(run.function, BUDGET, spent)
         held = self._contracted(run, result)
         valid = held is result if result["status"] == "done" else None
-        asked = self.asked.pop(run.id, {})
+        asked = self.asked.pop(run.id, run.research_counts or {})
+        run.research_counts = None
         result, broken = await self._judged(run, held, asked)
+        if self.trajectories and result["status"] == "done":
+            cell = self.programs.by_sha(run.program, run.commit_sha)
+            if cell is not None and cell.manifest.trajectory:
+                try:
+                    self.trajectories.record(run, cell, run.function, run.inputs, result.get("data"), "run", "")
+                except Unavailable as err:
+                    result = failed(run.function, err.code, err.message)
         run.status, run.result, run.pending, run.ended_at, run.waiting_since = (
             result["status"],
             result,
@@ -2490,6 +2568,8 @@ class Runner:
             None,
         )
         run.outcome = outcomes_.of(run.seconds, result, asked, broken, valid)
+        if run.model_access:
+            run.outcome.update(model_policy.facts(asked))
         self.records.save(run)
         await self._kept(run)
         self.records.log(run.id, {"event": "ended", "status": run.status, "seconds": round(run.seconds, 3)})
@@ -2572,6 +2652,8 @@ class Runner:
             access = (manifest.graph, manifest.ada_access, manifest.duck)
             facts = observed(result["status"], run.seconds, limit, access, named, asked, lines)
             facts |= contracts.facts(manifest.contract)
+            if run.model_access:
+                facts |= model_policy.facts(asked)
             verdict = await asyncio.to_thread(self.rules.judge, run.program, facts)
         except Exception:
             log.exception("a run's rules were not checked", extra=about(run))

@@ -16,6 +16,7 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from rrotor_research import models as model_policy
 from rrotord import ada as adas
 from rrotord import apps, clis, federation, screening, tail
 from rrotord import bundle as bundles
@@ -63,6 +64,7 @@ def answer(run: Run) -> dict[str, Any]:
         "step": result.get("step"),
         "prompt": result.get("prompt"),
         "seconds": round(run.seconds, 3),
+        **({"model": run.model_access} if run.model_access else {}),
         **({"trial": True} if run.trial else {}),
     }
 
@@ -754,6 +756,8 @@ async def app_default(s: Services, data: dict[str, Any]) -> dict[str, Any]:
 
 async def call(s: Services, data: dict[str, Any], caller: str = "claude", origin: str = "local") -> dict[str, Any]:
     """Open a run of a program's function; the first Result, with its data."""
+    if "model" in data and data["model"] is None:
+        raise BadRequest("model must be on or off.", code="E_MODEL")
     program, function = data.get("program"), data.get("function", "start")
     inputs, version, clearance = data.get("inputs") or {}, data.get("version"), data.get("clearance", 1.0)
     if (
@@ -801,6 +805,7 @@ async def call(s: Services, data: dict[str, Any], caller: str = "claude", origin
         origin=origin,
         clearance=float(clearance),
         folders=data.get("folders"),
+        model=data.get("model"),
         acting=uses.held(current().actor, s.config),
         **joined,
     )
@@ -1417,7 +1422,7 @@ async def rules_show(s: Services) -> dict[str, Any]:
         "default": {"on_broken": rulesets.ON_BROKEN[0], **(own or rulesets.BUILTIN)},
         "built_in": own is None,
         "programs": held,
-        "facts": rulesets.FACTS,
+        "facts": rulesets.FACTS | (model_policy.FACTS if s.config.research else {}),
         "proposals": {**(proposals or {"vars": {}, "rules": []}), "facts": rulesets.PROPOSAL_FACTS},
         "broken": [{k: e.get(k) for k in shown} for e in broken],
     }

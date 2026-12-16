@@ -1486,7 +1486,7 @@ TOOLS: tuple[Tool, ...] = (
 BY_NAME = {t.name: t for t in TOOLS}
 
 
-def listed(tool: Tool) -> dict[str, Any]:
+def listed(tool: Tool, research: bool = False) -> dict[str, Any]:
     shown: dict[str, Any] = {
         "name": tool.name,
         "title": tool.name.replace("_", " ").capitalize(),
@@ -1494,6 +1494,9 @@ def listed(tool: Tool) -> dict[str, Any]:
         "inputSchema": tool.schema,
         "annotations": {"readOnlyHint": tool.read_only, "openWorldHint": False},
     }
+    if research and tool.name == "program_call":
+        properties = tool.schema["properties"] | {"model": {"type": "string", "enum": ["on", "off"]}}
+        shown["inputSchema"] = tool.schema | {"properties": properties}
     if tool.panel is not None:  # a client without panels ignores it
         shown["_meta"] = {"ui": {"resourceUri": tool.panel}}
     return shown
@@ -1587,7 +1590,7 @@ async def handle(s: Services, msg: dict[str, Any], version: str) -> dict[str, An
         case "server/discover":
             return {"supportedVersions": [MODERN, *LEGACY], "capabilities": CAPABILITIES, "instructions": INSTRUCTIONS}
         case "tools/list":
-            return {"tools": [*(listed(t) for t in TOOLS), *(a.listed() for a in shown(s).values())]}
+            return {"tools": [*(listed(t, s.config.research) for t in TOOLS), *(a.listed() for a in shown(s).values())]}
         case "tools/call":
             return await tool_call(s, params)
         case "resources/list":
