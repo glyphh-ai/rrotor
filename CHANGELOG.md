@@ -10,6 +10,9 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+- Add a shared contract-filtered retriever, a sparse bipolar field with exact energy checks and two bounded
+  search policies for the [Phase 2 dry check](docs/research/phase2-field.md).
+
 - Reduce repeated cell-call overhead with cached version metadata, proofs and trigger lookups. Retire idle
   workers before assigning calls and wake parked parents on launch or resume failure.
 - Add opt-in chain memoization. Dedicated research instances can admit pure cells, disable model access
