@@ -36,6 +36,12 @@ class History:
         `to` each `<program>.<function>`, `via` the kind of the child's caller (`program`: a call; `trigger`)."""
         return self._asked("counts", since=since)
 
+    def trajectories(self, program: str, after: int = 0, limit: int = 50) -> list[dict[str, Any]]:
+        """Successful applications of one research cell in order. Only the pinned learner can read them.
+        Pass the last row's id as after to get the next page of up to 100 observations."""
+        rows: list[dict[str, Any]] = self._asked("trajectories", program=program, after=after, limit=limit)["rows"]
+        return rows
+
     def outcomes(
         self, where: str | None = None, params: list[Any] | None = None, limit: int = 100
     ) -> list[dict[str, Any]]:

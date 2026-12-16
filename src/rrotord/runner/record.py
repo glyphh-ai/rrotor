@@ -8,7 +8,7 @@ import os
 import re
 import threading
 import uuid
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +73,9 @@ class Run:
     # the person or key it is for, as the access plan's uses see them, {kind, name, roles}: what they may use is what
     # it may (a connection); None: nobody held to the uses (the admin, the local token, a schedule, an event)
     acting: dict[str, Any] | None = None
+    model_access: str | None = None
+    checkpoint: str | None = None
+    research_counts: dict[str, int] | None = None
 
     @property
     def final(self) -> bool:
@@ -94,6 +97,8 @@ class Run:
             "seconds": round(self.seconds, 3),
             "result": self.result,
             "initiator": self.initiator,
+            **({"model": self.model_access} if self.model_access else {}),
+            **({"checkpoint": self.checkpoint} if self.checkpoint else {}),
             **({"loop": {"id": self.loop["id"], "iteration": self.loop["iteration"]}} if self.loop else {}),
             **({"called": self.called} if self.called else {}),
             **({"outcome": self.outcome} if self.outcome is not None else {}),
@@ -154,7 +159,11 @@ class Records:
 
     def save(self, run: Run) -> None:
         run.updated_at = now()
-        write_json(self.folder(run.id) / "run.json", asdict(run))
+        # Serialized synchronously. Deep-copying every earlier checkpoint here makes long chains expensive.
+        data = {f.name: getattr(run, f.name) for f in fields(run)}
+        if run.model_access is None:
+            del data["model_access"], data["research_counts"], data["checkpoint"]
+        write_json(self.folder(run.id) / "run.json", data)
 
     def load(self, run_id: str) -> Run | None:
         if not well_formed(run_id):

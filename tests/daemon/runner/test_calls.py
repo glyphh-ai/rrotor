@@ -111,6 +111,36 @@ async def hop(env: Env, *path: str) -> dict[str, Any]:
     return dict(outcome(run)["data"])
 
 
+async def test_failed_resume_settles_the_caller(env, monkeypatch):
+    deploy(env)
+    original = env.runner._go
+
+    async def broken(run, found, answer):
+        if run.program == "p0" and run.state.get("calls"):
+            raise OSError("resume failed")
+        await original(run, found, answer)
+
+    monkeypatch.setattr(env.runner, "_go", broken)
+    start = env.runner.call(program="p0", function="start", inputs={"next": ["p1.start"]})
+    run = await asyncio.wait_for(start, 5)
+    assert outcome(run)["data"]["code"] == "E_WORKER" and not env.runner.parked
+
+
+async def test_unexpected_child_failure_wakes_the_caller(env, monkeypatch):
+    deploy(env)
+    original = env.runner.call
+
+    async def broken(**kwargs):
+        if kwargs.get("by"):
+            raise OSError("child start failed")
+        return await original(**kwargs)
+
+    monkeypatch.setattr(env.runner, "call", broken)
+    answer = await asyncio.wait_for(hop(env, "p1.start"), 5)
+    assert answer["code"] == "E_WORKER"
+    assert not env.runner.parked
+
+
 async def test_a_call_runs_the_callee_as_a_child_once_and_the_graph_holds_the_edge(env):
     deploy(env)
     said = await hop(env, "p1.start", "p2.start")

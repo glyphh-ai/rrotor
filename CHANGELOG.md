@@ -10,6 +10,12 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+- Reduce repeated cell-call overhead with cached version metadata, proofs and trigger lookups. Retire idle
+  workers before assigning calls and wake parked parents on launch or resume failure.
+- Add opt-in chain memoization. Dedicated research instances can admit pure cells, disable model access
+  across a run and its descendants, meter model use, retain trajectories and restore a named network.
+  See [research isolation](docs/research/phase1-isolation.md) for the scope of the counters and checkpoints.
+
 ## [1.8.0] - 2026-12-13
 
 ### Migration

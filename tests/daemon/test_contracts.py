@@ -21,6 +21,16 @@ def test_conditions_bind_only_scalars_they_declare_and_say_what_broke():
     assert "reason" in (contracts.before(unread, {"n": 1}) or {})
 
 
+def test_nested_schema_checks_fall_back_to_full_validation():
+    integers = {"type": "array", "items": {"type": "integer"}}
+    assert contracts.output_error(integers, [1, 2]) is None
+    assert contracts.output_error(integers, [1, True]) is not None
+    assert contracts.output_error(integers, [1.0]) is None
+    assert contracts.output_error({"type": "array", "items": False}, [1]) is not None
+    assert contracts.output_error({**integers, "maxItems": 1}, [1, 2]) is not None
+    assert contracts.output_error({"type": "object", "properties": {"x": False}}, {"x": 1}) is not None
+
+
 def test_an_outputs_error_names_where():
     schema = {"type": "object", "properties": {"n": {"type": "integer"}}}
     assert contracts.output_error(None, 1) is None and contracts.output_error(schema, {"n": 1}) is None

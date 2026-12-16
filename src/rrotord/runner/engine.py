@@ -55,6 +55,7 @@ import asyncio
 import contextlib
 import dataclasses
 import datetime as dt
+import hashlib
 import json
 import logging
 import re
@@ -69,6 +70,9 @@ from urllib.parse import urlsplit
 from opentelemetry.trace import Span
 
 from rrotor.ctx import RunState, cli_step
+from rrotor_research import models as model_policy
+from rrotor_research.cells import Admissions
+from rrotor_research.trajectories import Trajectories
 from rrotord import ada as adas
 from rrotord import clis, contracts, federation
 from rrotord import duck as ducks
@@ -91,7 +95,7 @@ from rrotord.parts import KNOWN, Parts
 from rrotord.policy import Principal
 from rrotord.programs import Programs, Version
 from rrotord.proxy import EgressProxy
-from rrotord.rules import Rules, observed
+from rrotord.rules import DEFAULT, Rules, observed
 from rrotord.runner.launch import Launcher, Spec
 from rrotord.runner.live import Lane, Live, LiveWorker, Pool
 from rrotord.runner.record import WAITING, Records, Run, new_id, now, owner_of
@@ -100,6 +104,7 @@ from rrotord.runner.worker import Worker
 from rrotord.sandbox import bwrap
 from rrotord.sandbox.probe import Layers
 from rrotord.state import States
+from rrotord.store import read_json
 from rrotord.streams import Streams
 from rrotord.vault import Vault
 
@@ -124,6 +129,8 @@ Proposer = Callable[[Run, str, dict[str, str], str | None], Awaitable[dict[str, 
 GRACE = 15.0  # past a run's seconds before its worker is killed (the worker stops itself first)
 END_WAIT = 35.0
 WAIT_LIMIT = 15 * 60.0
+OUTCOMES_WAIT = 0.2  # seconds the rows of ended runs wait to be written together (rrotord/outcomes.py)
+MEMO_MAX = 512  # references to answered runs per chain
 MASK = "[secret]"
 MASK_MIN = 4  # a secret's value shorter than this is not masked (it would mask ordinary text)
 CLI = "cli"  # a CLI's run's function, and the step its approval waits at
@@ -231,6 +238,8 @@ class Runner:
         chain_tokens: int | None = None,
         warm: int = 0,
         live: Pool | None = None,
+        research: bool = False,
+        models: model_policy.Models | None = None,
     ) -> None:
         self.call_runs, self.call_seconds = call_runs, call_seconds
         self.chain_tokens = chain_tokens  # the inference tokens one chain's runs may spend together; none: no budget
@@ -243,8 +252,13 @@ class Runner:
         self.notes: dict[str, dict[str, int]] = {}  # each run's messages so far, by kind, and their bytes
         # what a chain spent, a loop kept and a lineage's once keys answered, on /data (rrotord/lineage.py)
         data = records.root.parent
+        self.cells = Admissions(data, programs) if research else None
+        self.trajectories = Trajectories(data) if research else None
+        self.models = (models or model_policy.Models()) if research else None
+        self.memo: dict[str, dict[str, str]] = {}  # chain -> digest of version, function and inputs -> child id
         self.chains, self.loops, self.once = Chains(data / "chains"), Loops(data / "loops"), Once(data / "once")
         self.outcomes = outcomes_.Outcomes(data)  # each run's outcome and grades, a row (rrotord/outcomes.py)
+        self.flushing: asyncio.Task[None] | None = None  # writing the rows of the runs that ended lately
         self.recurring: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}  # each run's next iteration, asked
         self.looping: set[asyncio.Task[None]] = set()  # next iterations being started
         self.networks: dict[str, networks.Network] = {}  # the network tests running, by id
@@ -325,6 +339,7 @@ class Runner:
         loop: dict[str, Any] | None = None,
         network: str | None = None,
         acting: dict[str, Any] | None = None,
+        model: str | None = None,
     ) -> Run:
         """A run opened and its first Result (once it ends or waits for a person: a run parked on a call it made is
         not answered until then); the call is an audit event either way (`refused` with its code when it
@@ -356,6 +371,7 @@ class Runner:
                 loop,
                 network,
                 acting,
+                model,
             )
         except RrotorError as err:
             asked = {"program": program, "version": version, "function": function, "run_id": run_id}
@@ -389,22 +405,20 @@ class Runner:
         loop: dict[str, Any] | None = None,
         network: str | None = None,
         acting: dict[str, Any] | None = None,
+        model: str | None = None,
     ) -> Run:
         if not self.layers.ready:
             raise Unavailable(
                 f"The sandbox is not ready, so no program runs: {self.layers.why()}", code="E_SANDBOX_UNAVAILABLE"
             )
         found = self.programs.get(program, version)
+        access = model_policy.select(self.models, model, chain)
         if found.manifest.kind == "cli":
             raise BadRequest(f"{program} is a CLI, not a program: run it with cli_run.", code="E_NOT_PROGRAM")
         fn = found.manifest.functions.get(function)
         if fn is None:
             raise NotFound(f"{program} has no function {function}.", code="E_FUNCTION_MISSING")
-        check_inputs(fn, inputs)
-        refused = contracts.before(fn.pre, inputs)
-        if refused is not None:
-            why = "; ".join(refused.get("rules") or [refused.get("reason", "")]).rstrip(".")
-            raise BadRequest(f"{program}.{function}'s pre is broken: {why}.", code="E_PRECONDITION", **refused)
+        self._inputs(found, function, inputs)
         given = self._given(found, folders)
         run = Run(
             run_id or new_id(self.node()), program, found.version, found.commit_sha, function, inputs, caller, origin
@@ -413,6 +427,9 @@ class Runner:
         run.owner = owner_of(current().actor)
         run.chain, run.by, run.trial, run.loop, run.network = chain, by, trial, loop, network
         run.acting = acting
+        run.model_access = access
+        if access:
+            run.checkpoint = read_json(found.root / "checkpoint.json")
         if network is not None:
             self.networks[network].runs.append(run.id)
         run.initiator = initiator or initiator_now()  # a root's, from who asked; else the root's, unchanged
@@ -503,7 +520,9 @@ class Runner:
                 raise BadRequest("prompt is what to ask the agent, as text.", code="E_INPUTS")
             line = clis.command_line(speaks.args)
             subject = by.subject if by is not None else clis.subject_of(current().actor)
-            run = await self._cli_call(found, speaks.args, line, None, files, caller, origin, subject, agent=prompt)
+            run = await self._cli_call(
+                found, speaks.args, line, None, files, caller, origin, subject, agent=prompt, parent=by
+            )
         except RrotorError as err:
             asked = {"program": cli, "version": None, "function": CLI, "run_id": None, "command": line}
             self._audit("run.call", **asked, **opened, outcome={"status": "refused", "code": err.code})
@@ -543,6 +562,7 @@ class Runner:
         login: bool = False,
         approved: bool = False,
         agent: str | None = None,
+        parent: Run | None = None,
     ) -> Run:
         cli = found.manifest.cli
         assert cli is not None  # noqa: S101  (checked by _cli_found)
@@ -560,6 +580,11 @@ class Runner:
         text, given = clis.check_stdin(stdin), clis.check_files(files)
         run = Run(new_id(self.node()), found.program, found.version, found.commit_sha, CLI, {}, caller, origin)
         run.subject, run.owner, run.initiator = subject, owner_of(current().actor), initiator_now()
+        if parent and self.models:
+            run.by = parent.id
+            run.chain = self.chained(self.chain_of(parent), run.program, CLI)
+            run.checkpoint = parent.checkpoint
+        run.model_access = model_policy.select(self.models, None, run.chain)
         work = self.records.folder(run.id) / WORK
         work.mkdir(parents=True)
         run.inputs = {"args": args, "stdin": text, "files": clis.write_files(work, given)}
@@ -625,7 +650,7 @@ class Runner:
         own = urlsplit(self.address) if OWN_ADDRESS in given.values() else None  # it asks this rrotor itself
         reached = {own.hostname} if own is not None and own.scheme == "https" and own.hostname else set()
         hosts = frozenset(manifest.hosts) | reached
-        record = lambda e: self.records.log(run.id, e)  # noqa: E731
+        record = self._proxy_record(run)
         meter = self._meter(run) if keyed and self.inference is not None else None
         socket = await self.proxy.open(run.id, hosts, record, keyed, meter) if hosts or keyed else None
         folder = self.programs.folder(run.program)
@@ -728,6 +753,11 @@ class Runner:
             run = self.get(run_id)
             if run.status not in WAITING:
                 raise Conflict("This run is not waiting for an answer.", code="E_RUN_STATE", run_status=run.status)
+            # A restart may tighten policy. Do not relabel an earlier on run as an off observation.
+            if model_policy.select(self.models, run.model_access, run.chain) != run.model_access:
+                raise Forbidden("Research policy changed. Start a fresh run.", code=model_policy.OFF)
+            if run.research_counts is not None:
+                self.asked.setdefault(run.id, run.research_counts)
             if (run.pending or {}).get("kind") == CALL:  # it waits on a child it called: the answer is the child's
                 child = str((run.pending or {}).get("run"))
                 with contextlib.suppress(RrotorError):  # one that ended meanwhile: the caller reads how, run again
@@ -859,8 +889,22 @@ class Runner:
         refused["data"]["missing"] = missing
         return {}, refused
 
+    def _proxy_record(self, run: Run) -> Callable[[dict[str, Any]], None]:
+        def record(event: dict[str, Any]) -> None:
+            route = event.get("proxy")
+            if self.models and (route == "keyed" or (route == "allowed" and self.models.recognizes(event["host"]))):
+                self._count(run, "model_calls")
+                if route == "allowed":
+                    self._count(run, "model_tunnels")
+            self.records.log(run.id, event)
+
+        return record
+
     async def _go(self, run: Run, found: Version, answer: Any) -> None:
         manifest = found.manifest
+        if run.model_access == "off" and self.models and self.models.refuses(manifest):
+            await self._finish(run, failed(run.function, model_policy.OFF, model_policy.WHY))
+            return
         if manifest.kind == "cli":
             await self._go_cli(run, found)
             return
@@ -880,14 +924,16 @@ class Runner:
             self.guard.sqlite(run.program, self.programs.data(run.program) / "db.sqlite3")
         hosts = frozenset() if run.trial else manifest.egress()  # its hosts, and each MCP connection's
         given = tuple((g.path, g.write) for g in shared)
-        lane = None if run.trial or given else await self._take_live(run, found)
-        held = None if run.trial or given or lane is not None else await self._take_warm(run, found)
+        # A model tunnel must belong to one run, including requests during module import.
+        private = run.trial or given or (self.models and self.models.exposed(manifest))
+        lane = None if private else await self._take_live(run, found)
+        held = None if private or lane is not None else await self._take_warm(run, found)
         if lane is not None:
             mounts = lane.live.mounts
         elif held is not None:
             mounts = held.mounts
         else:
-            socket = await self.proxy.open(run.id, hosts, lambda e: self.records.log(run.id, e)) if hosts else None
+            socket = await self.proxy.open(run.id, hosts, self._proxy_record(run)) if hosts else None
             mounts = dataclasses.replace(self._mounts(run.program, found, socket), folders=given)
         if run.trial:  # its files and data read, never written; what else it asks is refused here (`_held`)
             mounts = dataclasses.replace(mounts, readonly=True)
@@ -923,6 +969,8 @@ class Runner:
         (rrotord/connections.py). Counted among the run's facts, noted in its log and an audit event `connection.call`
         with the program, the connection, the tool and the outcome, never the arguments. Answers a Result: `done`
         with the tool's result."""
+        if run.model_access == "off":
+            return failed("connection", model_policy.OFF, model_policy.WHY)
         if isinstance(ask.get("remote"), dict):  # ctx.remote: a run on another rrotor, followed
             return await self.program_remote(run, str(ask.get("connection") or ""), ask["remote"])
         name, tool = str(ask.get("connection") or ""), ask.get("tool")
@@ -1050,6 +1098,8 @@ class Runner:
         connection the manifest says is another rrotor (`"rrotor": true`): any other server is sent none."""
         link = manifest.connections.get(name)
         lineage = self.sent_with(run) if link is not None and link.rrotor else None
+        if self.models and link and link.host and self.models.recognizes(link.host):
+            self._count(run, "model_calls")
         made = (
             self.connections.follow(run.program, manifest, name, tool, arguments, lineage)
             if follow
@@ -1150,6 +1200,8 @@ class Runner:
             return self.program_find(run, ask["find"])
         if isinstance(ask.get("grade"), dict):  # ctx.grade: a score on another run
             return await self.program_grade(run, ask["grade"])
+        if run.model_access == "off" and not any(isinstance(ask.get(key), dict) for key in ("propose", "call")):
+            return failed(CLI, model_policy.OFF, model_policy.WHY)
         if run.trial and run.network is not None and "propose" not in ask:
             return await self._networked(run, name, ask)
         if run.trial:
@@ -1178,7 +1230,7 @@ class Runner:
             line = masked(clis.command_line(argv), self._hidden_now(version))
             caller = f"program:{run.program}"
             done = await self._cli_call(
-                version, argv, line, stdin, None, caller, "program", run.subject, approved=approved
+                version, argv, line, stdin, None, caller, "program", run.subject, approved=approved, parent=run
             )
         except RrotorError as err:
             asked = {"program": name, "version": None, "function": CLI, "run_id": None, "by": run.id}
@@ -1281,9 +1333,13 @@ class Runner:
 
     def chain_of(self, run: Run) -> dict[str, Any]:
         """The chain a run is part of: its own, or one it starts (depth 0, its function alone in the path)."""
-        if run.chain is not None:
-            return run.chain
-        return {"id": run.id, "depth": 0, "path": [f"{run.program}.{run.function}"], "started": run.created_at}
+        chain = run.chain or {
+            "id": run.id,
+            "depth": 0,
+            "path": [f"{run.program}.{run.function}"],
+            "started": run.created_at,
+        }
+        return chain | {"model": run.model_access} if run.model_access else chain
 
     def chained(self, parent: dict[str, Any], program: str, function: str, budget: str | None = None) -> dict[str, Any]:
         """The chain a child of `parent` runs in, one deeper with `program.function` at the end of its path (its last
@@ -1295,11 +1351,12 @@ class Runner:
         budget."""
         callee, depth = f"{program}.{function}", int(parent["depth"]) + 1
         path = [*(str(p) for p in parent["path"]), callee][-PATH_KEPT:]
+        access = {"model": parent["model"]} if "model" in parent else {}
         if budget is not None:
             lineage = dict(parent.get("lineage") or {"runs": 0, "started": parent["started"]})
             lineage["runs"] = int(lineage["runs"]) + 1
             self._within_budget(lineage["runs"], str(lineage["started"]), "This trigger lineage's")
-            return {"id": budget, "depth": depth, "path": path, "started": now(), "lineage": lineage}
+            return {"id": budget, "depth": depth, "path": path, "started": now(), "lineage": lineage, **access}
         self._within_budget(self.chains.spent(parent["id"])["runs"] + 1, parent["started"], "This chain's")
         if self.chain_tokens is not None and self.chain_spent(parent["id"]) >= self.chain_tokens:
             raise Forbidden(
@@ -1307,7 +1364,7 @@ class Runner:
                 code="E_BUDGET",
             )
         self.chains.add(parent["id"], runs=1)
-        chain = {"id": parent["id"], "depth": depth, "path": path, "started": parent["started"]}
+        chain = {"id": parent["id"], "depth": depth, "path": path, "started": parent["started"], **access}
         return chain | ({"lineage": parent["lineage"]} if "lineage" in parent else {})
 
     def _within_budget(self, runs: int, started: str, whose: str) -> None:
@@ -1339,6 +1396,107 @@ class Runner:
         runs = max(0, self.call_runs - self.chains.spent(chain["id"])["runs"])
         return {"runs": runs, "seconds": max(0.0, round(self.call_seconds - took, 3)), "tokens": left}
 
+    @staticmethod
+    def _inputs(found: Version, function: str, inputs: dict[str, Any]) -> None:
+        fn = found.manifest.functions[function]
+        check_inputs(fn, inputs)
+        refused = contracts.before(fn.pre, inputs)
+        if refused is not None:
+            why = "; ".join(refused.get("rules") or [refused.get("reason", "")]).rstrip(".")
+            message = f"{found.program}.{function}'s pre is broken: {why}."
+            raise BadRequest(message, code="E_PRECONDITION", **refused)
+
+    @staticmethod
+    def _digest(found: Version, function: str, inputs: dict[str, Any]) -> str:
+        parts = [found.program, found.version, found.commit_sha, found.deployed_at, function, inputs]
+        return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+
+    def _applied(self, run: Run, step: str, answer: dict[str, Any]) -> dict[str, Any]:
+        pending = self.cells.pending.pop(run.id, None) if self.cells else None
+        if pending is None or pending[2] != step or answer.get("status") not in ("done", "failed"):
+            return failed(CALL, "E_CALL", "No matching cell application.")
+        found, function, _, inputs = pending
+        if not self._within(run, {"op": "checkpoint", "key": step, "value": answer.get("data")}):
+            return failed(CALL, "E_BUDGET", "The run's checkpoint limit was reached.")
+        checked = self._outputs(run.id, found, function, inputs, answer)
+        if checked["status"] == "done" and self.trajectories:
+            try:
+                self.trajectories.record(run, found, function, inputs, checked.get("data"), "inline", step)
+            except Unavailable as err:
+                checked = failed(CALL, err.code, err.message)
+        run.called.append(
+            {
+                "program": found.program,
+                "function": function,
+                "version": found.version,
+                "mode": "inline",
+                "step": step,
+                "status": checked["status"],
+            }
+        )
+        if checked["status"] == "done":
+            run.state.setdefault("checkpoints", {})[step] = checked.get("data")
+        return {**checked, "recorded": True}
+
+    def _shortcut(
+        self,
+        run: Run,
+        caller: Version,
+        program: str,
+        version: int | None,
+        function: str,
+        step: str,
+        inputs: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        chain = self.chain_of(run)
+        memo = self.memo.get(chain["id"])
+        if run.trial or not (memo or self.cells):
+            return None
+        try:
+            found = self.programs.get(program, version)
+        except RrotorError:
+            return None  # preserve the ordinary launch refusal and audit
+        fn = found.manifest.functions.get(function)
+        if not fn or not (fn.memo or found.manifest.pure):
+            return None
+        if run.model_access == "off" and self.models and self.models.refuses(found.manifest):
+            return None
+        if self.triggers and any(self.triggers.targets("completed", f"{program}.{function}")):
+            return None  # completion events need a real run id
+        if self.rules and (self.rules.held(DEFAULT) or self.rules.held(program)):
+            return None  # owner-defined rules require the facts of a real run
+        self._within_budget(0, chain["started"], "This chain's")
+        if self.chain_tokens is not None and self.chain_spent(chain["id"]) >= self.chain_tokens:
+            return None  # chained() records the budget refusal
+        if fn.memo:
+            # A memo entry always refers to a checked run on disk, even if the cell also declares purity.
+            previous = (memo or {}).get(self._digest(found, function, inputs))
+            child = self.records.load(previous) if previous else None
+            if child and child.status == "done":
+                if self.trajectories:
+                    self.trajectories.record(
+                        run, found, function, inputs, (child.result or {}).get("data"), "memo", step
+                    )
+                run.called.append(
+                    {
+                        "program": program,
+                        "version": found.version,
+                        "function": function,
+                        "mode": "memo",
+                        "run_id": child.id,
+                        "step": step,
+                    }
+                )
+                return {**dict(child.result or {}), "run_id": child.id}
+            return None
+        if self.cells and found.manifest.pure and isinstance(self.workers.get(run.id), Lane):
+            body = self.cells.source(run, caller, found, function)
+            if body is not None and run.id not in self.cells.pending:
+                self._inputs(found, function, inputs)
+                self.cells.pending[run.id] = found, function, step, inputs
+                return {"status": "apply", "body": body}
+        return None
+
     async def program_call(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
         """A program's ctx.call: another program's function, run as a child of this run. It must be named by the
         calling function's `calls`, by name or by a pattern (E_CALL_UNDECLARED), granted by a grant of `call`
@@ -1353,7 +1511,10 @@ class Runner:
         `run.call`."""
         program, function = str(ask.get("program") or ""), str(ask.get("function") or "")
         step, inputs, version = str(ask.get("step") or ""), ask.get("inputs"), ask.get("version")
-        held = RunState.from_json(self.current.get(run.id, run).state).calls.get(step)
+        current_run = self.current.get(run.id, run)
+        if isinstance(ask.get("applied"), dict):
+            return self._applied(current_run, step, ask["applied"])
+        held = current_run.state.get("calls", {}).get(step)
         if held and held in self.refused_calls:
             return self.refused_calls[held]
         child = self.records.load(held) if held else None
@@ -1373,7 +1534,8 @@ class Runner:
                 version = self.networks[run.network].version(program)
             elif version is not None:
                 self.pinnable(program, version)
-            if not self.declares(run, program, function, version):
+            caller = self.programs.get(run.program, run.version)
+            if not self.declares(caller, run.function, program, function, version):
                 raise Forbidden(
                     f"{run.program}.{run.function} does not name {program}.{function} in its calls in glyphh.json.",
                     code="E_CALL_UNDECLARED",
@@ -1382,6 +1544,10 @@ class Runner:
                 raise Forbidden("This rrotor keeps no access plan, so no call is granted.", code="E_CALL_DENIED")
             self._on_head(run, "A call")
             self.guard.need_call(self._who(run), program, function)
+            if isinstance(inputs, dict):
+                shortcut = self._shortcut(current_run, caller, program, version, function, step, inputs)
+                if shortcut is not None:
+                    return shortcut
             chain = self.chained(self.chain_of(run), program, function)
         except RrotorError as err:
             asked = {"program": program, "version": None, "function": function, "run_id": None, "by": run.id}
@@ -1445,6 +1611,10 @@ class Runner:
         except RrotorError as err:
             self.refused_calls[child] = failed(CALL, err.code, err.message)
             self._wake(parent.id, child)
+        except Exception:
+            log.exception("child launch failed", extra=about(parent))
+            self.refused_calls[child] = failed(CALL, "E_WORKER", "The child could not start.")
+            self._wake(parent.id, child)
 
     def _wake(self, parent: str, child: str) -> None:
         """A parked run woken for `child` (one ended, waiting or refused), in a task of its own: never inside the
@@ -1462,7 +1632,11 @@ class Runner:
             run, found, _ = held
             with bound(run):
                 self.records.log(run.id, {"event": "woken", "run_id": child})
-                await self._go(run, found, None)
+                try:
+                    await self._go(run, found, None)
+                except Exception:
+                    log.exception("caller could not resume", extra=about(run))
+                    await self._end(run, self.workers.get(parent), failed(run.function, "E_WORKER", "Resume failed."))
 
     def _settle(self, run: Run) -> None:
         """A run ended or waiting for a person: whoever waits for it answered (`_settled`), and its caller woken if
@@ -1485,10 +1659,10 @@ class Runner:
                 code="E_VERSION_UNAPPROVED",
             )
 
-    def declares(self, run: Run, program: str, function: str, version: int | None = None) -> bool:
+    def declares(self, caller: Version, calling: str, program: str, function: str, version: int | None = None) -> bool:
         """Whether a run's function names `program.function` in its `calls`, by name or by a pattern; a
         classification read from the callee's contract (at `version`, else its active one)."""
-        calls = self.programs.get(run.program, run.version).manifest.functions[run.function].calls
+        calls = caller.manifest.functions[calling].calls
         if f"{program}.{function}" in calls:
             return True
         try:
@@ -1502,8 +1676,14 @@ class Runner:
         caller's program to the callee's in the graph, with the function and the version."""
         said = {"program": child.program, "function": child.function, "version": child.version, "run_id": child.id}
         held = self.current.get(run.id, run)
-        held.called = run.called = [*held.called, said]
-        self.records.save(held)
+        held.called = run.called = [*held.called, said]  # saved with the run as it next parks, waits or ends
+        if child.status == "done" and not run.trial:
+            found = self.programs.by_sha(child.program, child.commit_sha)
+            if found and found.version == child.version and found.manifest.functions[child.function].memo:
+                memo = self.memo.setdefault(self.chain_of(run)["id"], {})
+                if len(memo) >= MEMO_MAX:
+                    del memo[next(iter(memo))]
+                memo[self._digest(found, child.function, child.inputs)] = child.id
         if self.graph is None:
             return
         edge = {
@@ -1702,6 +1882,7 @@ class Runner:
                     by=run.id,
                     initiator=run.initiator,
                     loop=loop,
+                    model=run.model_access,
                     trial=run.trial,
                     network=run.network,
                     acting=run.acting,  # the person the loop is for, held to what they may use in every iteration
@@ -1734,12 +1915,15 @@ class Runner:
         return {"loop": loop_id, **held, "cancelled": bool(held.get("cancelled"))}
 
     def _remember(self, run: Run, step: str, child: str) -> None:
-        """A call's child kept in its caller's state, by the call's step, before the child starts."""
+        """A call's child kept in its caller's state, by the call's step, before the child starts: on the run as
+        the runner holds it, and on /data as it parks (`_park` saves it before any child is launched), waits or
+        ends, so a call costs its caller one write of its record, not three."""
         run = self.current.get(run.id, run)
         state = RunState.from_json(run.state)
         state.calls[step] = child
         run.state = state.to_json()
-        self.records.save(run)
+        if child.startswith(REMOTE):
+            self.records.save(run)
 
     async def _end_children(self, run: Run) -> None:
         """The children a run called that still wait, cancelled with it."""
@@ -1877,7 +2061,8 @@ class Runner:
         """Whether a run's function names `named` among its calls (or a pattern does) and the access plan grants it."""
         try:
             program, function = named.split(".")
-            if self.guard is None or not self.declares(run, program, function):
+            caller = self.programs.get(run.program, run.version)
+            if self.guard is None or not self.declares(caller, run.function, program, function):
                 return False
             self.guard.access.require_call(self._who(run), program, function)  # a check: no audit event
         except (RrotorError, KeyError, ValueError):
@@ -1894,6 +2079,9 @@ class Runner:
                 raise Forbidden(
                     f'{run.program} does not say "history": "read" in glyphh.json.', code="E_HISTORY_UNDECLARED"
                 )
+            if self.trajectories and ask.get("op") == "trajectories":
+                rows = await asyncio.to_thread(self.trajectories.read, run, ask)
+                return {"status": "done", "data": rows}
             found = await asyncio.to_thread(self.records.light)
             if ask.get("op") == "counts":
                 tokens = self.inference.tokens() if self.inference is not None else None
@@ -1943,11 +2131,27 @@ class Runner:
         return {"run_id": graded.id, **kept}
 
     async def _kept(self, run: Run) -> None:
-        """A run's outcomes row written, as it ended or was graded: a write that fails is logged, never the run's."""
+        """A run's outcomes row made, as it ended or was graded, and written with those of the runs ending beside it
+        (the table opened once for them, a moment later: `_flushed`; a read of the table writes them first). A row
+        that fails to be made or written is logged, never the run's."""
         try:
-            await asyncio.to_thread(self.outcomes.kept, run)
+            if run.by is None or run.grades:
+                await asyncio.to_thread(self.outcomes.kept, run)
+                return
+            self.outcomes.keep(run)
         except Exception:
             log.exception("a run's outcome was not kept", extra=about(run))
+            return
+        if self.flushing is None or self.flushing.done():
+            self.flushing = asyncio.create_task(self._flushed())
+
+    async def _flushed(self, wait: float = OUTCOMES_WAIT) -> None:
+        await asyncio.sleep(wait)
+        self.flushing = None  # a child ending during the write schedules the next batch
+        try:
+            await asyncio.to_thread(self.outcomes.flush)
+        except Exception:
+            log.exception("runs' outcomes were not written")
 
     def _on_head(self, run: Run, what: str) -> None:
         """What only the cluster's head does (a call, a write of DuckDB), refused on a follower: a run that went on
@@ -2092,13 +2296,17 @@ class Runner:
                 return
         self.workers[run.id] = worker
         self.current[run.id] = run
-        await worker.send(
+        sent = await worker.send(
             "start",
             seconds_left=self._left(run, found),
             sandbox=self.launcher.sandbox(mounts),
             readonly=mounts.readonly,
             **start,
         )
+        if not sent:
+            await worker.stop(grace=0)
+            await self._end(run, None, failed(run.function, "E_WORKER", "The worker stopped before starting the run."))
+            return
         if run.id in self.cancelling:  # cancelled while its worker started: the worker keeps it, and stops at once
             await worker.send("cancel")
         await self._await_result(run, worker, found)
@@ -2179,6 +2387,8 @@ class Runner:
         process, as for a program that says `"reuse": false`, or past the version's live workers)."""
         if not self.live.on or not found.manifest.reuse:
             return None
+        # Reaping detaches idle workers before awaiting their shutdown. Reserve the chosen lane without yielding.
+        await self._reap()
         key = self._key(found)
         async with self.live.lock(key):  # a version's first calls together: one worker started, the rest share it
             live = self.live.take(key)
@@ -2187,7 +2397,6 @@ class Runner:
                 live = None
             if live is None and self.live.room(key):
                 live = await self._live_up(found)
-            await self._reap()
             if live is None:
                 return None
             return live.open(run.id, self.live.clock())
@@ -2285,6 +2494,8 @@ class Runner:
                 result,
                 now(),
             )
+            if run.model_access:
+                run.research_counts = self.asked.get(run.id, {})
             self.records.save(run)
             self.records.log(run.id, {"event": "waiting", "status": result["status"], "step": result.get("step")})
             if isinstance(worker, Lane):  # a live worker's thread given back: its answer starts it again
@@ -2339,8 +2550,16 @@ class Runner:
             result = failed(run.function, BUDGET, spent)
         held = self._contracted(run, result)
         valid = held is result if result["status"] == "done" else None
-        asked = self.asked.pop(run.id, {})
+        asked = self.asked.pop(run.id, run.research_counts or {})
+        run.research_counts = None
         result, broken = await self._judged(run, held, asked)
+        if self.trajectories and result["status"] == "done":
+            cell = self.programs.by_sha(run.program, run.commit_sha)
+            if cell is not None and cell.manifest.trajectory:
+                try:
+                    self.trajectories.record(run, cell, run.function, run.inputs, result.get("data"), "run", "")
+                except Unavailable as err:
+                    result = failed(run.function, err.code, err.message)
         run.status, run.result, run.pending, run.ended_at, run.waiting_since = (
             result["status"],
             result,
@@ -2349,6 +2568,8 @@ class Runner:
             None,
         )
         run.outcome = outcomes_.of(run.seconds, result, asked, broken, valid)
+        if run.model_access:
+            run.outcome.update(model_policy.facts(asked))
         self.records.save(run)
         await self._kept(run)
         self.records.log(run.id, {"event": "ended", "status": run.status, "seconds": round(run.seconds, 3)})
@@ -2369,7 +2590,10 @@ class Runner:
         it (its children ended before it: `_end_children`)."""
         used = self.tokens(run.id)
         chain = run.chain["id"] if run.chain is not None else run.id
+        if self.cells:
+            self.cells.pending.pop(run.id, None)
         if chain == run.id:
+            self.memo.pop(chain, None)
             self.chains.drop(run.id)
         elif used:
             self.chains.add(chain, tokens=used)
@@ -2383,20 +2607,28 @@ class Runner:
         if result["status"] != "done":
             return result
         try:
-            fn = self.programs.get(run.program, run.version).manifest.functions[run.function]
-        except (RrotorError, KeyError):
+            found = self.programs.get(run.program, run.version)
+        except RrotorError:
+            return result
+        return self._outputs(run.id, found, run.function, run.inputs, result)
+
+    def _outputs(
+        self, run_id: str, found: Version, function: str, inputs: dict[str, Any], result: dict[str, Any]
+    ) -> dict[str, Any]:
+        fn = found.manifest.functions.get(function)
+        if fn is None or result["status"] != "done":
             return result
         data = result.get("data")
         wrong = contracts.output_error(fn.outputs, data)
         if wrong is not None:
-            self.records.log(run.id, {"event": "outputs refused", "reason": wrong})
-            return failed(run.function, "E_OUTPUT", f"{run.program}.{run.function}'s outputs: {wrong}")
-        broken = contracts.after(fn.post, run.inputs, data)
+            self.records.log(run_id, {"event": "outputs refused", "reason": wrong})
+            return failed(function, "E_OUTPUT", f"{found.program}.{function}'s outputs: {wrong}")
+        broken = contracts.after(fn.post, inputs, data)
         if broken is None:
             return result
-        self.records.log(run.id, {"event": "post broken", **broken})
+        self.records.log(run_id, {"event": "post broken", **broken})
         why = "; ".join(broken.get("rules") or [broken.get("reason", "")]).rstrip(".")
-        ended = failed(run.function, "E_POSTCONDITION", f"{run.program}.{run.function}'s post is broken: {why}.")
+        ended = failed(function, "E_POSTCONDITION", f"{found.program}.{function}'s post is broken: {why}.")
         return {**ended, "data": {**ended["data"], **broken}}
 
     def _count(self, run: Run, what: str, many: int = 1) -> None:
@@ -2420,6 +2652,8 @@ class Runner:
             access = (manifest.graph, manifest.ada_access, manifest.duck)
             facts = observed(result["status"], run.seconds, limit, access, named, asked, lines)
             facts |= contracts.facts(manifest.contract)
+            if run.model_access:
+                facts |= model_policy.facts(asked)
             verdict = await asyncio.to_thread(self.rules.judge, run.program, facts)
         except Exception:
             log.exception("a run's rules were not checked", extra=about(run))
@@ -2531,7 +2765,12 @@ class Runner:
     async def recover(self) -> list[str]:
         """At start: runs that were running when rrotor stopped have failed; waiting ones can still be continued."""
         lost = []
-        for run in self.records.all():
+        runs = self.records.all()
+        try:
+            await asyncio.to_thread(self.outcomes.recover, runs)
+        except Exception:
+            log.exception("could not restore missing outcome rows")
+        for run in runs:
             if run.status == "running":
                 await self._finish(run, failed(run.function, "E_RESTARTED", "rrotor restarted during the run."))
                 lost.append(run.id)
@@ -2585,6 +2824,10 @@ class Runner:
             await asyncio.gather(self.reaper, return_exceptions=True)
         for live in self.live.drain():
             await self._let_live_go(live)
+        if self.flushing is not None:
+            self.flushing.cancel()
+            await asyncio.gather(self.flushing, return_exceptions=True)
+        await self._flushed(0)  # the rows still held, written before it stops
         await self.connections.close()
         if self.graph is not None:
             self.graph.close()

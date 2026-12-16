@@ -14,6 +14,7 @@ program's), interrupted after `SECONDS`."""
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import threading
 from collections.abc import Iterator
@@ -28,6 +29,7 @@ from rrotord.history import initiator
 from rrotord.runner.record import Run
 
 FILE = "outcomes.duckdb"
+BATCH = 256
 SECONDS = 10.0  # one read's statement, then interrupted
 LIMIT, LIMIT_MAX = 100, 1000
 WHERE_MAX = 4096  # characters of a read's `where`
@@ -106,6 +108,8 @@ class Outcomes:
     def __init__(self, data: Path) -> None:
         self.path = data / FILE
         self._lock = threading.Lock()
+        self._queue = threading.Lock()
+        self._waiting: dict[str, tuple[Any, ...]] = {}  # rows not written yet, by run: the newest of each
 
     @contextlib.contextmanager
     def _open(self, write: bool) -> Iterator[duckdb.DuckDBPyConnection]:
@@ -125,12 +129,48 @@ class Outcomes:
 
     def kept(self, run: Run) -> None:
         """A run's row, as it ended or was graded since: written whole, the one before it replaced."""
+        self.keep(run)
+        self.flush()
+
+    def keep(self, run: Run) -> None:
+        """A run's row made now and held for the next `flush` (so the rows of runs that end together are written
+        with the database opened once, not once for each)."""
         if run.trial:
             return
-        with self._lock, self._open(write=True) as db:
-            db.execute(TABLE)
-            marks = ", ".join("?" * 21)
-            db.execute(f"insert or replace into outcomes ({COLUMNS}) values ({marks})", row(run))  # noqa: S608
+        with self._queue:
+            self._waiting[run.id] = row(run)
+
+    def flush(self) -> int:
+        """The rows held, written; how many. A read flushes first, so it sees every run that ended before it."""
+        with self._lock:
+            with self._queue:
+                rows = self._waiting.copy()
+            if not rows:
+                return 0
+            with self._open(write=True) as db:
+                db.execute(TABLE)
+                marks = ", ".join("?" * 21)
+                for batch in itertools.batched(rows.values(), BATCH, strict=False):
+                    values = ",".join([f"({marks})"] * len(batch))
+                    sql = f"insert or replace into outcomes ({COLUMNS}) values {values}"  # noqa: S608
+                    db.execute(sql, [value for item in batch for value in item])
+            with self._queue:
+                for key, item in rows.items():
+                    if self._waiting.get(key) is item:
+                        del self._waiting[key]
+            return len(rows)
+
+    def recover(self, runs: list[Run]) -> None:
+        """Repair the interval between durable run records and the derived table after an abrupt stop."""
+        pending = {r.id: r for r in runs if r.final and r.outcome is not None and not r.trial}
+        if pending and self.path.is_file():
+            with self._lock, self._open(write=True) as db:
+                db.execute(TABLE)
+                for (ident,) in db.execute("select run_id from outcomes").fetchall():
+                    pending.pop(ident, None)
+        for run in pending.values():
+            self.keep(run)
+        self.flush()
 
     def read(self, ask: dict[str, Any]) -> dict[str, Any]:
         """The rows `where` keeps (SQL of the table's columns, `?` its `params`), the newest ended first, `limit` at
@@ -148,11 +188,12 @@ class Outcomes:
                 f"1 to {LIMIT_MAX}.",
                 code="E_HISTORY",
             )
+        self.flush()
         if not self.path.is_file():
             return {"rows": [], "truncated": False}
         # the program's own condition: one SELECT, read-only, external access off (the checks below)
         sql = f"select * from outcomes where ({where or 'true'}) order by ended_at desc, run_id"  # noqa: S608
-        with self._open(write=False) as db:
+        with self._lock, self._open(write=False) as db:
             found = duck.statements(db, sql, write=False)
             if len(found) != 1:
                 raise BadRequest("where is one condition, not statements.", code="E_HISTORY")

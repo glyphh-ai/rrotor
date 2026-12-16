@@ -25,7 +25,7 @@ from pathlib import Path
 from types import FrameType, ModuleType
 from typing import Any
 
-from rrotor._worker import agent, command, login
+from rrotor._worker import agent, cells, command, login
 from rrotor._worker.channel import Channel
 from rrotor._worker.forward import Forwarder
 from rrotor._worker.landlock import Landlock, Rules
@@ -84,7 +84,17 @@ def context(start: dict[str, Any], sink: Callable[[str, dict[str, Any]], None], 
     secrets = start.pop("secrets", None) or {}  # {declared, values}: the values kept in ctx alone
 
     def asking(op: str) -> Callable[[dict[str, Any]], dict[str, Any]]:
-        return lambda ask: ctx._state.asked(op, ask, lambda: asked(op, ask, ASKS[op]))
+        def request(ask: dict[str, Any]) -> dict[str, Any]:
+            if op == "cli" and "call" in ask:
+                reply = asked(op, ask, ASKS[op])
+                if reply.get("status") == "apply":
+                    call = ask["call"]
+                    result = cells.apply(reply["body"], call["function"], call["inputs"])
+                    return asked(op, {"call": {"applied": result, "step": call["step"]}}, ASKS[op])
+                return reply
+            return ctx._state.asked(op, ask, lambda: asked(op, ask, ASKS[op]))
+
+        return request
 
     ctx = Ctx(
         inputs=dict(start.get("inputs") or {}),

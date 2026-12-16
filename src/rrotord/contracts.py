@@ -22,7 +22,7 @@ import jsonschema
 
 from rrotord import reason as reasons
 from rrotord.errors import RrotorError
-from rrotord.manifest import Conditions, Contract
+from rrotord.manifest import Conditions, Contract, simple_match
 
 SCALARS = (bool, int, float, str)
 
@@ -37,7 +37,7 @@ def broken(conditions: Conditions, facts: dict[str, Any]) -> dict[str, Any] | No
     """None when the facts fit the conditions; else what broke: `{rules, facts}`, or `{reason}` for conditions that
     do not read."""
     try:
-        verdict = reasons.check(conditions.vars, conditions.rules, facts)
+        verdict = reasons.prepared(conditions.vars, conditions.rules, facts)
     except RrotorError as err:
         return {"reason": err.message}
     if verdict["verdict"] != "contradiction":
@@ -62,7 +62,7 @@ def after(conditions: Conditions | None, inputs: dict[str, Any], outputs: Any) -
 
 def output_error(schema: dict[str, Any] | None, data: Any) -> str | None:
     """Why a done run's data is not what its function's `outputs` says, if it is not."""
-    if schema is None:
+    if schema is None or simple_match(schema, data):
         return None
     error = jsonschema.exceptions.best_match(jsonschema.Draft202012Validator(schema).iter_errors(data))
     if error is None:

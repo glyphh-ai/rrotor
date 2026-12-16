@@ -130,7 +130,7 @@ class Daemon:
             log.warning("bwrap cannot start: the container lacks", extra={"needs": self.layers.needs})
         self.cache, self.redis = caches(c)
         programs = Programs(c.data)
-        self.deployer = Deployer(programs, c.run_dir / "deploy")
+        self.deployer = Deployer(programs, c.run_dir / "deploy", research=c.research)
         self.parts = Parts(c.data, public_key(c.release_key) if c.release_key else None)
         audits.CLIENT_HEADER = c.client_header  # every caller's address, as the proxy in front saw it
         self.audit = Audit(
@@ -211,6 +211,8 @@ class Daemon:
             rules=Rules(graph),
             guard=guard,
             call_runs=c.call_runs,
+            research=c.research,
+            models=c.models,
             call_seconds=float(c.call_seconds),
             chain_tokens=c.chain_tokens,
             warm=c.warm,

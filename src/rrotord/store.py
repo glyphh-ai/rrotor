@@ -10,13 +10,14 @@ from typing import Any
 
 
 def write_json(path: Path, value: Any, private: bool = False) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.parent.is_dir():
+        path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         if private:
             os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w") as f:
-            json.dump(value, f, separators=(",", ":"))
+            f.write(json.dumps(value, separators=(",", ":")))  # as one text: the encoder written in C
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
@@ -33,7 +34,8 @@ def read_json(path: Path, default: Any = None) -> Any:
 
 
 def append_line(path: Path, value: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.parent.is_dir():
+        path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as f:
         f.write(json.dumps(value, separators=(",", ":"), default=str) + "\n")
 

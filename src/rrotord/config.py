@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import overload
 
+from rrotor_research.models import Models
 from rrotord.errors import RrotorError
 from rrotord.folders import roots_of
 from rrotord.keys import public_key
@@ -150,6 +151,8 @@ class Config:
     # RROTOR_CALL_RUNS, _SECONDS: the runs and seconds the children of one chain of calls share, and a lineage of
     # triggers: the one brake on a chain, which goes as deep as they let it (docs/concepts/runs.md, calls); no cap
     call_runs: int = 32
+    research: bool = False
+    models: Models | None = None
     call_seconds: int = 900
     # RROTOR_INFERENCE_DAILY_TOKENS, _PERSON_DAILY_TOKENS, _RUN_TOKENS: the inference tokens the keyed hosts may
     # answer a day, a day for one person, and in one run (rrotord/inference.py); none: no budget
@@ -512,6 +515,9 @@ def load(env: Mapping[str, str] | None = None) -> Config:
     if platform_origin is not None and not ORIGIN.match(platform_origin):
         raise RrotorError("RROTOR_PLATFORM_ORIGIN is the platform's origin, http(s)://host[:port].", code="E_CONFIG")
     data = Path(env.get("RROTOR_DATA", "/data"))
+    research = on_off(env, "RROTOR_RESEARCH")
+    if not research and ("RROTOR_MODEL" in env or "RROTOR_MODEL_HOSTS" in env):
+        raise RrotorError("RROTOR_MODEL and RROTOR_MODEL_HOSTS require RROTOR_RESEARCH=on.", code="E_CONFIG")
     return Config(
         platform_origin=platform_origin,
         folders=roots_of(env.get("RROTOR_FOLDERS", ""), data),
@@ -561,6 +567,10 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         redis=redis(env),
         redis_maxmemory=redis_maxmemory(env),
         call_runs=count(env, "RROTOR_CALL_RUNS", 32),
+        research=research,
+        models=Models.configured(on_off(env, "RROTOR_MODEL", "on"), env.get("RROTOR_MODEL_HOSTS", ""))
+        if research
+        else None,
         call_seconds=count(env, "RROTOR_CALL_SECONDS", 900),
         inference_daily=count(env, "RROTOR_INFERENCE_DAILY_TOKENS", None),
         inference_person_daily=count(env, "RROTOR_INFERENCE_PERSON_DAILY_TOKENS", None),

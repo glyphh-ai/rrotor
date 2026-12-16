@@ -21,6 +21,7 @@
 <p align="center">
   <a href="#run-it-in-five-minutes">Run it</a> ·
   <a href="#architecture">Architecture</a> ·
+  <a href="#chn-experiment-runtime">CHN experiments</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="docs/building/with-mcp.md">Build with MCP</a> ·
   <a href="docs/building/ada-sdk.md">The Ada SDK</a> ·
@@ -44,7 +45,29 @@ sandboxed programs with enforced contracts that call each other, keep state and 
 network's dynamics (a learned associative field, activation and settling, independent admission of new units,
 promotion of compositions) are research and are not in the runtime. [Research](docs/research/README.md) has the
 hypotheses, [what exists against the specification](docs/research/chn-reconciliation.md) and
-[the plan](docs/research/chn-engineering-plan.md). No experiment has reported a result yet.
+[the plan](docs/research/chn-engineering-plan.md).
+
+## CHN experiment runtime
+
+Phase 0 makes repeated cell applications practical. The daemon caches version metadata and compiled proofs,
+indexes completion triggers, and retires idle workers before assigning new calls. Deterministic functions can
+opt into [chain memoization](docs/reference/manifest.md#repeated-calls).
+
+On a dedicated experiment instance, `RROTOR_RESEARCH=on` permits explicitly admitted pure cells to run inside
+their caller's sandbox. The daemon still checks permissions, schemas, preconditions and postconditions.
+Research mode defaults to off. See the [runtime report](docs/research/phase0-runtime.md) for admission,
+benchmarks and the remaining experiment gates.
+
+With 200 programs installed, median ordinary application time on the development host fell from **394 ms to
+5.86 ms**. A separate Linux sandbox check matched **160 of 160** expected answers and refusals across eight seed
+operations. These measurements establish runtime speed and execution parity. The learning hypotheses require
+the matched experiments described in the [research plan](docs/research/chn-engineering-plan.md).
+
+[Phase 1](docs/research/phase1-isolation.md) adds a model switch inherited by child calls and loops,
+per-run inference counters, opt-in cell trajectories and offline network checkpoints. In the isolated
+Linux dry check, each arm ran the same 100 inputs from one snapshot. The local provider fixture
+reported 100 calls and 700 tokens with the model enabled. With it disabled, the records showed zero
+calls and zero tokens. This checks isolation and accounting before testing learning.
 
 ## Composable Hopfield Networks
 
@@ -486,7 +509,7 @@ were written before it was first run.
 uv run python evals/run.py --url http://127.0.0.1:7777 --token "$TOKEN"
 ```
 
-[`benchmarks/`](benchmarks/README.md) holds earlier measurements of Ada, the engine, against LLMs.
+[`benchmarks/`](benchmarks/README.md) includes the CHN runtime checks and earlier measurements of Ada against LLMs.
 
 ## Contributing
 
@@ -494,7 +517,7 @@ uv run python evals/run.py --url http://127.0.0.1:7777 --token "$TOKEN"
 uv sync
 uv run ruff check src tests examples programs && uv run ruff format --check src tests examples programs
 uv run python -m mypy
-uv run python -m pytest -q -p no:cacheprovider    # 100% line and branch coverage of rrotor and rrotord
+uv run python -m pytest -q -p no:cacheprovider    # 100% line and branch coverage across all three packages
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [development](docs/development/README.md). To report a vulnerability,

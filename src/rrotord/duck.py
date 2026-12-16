@@ -287,12 +287,17 @@ class Duck:
         asked.rows = [str(p) for p in sorted(folder.glob("r*.jsonl"))]
         asked.deleted = [str(p) for p in sorted(folder.glob("d*.jsonl"))]
         try:
-            with self._lock(program), self._open(program, True, folder) as db, self._held(run, db):
+            with self._lock(program), self._open(program, True, folder) as db:
+                self._going(run)
                 before = self.size(db, program)
+                # Finish the journal's one-time setup before exposing a cancellable publication. A cancel during
+                # setup is still observed by _held before the transaction can start.
+                with self._asked(run):
+                    publications.tables(db)
                 timer = threading.Timer(PUBLISH_SECONDS, db.interrupt)
                 timer.start()
                 try:
-                    with self._asked(run):
+                    with self._held(run, db), self._asked(run):
                         return publications.publish(db, asked, judge, lambda: self._ready(db, program, run, before))
                 finally:
                     timer.cancel()

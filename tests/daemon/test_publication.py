@@ -112,6 +112,21 @@ def rows_of(guard: Guard, sql: str, program: str = "crm") -> list[tuple[Any, ...
         return db.execute(sql).fetchall()
 
 
+async def test_cancel_during_journal_setup_stops_before_the_publication_transaction(guard, monkeypatch):
+    original = publications.tables
+
+    def cancel_before_setup(db):
+        assert guard.ducks.interrupt("run1") == 0
+        original(db)
+
+    monkeypatch.setattr(publications, "tables", cancel_before_setup)
+    with pytest.raises(RrotorError) as caught:
+        await publish(guard, ROWS)
+    assert caught.value.code == "E_CANCELLED"
+    assert rows_of(guard, "select count(*) from _rrotor_publications") == [(0,)]
+    assert not guard.ducks._live
+
+
 async def test_rows_are_checked_merged_by_their_key_and_the_failures_quarantined(guard):
     done = await publish(guard, ROWS, watermark={"crm": "2026-12-03T09:00:00Z"})
     assert (done["version"], done["verdict"], done["rows_in"], done["merged"], done["quarantined"]) == (

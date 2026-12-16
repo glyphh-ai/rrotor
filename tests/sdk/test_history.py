@@ -6,8 +6,17 @@ from __future__ import annotations
 from typing import Any
 
 from rrotor import GradeError, HistoryError, Result
+from rrotor.history import History
 from rrotor.testing import FakeHistory, Harness
 from tests.sdk.test_call import program
+
+
+def test_trajectory_page_request() -> None:
+    def ask(message: dict[str, Any]) -> dict[str, Any]:
+        assert message == {"history": {"op": "trajectories", "program": "cell", "after": 5, "limit": 2}}
+        return {"status": "done", "data": {"rows": [{"id": 6}, {"id": 7}]}}
+
+    assert History(ask).trajectories("cell", after=5, limit=2) == [{"id": 6}, {"id": 7}]
 
 
 def row(id_: str, program_: str, status: str = "done", by: str | None = None, at: str = "2026-12-01") -> dict[str, Any]:

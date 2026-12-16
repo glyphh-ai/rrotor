@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, Any
 from rrotord.audit import Audit, Who, acting
 from rrotord.errors import BadRequest, NotFound, RrotorError, Unavailable
 from rrotord.manifest import Function
-from rrotord.programs import Programs
+from rrotord.programs import Programs, Version
 from rrotord.runner.record import Run, new_id, now
 
 if TYPE_CHECKING:
@@ -116,6 +116,7 @@ class Triggers:
         self.db.execute("pragma synchronous = full")
         self.db.executescript(SCHEMA)
         self.tasks: set[asyncio.Task[None]] = set()
+        self._index: tuple[dict[str, Version], dict[tuple[str, str], list[tuple[str, str, Function]]]] | None = None
         runner.triggers = self
 
     def _audit(self, kind: str, row: sqlite3.Row, **detail: Any) -> None:
@@ -126,14 +127,18 @@ class Triggers:
     # what runs on what
 
     def targets(self, kind: str, subject: str) -> Iterator[tuple[str, str, Function]]:
-        """Each function of each program's active version whose `on` names this event."""
-        for name in self.programs.names():
-            active = self.programs.active(name)
-            if active is None:
-                continue
-            for function, fn in active.manifest.functions.items():
-                if any(t.kind == kind and t.subject == subject for t in fn.on):
-                    yield name, function, fn
+        """Each function of each program's active version whose `on` names this event: read from an index of every
+        event a function is on, built once for the programs as they stand (`Programs.actives`) and again only when a
+        program comes, goes or changes its active version; never a walk of every program at a run's end."""
+        actives = self.programs.actives()
+        if self._index is None or self._index[0] is not actives:
+            index: dict[tuple[str, str], list[tuple[str, str, Function]]] = {}
+            for name, active in actives.items():
+                for function, fn in active.manifest.functions.items():
+                    for on in dict.fromkeys((t.kind, t.subject) for t in fn.on):
+                        index.setdefault(on, []).append((name, function, fn))
+            self._index = (actives, index)
+        yield from self._index[1].get((kind, subject), ())
 
     # events in
 

@@ -62,8 +62,15 @@ def host_allowed(host: str, hosts: frozenset[str]) -> bool:
 class Http:
     def __init__(self, hosts: frozenset[str], proxy: str | None, opener: Opener | None = None) -> None:
         self.hosts = frozenset(h.lower() for h in hosts)
-        handlers: list[urllib.request.BaseHandler] = [urllib.request.ProxyHandler({"https": proxy} if proxy else {})]
-        self._opener: Opener = opener if opener is not None else cast(Opener, urllib.request.build_opener(*handlers))
+        self._proxy, self._client = proxy, opener
+
+    @property
+    def _opener(self) -> Opener:
+        """Creating the TLS context can load an entire trust store. Most runs never make an HTTP request."""
+        if self._client is None:
+            handler = urllib.request.ProxyHandler({"https": self._proxy} if self._proxy else {})
+            self._client = cast(Opener, urllib.request.build_opener(handler))
+        return self._client
 
     def request(
         self,

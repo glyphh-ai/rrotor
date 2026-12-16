@@ -129,14 +129,18 @@ class LiveWorker(Worker):
         op, lane = message.get("op"), self.lanes.get(run)
         if lane is None:  # a run let go meanwhile: what it asks is refused, what it says is dropped
             if op in ERRORS:
-                self.tasks.append(asyncio.create_task(self._refused(run, message)))
+                refusal = asyncio.create_task(self._refused(run, message))
+                self.tasks.append(refusal)
+                refusal.add_done_callback(self.tasks.remove)
             return
         if op in ("checkpoint", "log", "emit", "publish"):
             lane.note(message)
         elif op == "output":
             lane.note({"stream": message.get("stream"), "line": message.get("line")})
         elif op in ERRORS:
-            self.tasks.append(asyncio.create_task(self._served_for(lane, message)))
+            task = asyncio.create_task(self._served_for(lane, message))
+            self.tasks.append(task)
+            task.add_done_callback(self.tasks.remove)
         else:
             lane.inbox.put_nowait(message)
 
@@ -224,11 +228,13 @@ class Pool:
                 if live.lanes:
                     continue
                 if not live.ready or now - live.used >= self.idle or now - live.started >= self.life:
+                    live.retiring = True
                     lives.remove(live)
                     out.append(live)
             if not lives:
                 del self.live[key]
-                self.starting.pop(key, None)
+                if key in self.starting and not self.starting[key].locked():
+                    del self.starting[key]
         return out
 
     def drop(self, program: str) -> list[Live]:
