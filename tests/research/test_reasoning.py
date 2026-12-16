@@ -61,6 +61,7 @@ async def play(
     propagate: Propagate | None = None,
     backtrack: bool = True,
     carry: Carry | None = None,
+    retrieval_cue: bool = True,
 ) -> Episode:
     async def apply(cell: Cell, state: State) -> State:
         x = state["x"]
@@ -87,7 +88,23 @@ async def play(
         propagate=propagate,
         backtrack=backtrack,
         carry=carry,
+        retrieval_cue=retrieval_cue,
     )
+
+
+async def test_removing_retrieval_cue_preserves_shortlist_and_other_support():
+    async def wave(state, names, remaining):
+        assert names == ("dead", "up")
+        return Propagation(((0, 100),), 2)
+
+    base = await play("dead", "up", goal=1, propagate=wave, calls=1)
+    no_cue = await play("dead", "up", goal=1, propagate=wave, calls=1, retrieval_cue=False)
+    first = base.steps[0].decision
+    second = no_cue.steps[0].decision
+    assert first.candidates == second.candidates
+    assert first.bias == second.bias == second.field.cue == (-100, 100)
+    assert first.field.cue == (900, -900)
+    assert base.steps[0].selected == "dead" and no_cue.path == ("up",)
 
 
 async def test_carry_uses_final_signs_and_restores_parent_on_backtrack():

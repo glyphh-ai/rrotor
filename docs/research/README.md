@@ -8,9 +8,9 @@ foundation model's weights, while still using those weights.
 
 The research specification is the white paper *Recursive Reasoning on Top of Reasoning: Composable Hopfield Networks
 and recursive cognitive amplification* (Christopher Timmerman, version 0.3, December 2026). It is a position and
-protocol paper. It reports no results and makes no claim of general intelligence. What it specifies is not what is
-built: [the reconciliation](chn-reconciliation.md) says what the runtime does today, and
-[the engineering plan](chn-engineering-plan.md) says what would be added, in what order.
+protocol paper. It reports no results and makes no claim of general intelligence.
+The [original review](chn-reconciliation.md) compares the specification with commit `58f7c86`.
+The [engineering plan](chn-engineering-plan.md) links each phase to its implementation and measurements.
 
 ## The architecture in brief
 
@@ -37,18 +37,18 @@ Mₜ₊₁ = Mₜ
 
 Agents, applications, automation and decision systems can be built on this machinery. They are not its purpose.
 
-## Published runtime
+## Runtime and research package
 
-The table covers published 1.8.0. The experiment branches have separate reports on
-[Phase 0 performance](phase0-runtime.md) and [Phase 1 research isolation](phase1-isolation.md).
+Research mode defaults to off. The [experiment results](../../README.md#chn-experiment-runtime)
+summarize what the opt-in harness on `main` has demonstrated so far.
 
-| Element | In rrotor 1.8.0 |
+| Element | Implementation on `main` |
 |---|---|
-| Cells | Built: programs and functions, contracts enforced, calls, loops, sandbox, versions. |
-| Field | Not built. No weights, activation or settling in the runtime. Ada decides from precedents and is not the field. |
-| Persistent knowledge | Built: the graph, DuckDB, Ada's precedents, outcomes and grades. |
-| Model interface | Built as `ctx.agent` and `ctx.cli`, metered. No single switch removes it yet. |
-| Recursive learning and verification | Partly: a program can propose a program, and a person approves it. No independent admission, promotion, pruning or weight learning. |
+| Cells | The runtime enforces contracts, calls, loops, sandboxing and versioning. [Phase 0](phase0-runtime.md) measures repeated calls. |
+| Field | Research runs use [symmetric weights and checked energy descent](phase2-field.md). [Goal propagation](bidirectional.md) and [activation memory](activation-memory.md) are optional. |
+| Persistent knowledge | The graph, DuckDB, Ada's precedents, outcomes and grades are available. Research runs can restore a frozen network. |
+| Model interface | The runtime meters `ctx.agent` and `ctx.cli`. [Phase 1](phase1-isolation.md) adds an inherited model switch for research runs. |
+| Recursive learning and verification | [Recursive credit](pathways.md) uses verified outcomes. A person still approves new programs. Independent promotion remains open. |
 
 ## Hypotheses
 
@@ -85,7 +85,7 @@ checkpoint.
 | Experiment | Tests | State |
 |---|---|---|
 | 1. Field ablation | A learned field against equal and shuffled weights, model-free | Running on 1.8.0. No result yet. Not evidence for H3. |
-| 2. Matched retrieval and inference independence | H1, H2 | [Phase 2 dry check](phase2-field.md) on synthetic tasks only. The held-out comparison still requires a frozen protocol. |
+| 2. Matched retrieval and inference independence | H1, H2 | Synthetic pilots include [longer paths](long-paths.md) and [remaining-goal scoring](remaining-goal.md). The held-out comparison still requires a frozen protocol. |
 | 3. Model and network at matched snapshots | H3: `Iₜ`, `D` | Not started. Needs phases 0 to 4. |
 | Acquisition comparison | Reciprocal learning | Not started. Needs phases 0 to 5. |
 

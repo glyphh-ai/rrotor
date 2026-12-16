@@ -126,6 +126,7 @@ async def reason(
     activate: Activate | None = None,
     propagate: Propagate | None = None,
     carry: Carry | None = None,
+    retrieval_cue: bool = True,
 ) -> Episode:
     """With backtracking off, keep only the first choice at each decision. Every attempt costs one call."""
     cells = {cell.name: cell for cell in catalog.cells}
@@ -158,13 +159,18 @@ async def reason(
             sources = dict(carry.sources)
             prior = tuple(history.get(sources.get(name, name)) for name in names)
             bias = tuple(b + (a.trace if a else 0) for b, a in zip(bias, prior, strict=True))
-        cue = tuple(len(names) * c.score - total + b for c, b in zip(candidates, bias, strict=True))
+        # Ablating the lexical input leaves eligibility, candidates and sweep order unchanged.
+        cue = (
+            tuple(len(names) * c.score - total + b for c, b in zip(candidates, bias, strict=True))
+            if retrieval_cue
+            else bias
+        )
         start = None
         if carry and carry.warm and prior:
             start = tuple(a.sign if a else (1 if h >= 0 else -1) for a, h in zip(prior, cue, strict=True))
         field = settle(weights or Weights({}), names, cue, sweeps=budget.sweeps, start=start)
         decision = Decision(state, path, descriptor, candidates, field, bias, signal, activity)
-        semantic = weights is None and activate is None and propagate is None and carry is None
+        semantic = retrieval_cue and weights is None and activate is None and propagate is None and carry is None
         order = names if semantic else field.order
         frontier.extend((decision, choice) for choice in reversed(order if backtrack else order[:1]))
 

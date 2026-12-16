@@ -40,12 +40,11 @@ Composable Hopfield Network (CHN) gains capability over time, because what reaso
 made available to the next reasoning. The model is not retrained. The network changes. The aim is not to remove the
 model; it is to stop the model being the fixed upper bound of the combined system.
 
-**What is built and what is research.** rrotor today is a complete runtime for the network's units: versioned,
-sandboxed programs with enforced contracts that call each other, keep state and are held to rules by proof. The
-network's dynamics (a learned associative field, activation and settling, independent admission of new units,
-promotion of compositions) are research and are not in the runtime. [Research](docs/research/README.md) has the
-hypotheses, [what exists against the specification](docs/research/chn-reconciliation.md) and
-[the plan](docs/research/chn-engineering-plan.md).
+**What runs today.** The runtime executes versioned, sandboxed programs with enforced contracts.
+Programs can call one another and keep state. The opt-in [research package](src/rrotor_research)
+adds a learned associative field, activation and settling. Independent admission and promotion
+of new compositions remain open work. See the [hypotheses](docs/research/README.md),
+[original architecture review](docs/research/chn-reconciliation.md) and [engineering plan](docs/research/chn-engineering-plan.md).
 
 ## CHN experiment runtime
 
@@ -69,31 +68,41 @@ Linux dry check, each arm ran the same 100 inputs from one snapshot. The local p
 reported 100 calls and 700 tokens with the model enabled. With it disabled, the records showed zero
 calls and zero tokens. This checks isolation and accounting before testing learning.
 
-The [Phase 2 dry check](docs/research/phase2-field.md) exercised the retriever and field on 20 synthetic
-tasks with model access off. Under bounded search, learned and semantic ranking solved the same five tasks.
-Shuffled weights solved seven. The held-out test of a learned advantage remains open.
+### Phase 2 results
 
-The [recursive credit check](docs/research/pathways.md) added pathway support to the same field before
-settling. It changed the first operation on five of those tasks. Bounded success fell from five to four,
-and strict descent fell from four to three. Both policies lost the same task and gained none.
+The field chooses among up to six eligible operations at a time. The first-choice controller follows
+the top choice at every step. Bounded search can retry alternatives within 18 attempts. A solve
+requires an exact match on four visible lists and three hidden replay lists. Model access is off.
 
-In the [bidirectional activation pilot](docs/research/bidirectional.md), the field combined each
-candidate's predicted effects with support propagated backward from the visible goal. It solved
-8 of the same 20 tasks under bounded search, 7 without backtracking. Direct one-step overlap
-solved 7 at much lower graph cost and beat the full wave under strict descent, 5 to 4.
-With fresh examples for the same 20 sequences, both methods solved 8 under bounded search.
-The full wave solved all 8 without retries, compared with 5 for direct overlap.
+| Comparison | Tasks | Without retries | With retries allowed |
+|---|---:|---:|---:|
+| [Semantic retrieval](docs/research/phase2-field.md) | 20 short | 2 | 5 |
+| [Learned field](docs/research/phase2-field.md) | Same 20 | 4 | 5 |
+| [Shuffled weights](docs/research/phase2-field.md) | Same 20 | 2 | 7 |
+| [Recursive credit](docs/research/pathways.md) | Same 20 | 2 | 4 |
+| [One-step overlap](docs/research/bidirectional.md) | Same 20 | 6 | 7 |
+| [Bidirectional activation](docs/research/bidirectional.md) | Same 20 | 7 | 8 |
+| [Bidirectional activation with fresh examples](docs/research/bidirectional.md#sensitivity-to-the-examples) | Same 20 sequences | 8 | 8 |
+| [Bidirectional activation on longer paths](docs/research/long-paths.md) | 48 long | 1 | 4 |
+| [Bidirectional baseline](docs/research/activation-memory.md) | Original 96 long | 3 | 6 |
+| [Persistent activation](docs/research/activation-memory.md) | Same 96 | 2 | 6 |
+| [Progress on unmet features](docs/research/remaining-goal.md) | Same 96 | 2 | 6 |
+| [Progress without the direct retrieval score](docs/research/remaining-goal.md) | Same 96 | 7 | 8 |
+| [Bidirectional baseline](docs/research/remaining-goal.md#new-sequences) | New 96 long | 3 | 9 |
+| [Progress on unmet features](docs/research/remaining-goal.md#new-sequences) | Same new 96 | 2 | 5 |
+| [Progress without the direct retrieval score](docs/research/remaining-goal.md#new-sequences) | Same new 96 | 1 | 2 |
 
-The [longer composition test](docs/research/long-paths.md) used 48 unseen tasks requiring at
-least four or five operations. The full wave solved **1 of 48 on first choices and 4 of 48
-with backtracking**. A separate check found a viable path through the top six candidates on
-39 tasks. The field's first choice kept a solution open on 16, its first two choices on 7
-and its first three on 1. The short-task result did not carry over to reliable longer paths.
+**The early gain did not repeat.** On the new sequences, scoring progress without the direct
+retrieval score cut unchanged-state stops from 49 to 21 without retries. Yet it solved only
+2 of 96 with retries allowed, against 9 for the baseline. On 61 of the 76 tasks with a reachable
+answer, its first or second choice ruled out every remaining solution within the budget.
+The research controller keeps the original scoring by default.
 
-The [activation memory test](docs/research/activation-memory.md) repeated those 48 tasks and
-added 48 new sequences. Carrying settled activity forward solved 2 of 96 without retries,
-compared with 3 for the original field. With backtracking both solved the same 6 tasks.
-The research controller still starts each decision from the current cue by default.
+The short sequences used two or three operations. Their no-retry counts come from successful
+bounded runs that never backtracked. The long tasks required four or five operations and ran
+the two policies separately. The original 96 include the first 48. The new 96 use distinct
+reference sequences from the same synthetic task family and the same training snapshot.
+The [held-out hypotheses](docs/research/README.md#hypotheses) remain open.
 
 ## Composable Hopfield Networks
 
@@ -201,7 +210,7 @@ or write what, which columns, and when, decided by proof, enforced by rrotor and
 
 There are no licence keys and no server it must call. With nothing else configured, a rrotor calls nobody.
 
-It is a research project: it is before 1.0, and a minor version may change or remove behaviour.
+The [release notes](docs/releases/README.md) list upgrades and any migration steps.
 
 ## Architecture
 

@@ -12,6 +12,36 @@ from tests.fakes import install
 env = test_calls.env
 
 
+async def test_remaining_goal_scores_change_and_ignores_satisfied_features(env):
+    src = Path(__file__).resolve().parents[2] / "programs/research/propagate"
+    install(env.programs, json.loads((src / "glyphh.json").read_text()), (src / "program.py").read_text())
+    env.runner.models = Models()
+    # From x, an attempted finish succeeds half the time. Going to y makes it certain.
+    graph = {
+        "x": {"stay": {"x": 1}, "advance": {"y": 1}, "finish": {"g": 1, "lost": 1}},
+        "y": {"finish": {"g": 1}},
+        "met": {"stay": {"met": 1}},
+    }
+    for scoring, support in (
+        ("overlap", [[500, 0], [600, 400]]),
+        ("unmet", [[0, 0], [200, 400]]),
+        ("progress", [[0, 0], [0, 200]]),
+    ):
+        inputs = {
+            "graph": graph,
+            "pairs": [["met", "met"], ["x", "g"]],
+            "names": ["stay", "advance"],
+            "depth": 2,
+            "scoring": scoring,
+        }
+        run = await env.runner.call(program="propagate", function="start", inputs=inputs, model="off")
+        assert run.status == "done", run.result
+        assert run.result["data"]["support"] == support
+    inputs["pairs"] = [["met", "met"]]
+    run = await env.runner.call(program="propagate", function="start", inputs=inputs, model="off")
+    assert run.result["data"] == {"support": [[0, 0], [0, 0]], "edge_visits": 0}
+
+
 async def test_goal_wave_crosses_only_observed_edges(env):
     src = Path(__file__).resolve().parents[2] / "programs/research/propagate"
     install(env.programs, json.loads((src / "glyphh.json").read_text()), (src / "program.py").read_text())

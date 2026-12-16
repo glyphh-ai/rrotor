@@ -39,6 +39,12 @@ EVAL = Budget(calls=18, depth=3, sweeps=12)
 LONG_EVAL = Budget(calls=18, depth=5, sweeps=12)
 LONG_SEEDS = (2101, 2102, 2103)
 REPLICATION_SEEDS = (2104, 2105, 2106)
+LONG_BATCHES = {
+    "pilot": LONG_SEEDS,
+    "replica": REPLICATION_SEEDS,
+    "check-a": (2107, 2108, 2109),
+    "check-b": (2110, 2111, 2112),
+}
 PER_DEPTH = 8
 FRESH_SEED = 1204
 LONG_ARMS = ("semantic", "pathway", "one_step", "bidirectional", "mispaired", "wave_only")
@@ -217,14 +223,18 @@ def fresh_rows(original: list[Task]) -> list[Task]:
     return batch
 
 
-def long_tasks(*, replicate: bool = False) -> list[Task]:
-    used = {t.reference for t in long_tasks()} if replicate else set()
-    batch = []
-    for seed in REPLICATION_SEEDS if replicate else LONG_SEEDS:
-        rng = random.Random(seed)  # noqa: S311 (synthetic fixture)
-        for depth in (4, 5):
-            batch.extend(generate(rng, depth, PER_DEPTH, used, require_minimum=True))
-    return batch
+def long_tasks(*, batch_name: str = "pilot") -> list[Task]:
+    # Replay earlier sampling in order so every batch excludes all preceding reference sequences.
+    used: set[tuple[str, ...]] = set()
+    for name, seeds in LONG_BATCHES.items():
+        batch = []
+        for seed in seeds:
+            rng = random.Random(seed)  # noqa: S311 (synthetic fixture)
+            for depth in (4, 5):
+                batch.extend(generate(rng, depth, PER_DEPTH, used, require_minimum=True))
+        if name == batch_name:
+            return batch
+    raise ValueError("Unknown task batch")
 
 
 def features(rows: list[list[int]]) -> list[str]:
@@ -271,6 +281,23 @@ def permutation() -> dict[str, str]:
     shuffled = names.copy()
     random.Random(SEED).shuffle(shuffled)  # noqa: S311 (reproducible control)
     return dict(zip(names, shuffled, strict=True))
+
+
+@dataclass(frozen=True)
+class GoalRule:
+    scoring: str = "overlap"
+    rotate: bool = False
+    retrieval_cue: bool = True
+
+
+GOAL_ARMS = {
+    "bidirectional": GoalRule(),
+    "unmet": GoalRule("unmet"),
+    "progress": GoalRule("progress"),
+    "rotated_progress": GoalRule("progress", rotate=True),
+    "overlap_no_cue": GoalRule(retrieval_cue=False),
+    "progress_no_cue": GoalRule("progress", retrieval_cue=False),
+}
 
 
 def carry_variants() -> dict[str, Carry]:
@@ -357,14 +384,14 @@ class Network:
 
         return activate
 
-    def propagation(self, graph: Graph, goal: State, arm: str) -> Propagate:
+    def propagation(self, graph: Graph, goal: State, arm: str, rule: GoalRule) -> Propagate:
         rows = goal["rows"]
-        target = features(rows[1:] + rows[:1] if arm == "mispaired" else rows)
+        target = features(rows[1:] + rows[:1] if arm == "mispaired" or rule.rotate else rows)
 
         async def propagate(current: State, names: tuple[str, ...], remaining: int) -> Propagation:
             pairs = [[x, y] for x, y in zip(features(current["rows"]), target, strict=True)]
             depth = 1 if arm == "one_step" else remaining
-            payload = {"graph": graph, "pairs": pairs, "names": list(names), "depth": depth}
+            payload = {"graph": graph, "pairs": pairs, "names": list(names), "depth": depth, "scoring": rule.scoring}
             answer = await self.neuron("propagate", payload)
             signal = Propagation(tuple(map(tuple, answer["support"])), answer["edge_visits"])
             if len(signal.support) != depth:
@@ -436,14 +463,17 @@ async def check(
     fresh: bool = False,
     activation_memory: bool = False,
     replicate: bool = False,
+    remaining_goal: str | None = None,
 ) -> None:
     training, evaluation = tasks()
     activation_memory = activation_memory or replicate
-    seeds = REPLICATION_SEEDS if replicate else LONG_SEEDS
-    long_paths = long_paths or activation_memory
+    goals = GOAL_ARMS if remaining_goal else {}
+    batch_name = remaining_goal or ("replica" if replicate else "pilot")
+    seeds = LONG_BATCHES[batch_name]
+    long_paths = long_paths or activation_memory or bool(goals)
     variants = carry_variants() if activation_memory else {}
     if long_paths:
-        evaluation = long_tasks(replicate=replicate)
+        evaluation = long_tasks(batch_name=batch_name)
     elif fresh:
         evaluation = fresh_rows(evaluation)
     bidirectional = bidirectional or long_paths or fresh
@@ -528,7 +558,9 @@ async def check(
             else:
                 controls[arm] = frozen
                 memories[arm] = memories["pathway"]
-    if activation_memory:
+    if goals:
+        controls = dict.fromkeys(goals, frozen)
+    elif activation_memory:
         controls = dict.fromkeys(("bidirectional", *variants), frozen)
     elif long_paths:
         controls = {arm: controls[arm] for arm in LONG_ARMS}
@@ -546,6 +578,7 @@ async def check(
         eval_budget=asdict(budget),
         evaluation_seeds=seeds if long_paths else (FRESH_SEED if fresh else SEED,),
         carry={name: asdict(config) for name, config in variants.items()},
+        goal_rules={name: asdict(rule) for name, rule in goals.items()},
     )
     net = await network(target, digest, neurons)
     solved: Counter[str] = Counter()
@@ -567,7 +600,8 @@ async def check(
                 learned_episode = None
                 opening = None
                 for arm, weights in controls.items():
-                    selector = "bidirectional" if arm in variants else arm
+                    selector = "bidirectional" if arm in variants or arm in goals else arm
+                    rule = goals.get(arm, GoalRule())
                     first = len(net.runs)
                     start = len(net.neuron_runs)
                     first_wave = len(net.edge_visits)
@@ -584,7 +618,8 @@ async def check(
                         activate=net.activation(task.describe(task.initial), memories[selector])
                         if selector in memories
                         else None,
-                        propagate=net.propagation(graph, task.goal, selector) if selector in WAVES else None,
+                        propagate=net.propagation(graph, task.goal, selector, rule) if selector in WAVES else None,
+                        retrieval_cue=rule.retrieval_cue,
                         carry=variants.get(arm),
                     )
                     if activation_memory:
@@ -676,6 +711,9 @@ if __name__ == "__main__":
         "--replicate-memory", action="store_true", help="Test identical memory settings on disjoint long sequences"
     )
     cases.add_argument("--activation-memory", action="store_true", help="Compare branch-local activity on long paths")
+    cases.add_argument(
+        "--remaining-goal", choices=tuple(LONG_BATCHES), help="Score progress on unresolved goal features"
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="rr-") as folder:
         asyncio.run(
@@ -687,5 +725,6 @@ if __name__ == "__main__":
                 fresh=args.fresh_rows,
                 activation_memory=args.activation_memory,
                 replicate=args.replicate_memory,
+                remaining_goal=args.remaining_goal,
             )
         )

@@ -1,25 +1,29 @@
-"""Offline checks for --long-paths or --activation-memory. Only this diagnostic may inspect hidden labels."""
+"""Offline checks for long-path runs. Only this diagnostic may inspect hidden labels."""
 
 from __future__ import annotations
 
 import argparse
 import json
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import asdict
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from field_check import (
+    GOAL_ARMS,
     LONG_ARMS,
+    LONG_BATCHES,
     LONG_EVAL,
-    LONG_SEEDS,
     OPS,
     PER_DEPTH,
-    REPLICATION_SEEDS,
+    GoalRule,
+    Graph,
     K,
     Task,
     carry_variants,
+    features,
     long_tasks,
 )
 from seed_check import expected
@@ -75,6 +79,62 @@ def solutions(task: Task) -> set[tuple[str, ...]]:
     return paths
 
 
+def goal_verifier(graph: Graph) -> Callable[[Task, State, GoalRule], None]:
+    """Check the worker's bottom-up scores using a top-down calculation from the frozen counts."""
+
+    @lru_cache(maxsize=65536)
+    def value(source: str, target: str, depth: int) -> int:
+        if not depth:
+            return 1000 * int(source == target)
+        best = max((effect(source, op, target, depth) for op in graph.get(source, {})), default=0)
+        return 4 * best // 5
+
+    @lru_cache(maxsize=262144)
+    def effect(source: str, op: str, target: str, depth: int) -> int:
+        counts = graph.get(source, {}).get(op, {})
+        return sum(n * value(dest, target, depth - 1) for dest, n in counts.items()) // max(1, sum(counts.values()))
+
+    def verify(task: Task, decision: State, rule: GoalRule) -> None:
+        goals = task.goal["rows"]
+        if rule.rotate:
+            goals = goals[1:] + goals[:1]
+        pairs = list(zip(features(decision["state"]["rows"]), features(goals), strict=True))
+        options = decision["candidates"]
+        support = decision["propagation"]["support"]
+        if len(support) != LONG_EVAL.depth - len(decision["path"]):
+            raise ValueError("Unexpected propagation depth")
+        for depth, recorded in enumerate(support, 1):
+            expected_scores = []
+            for candidate in options:
+                total = 0
+                for current, target in pairs:
+                    if rule.scoring != "overlap" and current == target:
+                        continue
+                    score = effect(current, candidate["name"], target, depth)
+                    if rule.scoring == "progress":
+                        score -= value(current, target, depth - 1)
+                    total += max(0, score)
+                expected_scores.append(total // len(pairs))
+            if expected_scores != recorded:
+                raise ValueError("Goal support disagrees with frozen transitions")
+        lexical = [c["score"] if rule.retrieval_cue else 0 for c in options]
+        cue = [b + len(lexical) * s - sum(lexical) for b, s in zip(decision["bias"], lexical, strict=True)]
+        if decision["field"]["cue"] != cue:
+            raise ValueError("Unexpected retrieval contribution")
+
+    return verify
+
+
+def first_loss(paths: set[tuple[str, ...]], steps: list[State]) -> int | None:
+    """One-based step that first rules out every solution, if any were reachable."""
+    if paths:
+        for n, step in enumerate(steps, 1):
+            paths = {path for path in paths if len(path) >= n and path[n - 1] == step["selected"]}
+            if not paths:
+                return n
+    return None
+
+
 def analyze(path: Path) -> dict[str, Any]:
     records: dict[tuple[int, str, str], State] = {}
     snapshot: State | None = None
@@ -101,10 +161,17 @@ def analyze(path: Path) -> dict[str, Any]:
     ):
         raise ValueError("Expected a complete offline long-path run")
     seeds = tuple(snapshot["evaluation_seeds"])
-    if seeds not in (LONG_SEEDS, REPLICATION_SEEDS):
+    batch_name = next((name for name, values in LONG_BATCHES.items() if values == seeds), None)
+    if batch_name is None:
         raise ValueError("Unknown evaluation seeds")
-    tasks = long_tasks(replicate=seeds == REPLICATION_SEEDS)
-    arms = ("bidirectional", *carry_variants()) if snapshot.get("carry") else LONG_ARMS
+    tasks = long_tasks(batch_name=batch_name)
+    arms: tuple[str, ...] = ("bidirectional", *carry_variants()) if snapshot.get("carry") else LONG_ARMS
+    verify_goal = None
+    if snapshot.get("goal_rules"):
+        if snapshot["goal_rules"] != {name: asdict(rule) for name, rule in GOAL_ARMS.items()}:
+            raise ValueError("Unexpected goal rules")
+        arms = tuple(GOAL_ARMS)
+        verify_goal = goal_verifier(snapshot["graph"])
     if summary["tasks"] != len(tasks) or len(records) != len(tasks) * len(arms) * 2:
         raise ValueError("Incomplete evaluation")
     stats: dict[str, Counter[str]] = {}
@@ -116,6 +183,7 @@ def analyze(path: Path) -> dict[str, Any]:
         depth = len(task.reference)
         possible[str(depth)] += bool(paths)
         winners: list[str] = []
+        pathways: dict[tuple[str, ...], tuple[int, ...]] = {}
         for arm in arms:
             for policy in ("first_choice", "bounded"):
                 record = records[i, policy, arm]
@@ -139,6 +207,15 @@ def analyze(path: Path) -> dict[str, Any]:
                     choices = candidates(task.describe(current), current["n_min"] > 0)
                     if d["candidates"] != [asdict(c) for c in choices] or not d["field"]["fixed"]:
                         raise ValueError("Candidate mismatch or unsettled field")
+                    if verify_goal:
+                        verify_goal(task, d, GOAL_ARMS[arm])
+                        # At a common prefix, removing the centered wave must leave identical pathway credit.
+                        scores = tuple(map(max, zip(*d["propagation"]["support"], strict=True)))
+                        credit = tuple(
+                            b - len(scores) * s + sum(scores) for b, s in zip(d["bias"], scores, strict=True)
+                        )
+                        if d["activity"] or pathways.setdefault(tuple(d["path"]), credit) != credit:
+                            raise ValueError("Pathway credit or activation history differs between variants")
                     if policy == "first_choice" and (len(d["path"]) != j or step["selected"] != d["field"]["order"][0]):
                         raise ValueError("Controller deviated from the field")
                 if policy == "bounded":
@@ -150,6 +227,10 @@ def analyze(path: Path) -> dict[str, Any]:
                     winners.append(name)
                 count = stats.setdefault(name, Counter())
                 count["solved"] += passed
+                if verify_goal:
+                    baseline = records[i, policy, "bidirectional"]["exact"]
+                    count["gained"] += passed and not baseline
+                    count["lost"] += baseline and not passed
                 count[f"depth_{depth}"] += passed
                 count[f"seed_{seed}"] += passed
                 count["attempts"] += len(steps)
@@ -157,6 +238,17 @@ def analyze(path: Path) -> dict[str, Any]:
                 count["edge_visits"] += sum(record["edge_visits"])
                 if policy == "first_choice":
                     sequence = tuple(step["selected"] for step in steps)
+                    if snapshot.get("goal_rules"):
+                        first = records[i, policy, "bidirectional"]["episode"]["steps"]
+                        count["changed_first"] += first[0]["selected"] != sequence[0]
+                        count["unchanged_state"] += any(step["answer"] == step["decision"]["state"] for step in steps)
+                        loss = first_loss(paths, steps)
+                        if loss is not None:
+                            failed = steps[loss - 1]
+                            count[f"lost_at_{loss}"] += 1
+                            count["lost_on_unchanged_state"] += failed["answer"] == failed["decision"]["state"]
+                        count["repeated_state"] += episode["terminal"] == "repeated_state"
+                        count["reused_operation"] += len(sequence) != len(set(sequence))
                     if snapshot.get("carry"):
                         first = records[i, policy, "bidirectional"]["episode"]["steps"]
                         if first[0] != steps[0]:

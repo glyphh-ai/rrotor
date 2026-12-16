@@ -13,11 +13,15 @@ def overlap(outcomes, wave):
 def start(ctx, inputs):
     graph, names = inputs["graph"], inputs["names"]
     pairs, depth = inputs["pairs"], inputs["depth"]
+    scoring = inputs.get("scoring", "overlap")
     support = [[0] * len(names) for _ in range(depth)]
     visits = 0
     # Reuse each goal's backward wave across all examples that share that feature value.
     waves = {}
     for source, goal in pairs:
+        # Keep the original denominator so satisfying one feature never amplifies the rest.
+        if scoring != "overlap" and source == goal:
+            continue
         if goal not in waves:
             levels = [{goal: 1000}]
             for _ in range(depth - 1):
@@ -36,7 +40,11 @@ def start(ctx, inputs):
             forward = graph.get(source, {}).get(name, {})
             for horizon, wave in enumerate(waves[goal]):
                 visits += len(forward)
-                support[horizon][i] += overlap(forward, wave)
+                value = overlap(forward, wave)
+                if scoring == "progress":
+                    # Compare taking this step with leaving the feature as it is, at equal horizon.
+                    value = max(0, value - wave.get(source, 0))
+                support[horizon][i] += value
     return Result.done(
         {
             "support": [[value // len(pairs) for value in row] for row in support],
