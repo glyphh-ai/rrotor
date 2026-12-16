@@ -31,6 +31,7 @@
 | `databases` | `sqlite`: a SQLite database, `/data/db.sqlite3` in its data folder (mounted, as `data` would), opened as `ctx.db`; it keeps data, so every call runs on a cluster's head. `postgres`, `mongodb`, `neo4j` are parts, not built yet ([parts](../concepts/parts.md)) |
 | `limits` | `seconds` (1 to 3600, default 300) and `memory_mb` (64 to 8192, default 512) per run; run live, `memory_mb` is the version's worker's, shared by the runs it serves |
 | `reuse` | `true` (the default): its calls share its version's live worker, each on a thread of its own, the program imported once; its module's globals are every run's, and it cannot install a signal handler. `false`: a process for each run ([live programs](../concepts/sandbox.md#live-programs)) |
+| `pure` | Optional, research only. Declares that the program's functions depend only on inputs and never use `ctx`. Running in a caller's worker also requires explicit [admission](../research/phase0-runtime.md#admission). |
 | `secrets` | The secrets it reads by name, `^[A-Z][A-Z0-9_]{0,63}$` ([secrets](../concepts/secrets.md)) |
 | `optional_secrets` | Of its `secrets`, those a run goes without when they are not set (an optional API key: `ctx.secrets.get` is None); one not in `secrets` is refused |
 | `schedules` | Functions the runtime calls by itself: each `{function, cron, tz?, input?, name?}` ([schedules](../concepts/schedules.md)) |
@@ -49,6 +50,20 @@
 
 A function may also say `outputs`: a JSON Schema of its Result's data. It is checked to be a JSON Schema at deploy and
 shown by `programs_list`, and a run that ends `done` with data it refuses ends `failed`, `E_OUTPUT`, naming where.
+
+## Repeated calls
+
+Set `"memo": true` on a **function** to let another call in the same chain reuse its successful child run.
+The lookup includes the deployment, function and JSON inputs. Different call keys can share an answer.
+The caller still needs a matching declaration and a grant. A hit appears in `called` with `mode` set to
+`memo` and the original run ID. The index holds up to 512 answers per chain and clears at chain completion
+or daemon restart. A missing record causes a fresh run.
+
+Both `memo` and `pure` require a program contract with `"deterministic": true` and `"side_effects": "none"`.
+Declare them only for functions whose answer depends solely on inputs. The runtime refuses declared writes,
+outbound calls, approvals, data storage, databases, network access and secrets. A function declaring both uses
+the memo path so its first answer has a run record. Completion subscriptions and custom run rules require
+ordinary runs.
 
 ## pre and post
 

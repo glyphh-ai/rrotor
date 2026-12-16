@@ -99,9 +99,16 @@ def check_sha(commit: str) -> str:
 
 class Deployer:
     def __init__(
-        self, programs: Programs, scratch: Path, tools: Tools | None = None, fetch: clis.Fetch | None = None
+        self,
+        programs: Programs,
+        scratch: Path,
+        tools: Tools | None = None,
+        fetch: clis.Fetch | None = None,
+        *,
+        research: bool = False,
     ) -> None:
         self.programs, self.scratch, self.tools = programs, scratch, tools or Tools()
+        self.research = research
         self.installer = clis.Installer(fetch, uv=self.tools.uv, python=self.tools.python, index=self.tools.index)
 
     def _git_env(self, home: Path, token: str | None = None) -> dict[str, str]:
@@ -174,7 +181,7 @@ class Deployer:
             await self._git(env, "add", "-A", cwd=src)
             await self._git(env, "commit", "-q", "-m", "published", cwd=src)
             commit = await self._git(env, "rev-parse", "HEAD", cwd=src)
-            found = manifests.read(src)
+            found = manifests.read(src, research=self.research)
             existing = self.programs.by_sha(found.name, commit)
             if existing is not None:
                 return existing, False
@@ -220,7 +227,7 @@ class Deployer:
         image's changed and the active one is built-in too. One of that name the person deployed is theirs: left as
         it is. Its commit is the SHA-1 of its manifest and vendor file (and a program's files), so every node of a
         cluster makes the same one."""
-        found = manifests.read(folder)
+        found = manifests.read(folder, research=self.research)
         vendor = (folder / "vendor.json").read_bytes()
         code = [] if found.kind == "cli" else builtin_files(folder)
         named = [b"rrotor-builtin\0", (folder / "glyphh.json").read_bytes(), vendor]
@@ -284,7 +291,7 @@ class Deployer:
         if head != commit:
             raise DeployError(f"The commit fetched is {head[:12]}, not {commit[:12]}.", code="E_SHA")
         check_tree(src)
-        found = manifests.read(src)
+        found = manifests.read(src, research=self.research)
         existing = self.programs.by_sha(found.name, commit)
         if existing is not None:
             return await self.held(found.name, commit, version, activate)

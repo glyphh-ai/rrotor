@@ -150,6 +150,7 @@ class Config:
     # RROTOR_CALL_RUNS, _SECONDS: the runs and seconds the children of one chain of calls share, and a lineage of
     # triggers: the one brake on a chain, which goes as deep as they let it (docs/concepts/runs.md, calls); no cap
     call_runs: int = 32
+    research: bool = False
     call_seconds: int = 900
     # RROTOR_INFERENCE_DAILY_TOKENS, _PERSON_DAILY_TOKENS, _RUN_TOKENS: the inference tokens the keyed hosts may
     # answer a day, a day for one person, and in one run (rrotord/inference.py); none: no budget
@@ -561,6 +562,7 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         redis=redis(env),
         redis_maxmemory=redis_maxmemory(env),
         call_runs=count(env, "RROTOR_CALL_RUNS", 32),
+        research=on_off(env, "RROTOR_RESEARCH"),
         call_seconds=count(env, "RROTOR_CALL_SECONDS", 900),
         inference_daily=count(env, "RROTOR_INFERENCE_DAILY_TOKENS", None),
         inference_person_daily=count(env, "RROTOR_INFERENCE_PERSON_DAILY_TOKENS", None),

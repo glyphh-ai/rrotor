@@ -420,6 +420,9 @@ class Ctx:
         answer = self._request({"call": asked | ({"version": version} if version is not None else {})})
         status, data = answer.get("status"), answer.get("data")
         if status == "done":
+            if answer.get("recorded"):
+                self._state.checkpoints[step] = data
+                return data
             return self.checkpoint(step, lambda: data)
         # the child runs, or waits: this function stops here and runs again once it ends or waits, the asks it made
         # so far answered from its journal (sent with the stop, kept in its state by rrotor)

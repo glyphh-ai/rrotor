@@ -188,7 +188,7 @@ def publish(db: duckdb.DuckDBPyConnection, asked: Asked, judge: Judge, ready: Ca
     """The publication, in one transaction: what it answers, a row of the journal (`journaled`) and `repeated`.
     `ready` is asked last, before the commit (its run not cancelled, the database within its cap): what it raises
     rolls the whole publication back, its journal row too."""
-    tables(db)
+    # Duck.publish has initialized the journal before registering this connection as interruptible.
     db.execute("begin")
     try:
         out = _publish(db, asked, judge)

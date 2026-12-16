@@ -264,7 +264,7 @@ class Rules:
         and the facts; with `on_broken`, what becomes of a run that broke one. A fact the rules name no variable
         for is left out: the owner's rules may ask less."""
         variables, rules, on_broken = self.together(program)
-        verdict = reasons.check(variables, rules, {k: v for k, v in facts.items() if k in variables})
+        verdict = reasons.prepared(variables, rules, {k: v for k, v in facts.items() if k in variables})
         return {**verdict, "on_broken": on_broken}
 
     def judge_proposal(self, facts: dict[str, Any]) -> dict[str, Any]:

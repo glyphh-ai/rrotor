@@ -55,6 +55,7 @@ import asyncio
 import contextlib
 import dataclasses
 import datetime as dt
+import hashlib
 import json
 import logging
 import re
@@ -69,6 +70,7 @@ from urllib.parse import urlsplit
 from opentelemetry.trace import Span
 
 from rrotor.ctx import RunState, cli_step
+from rrotor_research.cells import Admissions
 from rrotord import ada as adas
 from rrotord import clis, contracts, federation
 from rrotord import duck as ducks
@@ -91,7 +93,7 @@ from rrotord.parts import KNOWN, Parts
 from rrotord.policy import Principal
 from rrotord.programs import Programs, Version
 from rrotord.proxy import EgressProxy
-from rrotord.rules import Rules, observed
+from rrotord.rules import DEFAULT, Rules, observed
 from rrotord.runner.launch import Launcher, Spec
 from rrotord.runner.live import Lane, Live, LiveWorker, Pool
 from rrotord.runner.record import WAITING, Records, Run, new_id, now, owner_of
@@ -124,6 +126,8 @@ Proposer = Callable[[Run, str, dict[str, str], str | None], Awaitable[dict[str, 
 GRACE = 15.0  # past a run's seconds before its worker is killed (the worker stops itself first)
 END_WAIT = 35.0
 WAIT_LIMIT = 15 * 60.0
+OUTCOMES_WAIT = 0.2  # seconds the rows of ended runs wait to be written together (rrotord/outcomes.py)
+MEMO_MAX = 512  # references to answered runs per chain
 MASK = "[secret]"
 MASK_MIN = 4  # a secret's value shorter than this is not masked (it would mask ordinary text)
 CLI = "cli"  # a CLI's run's function, and the step its approval waits at
@@ -231,6 +235,7 @@ class Runner:
         chain_tokens: int | None = None,
         warm: int = 0,
         live: Pool | None = None,
+        research: bool = False,
     ) -> None:
         self.call_runs, self.call_seconds = call_runs, call_seconds
         self.chain_tokens = chain_tokens  # the inference tokens one chain's runs may spend together; none: no budget
@@ -243,8 +248,11 @@ class Runner:
         self.notes: dict[str, dict[str, int]] = {}  # each run's messages so far, by kind, and their bytes
         # what a chain spent, a loop kept and a lineage's once keys answered, on /data (rrotord/lineage.py)
         data = records.root.parent
+        self.cells = Admissions(data, programs) if research else None
+        self.memo: dict[str, dict[str, str]] = {}  # chain -> digest of version, function and inputs -> child id
         self.chains, self.loops, self.once = Chains(data / "chains"), Loops(data / "loops"), Once(data / "once")
         self.outcomes = outcomes_.Outcomes(data)  # each run's outcome and grades, a row (rrotord/outcomes.py)
+        self.flushing: asyncio.Task[None] | None = None  # writing the rows of the runs that ended lately
         self.recurring: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}  # each run's next iteration, asked
         self.looping: set[asyncio.Task[None]] = set()  # next iterations being started
         self.networks: dict[str, networks.Network] = {}  # the network tests running, by id
@@ -400,11 +408,7 @@ class Runner:
         fn = found.manifest.functions.get(function)
         if fn is None:
             raise NotFound(f"{program} has no function {function}.", code="E_FUNCTION_MISSING")
-        check_inputs(fn, inputs)
-        refused = contracts.before(fn.pre, inputs)
-        if refused is not None:
-            why = "; ".join(refused.get("rules") or [refused.get("reason", "")]).rstrip(".")
-            raise BadRequest(f"{program}.{function}'s pre is broken: {why}.", code="E_PRECONDITION", **refused)
+        self._inputs(found, function, inputs)
         given = self._given(found, folders)
         run = Run(
             run_id or new_id(self.node()), program, found.version, found.commit_sha, function, inputs, caller, origin
@@ -1339,6 +1343,96 @@ class Runner:
         runs = max(0, self.call_runs - self.chains.spent(chain["id"])["runs"])
         return {"runs": runs, "seconds": max(0.0, round(self.call_seconds - took, 3)), "tokens": left}
 
+    @staticmethod
+    def _inputs(found: Version, function: str, inputs: dict[str, Any]) -> None:
+        fn = found.manifest.functions[function]
+        check_inputs(fn, inputs)
+        refused = contracts.before(fn.pre, inputs)
+        if refused is not None:
+            why = "; ".join(refused.get("rules") or [refused.get("reason", "")]).rstrip(".")
+            message = f"{found.program}.{function}'s pre is broken: {why}."
+            raise BadRequest(message, code="E_PRECONDITION", **refused)
+
+    @staticmethod
+    def _digest(found: Version, function: str, inputs: dict[str, Any]) -> str:
+        parts = [found.program, found.version, found.commit_sha, found.deployed_at, function, inputs]
+        return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+
+    def _applied(self, run: Run, step: str, answer: dict[str, Any]) -> dict[str, Any]:
+        pending = self.cells.pending.pop(run.id, None) if self.cells else None
+        if pending is None or pending[2] != step or answer.get("status") not in ("done", "failed"):
+            return failed(CALL, "E_CALL", "No matching cell application.")
+        found, function, _, inputs = pending
+        if not self._within(run, {"op": "checkpoint", "key": step, "value": answer.get("data")}):
+            return failed(CALL, "E_BUDGET", "The run's checkpoint limit was reached.")
+        checked = self._outputs(run.id, found, function, inputs, answer)
+        run.called.append(
+            {
+                "program": found.program,
+                "function": function,
+                "version": found.version,
+                "mode": "inline",
+                "step": step,
+                "status": checked["status"],
+            }
+        )
+        if checked["status"] == "done":
+            run.state.setdefault("checkpoints", {})[step] = checked.get("data")
+        return {**checked, "recorded": True}
+
+    def _shortcut(
+        self,
+        run: Run,
+        caller: Version,
+        program: str,
+        version: int | None,
+        function: str,
+        step: str,
+        inputs: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        chain = self.chain_of(run)
+        memo = self.memo.get(chain["id"])
+        if run.trial or not (memo or self.cells):
+            return None
+        try:
+            found = self.programs.get(program, version)
+        except RrotorError:
+            return None  # preserve the ordinary launch refusal and audit
+        fn = found.manifest.functions.get(function)
+        if not fn or not (fn.memo or found.manifest.pure):
+            return None
+        if self.triggers and any(self.triggers.targets("completed", f"{program}.{function}")):
+            return None  # completion events need a real run id
+        if self.rules and (self.rules.held(DEFAULT) or self.rules.held(program)):
+            return None  # owner-defined rules require the facts of a real run
+        self._within_budget(0, chain["started"], "This chain's")
+        if self.chain_tokens is not None and self.chain_spent(chain["id"]) >= self.chain_tokens:
+            return None  # chained() records the budget refusal
+        if fn.memo:
+            # A memo entry always refers to a checked run on disk, even if the cell also declares purity.
+            previous = (memo or {}).get(self._digest(found, function, inputs))
+            child = self.records.load(previous) if previous else None
+            if child and child.status == "done":
+                run.called.append(
+                    {
+                        "program": program,
+                        "version": found.version,
+                        "function": function,
+                        "mode": "memo",
+                        "run_id": child.id,
+                        "step": step,
+                    }
+                )
+                return {**dict(child.result or {}), "run_id": child.id}
+            return None
+        if self.cells and found.manifest.pure and isinstance(self.workers.get(run.id), Lane):
+            body = self.cells.source(run, caller, found, function)
+            if body is not None and run.id not in self.cells.pending:
+                self._inputs(found, function, inputs)
+                self.cells.pending[run.id] = found, function, step, inputs
+                return {"status": "apply", "body": body}
+        return None
+
     async def program_call(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
         """A program's ctx.call: another program's function, run as a child of this run. It must be named by the
         calling function's `calls`, by name or by a pattern (E_CALL_UNDECLARED), granted by a grant of `call`
@@ -1353,7 +1447,10 @@ class Runner:
         `run.call`."""
         program, function = str(ask.get("program") or ""), str(ask.get("function") or "")
         step, inputs, version = str(ask.get("step") or ""), ask.get("inputs"), ask.get("version")
-        held = RunState.from_json(self.current.get(run.id, run).state).calls.get(step)
+        current_run = self.current.get(run.id, run)
+        if isinstance(ask.get("applied"), dict):
+            return self._applied(current_run, step, ask["applied"])
+        held = current_run.state.get("calls", {}).get(step)
         if held and held in self.refused_calls:
             return self.refused_calls[held]
         child = self.records.load(held) if held else None
@@ -1373,7 +1470,8 @@ class Runner:
                 version = self.networks[run.network].version(program)
             elif version is not None:
                 self.pinnable(program, version)
-            if not self.declares(run, program, function, version):
+            caller = self.programs.get(run.program, run.version)
+            if not self.declares(caller, run.function, program, function, version):
                 raise Forbidden(
                     f"{run.program}.{run.function} does not name {program}.{function} in its calls in glyphh.json.",
                     code="E_CALL_UNDECLARED",
@@ -1382,6 +1480,10 @@ class Runner:
                 raise Forbidden("This rrotor keeps no access plan, so no call is granted.", code="E_CALL_DENIED")
             self._on_head(run, "A call")
             self.guard.need_call(self._who(run), program, function)
+            if isinstance(inputs, dict):
+                shortcut = self._shortcut(current_run, caller, program, version, function, step, inputs)
+                if shortcut is not None:
+                    return shortcut
             chain = self.chained(self.chain_of(run), program, function)
         except RrotorError as err:
             asked = {"program": program, "version": None, "function": function, "run_id": None, "by": run.id}
@@ -1445,6 +1547,10 @@ class Runner:
         except RrotorError as err:
             self.refused_calls[child] = failed(CALL, err.code, err.message)
             self._wake(parent.id, child)
+        except Exception:
+            log.exception("child launch failed", extra=about(parent))
+            self.refused_calls[child] = failed(CALL, "E_WORKER", "The child could not start.")
+            self._wake(parent.id, child)
 
     def _wake(self, parent: str, child: str) -> None:
         """A parked run woken for `child` (one ended, waiting or refused), in a task of its own: never inside the
@@ -1462,7 +1568,11 @@ class Runner:
             run, found, _ = held
             with bound(run):
                 self.records.log(run.id, {"event": "woken", "run_id": child})
-                await self._go(run, found, None)
+                try:
+                    await self._go(run, found, None)
+                except Exception:
+                    log.exception("caller could not resume", extra=about(run))
+                    await self._end(run, self.workers.get(parent), failed(run.function, "E_WORKER", "Resume failed."))
 
     def _settle(self, run: Run) -> None:
         """A run ended or waiting for a person: whoever waits for it answered (`_settled`), and its caller woken if
@@ -1485,10 +1595,10 @@ class Runner:
                 code="E_VERSION_UNAPPROVED",
             )
 
-    def declares(self, run: Run, program: str, function: str, version: int | None = None) -> bool:
+    def declares(self, caller: Version, calling: str, program: str, function: str, version: int | None = None) -> bool:
         """Whether a run's function names `program.function` in its `calls`, by name or by a pattern; a
         classification read from the callee's contract (at `version`, else its active one)."""
-        calls = self.programs.get(run.program, run.version).manifest.functions[run.function].calls
+        calls = caller.manifest.functions[calling].calls
         if f"{program}.{function}" in calls:
             return True
         try:
@@ -1502,8 +1612,14 @@ class Runner:
         caller's program to the callee's in the graph, with the function and the version."""
         said = {"program": child.program, "function": child.function, "version": child.version, "run_id": child.id}
         held = self.current.get(run.id, run)
-        held.called = run.called = [*held.called, said]
-        self.records.save(held)
+        held.called = run.called = [*held.called, said]  # saved with the run as it next parks, waits or ends
+        if child.status == "done" and not run.trial:
+            found = self.programs.by_sha(child.program, child.commit_sha)
+            if found and found.version == child.version and found.manifest.functions[child.function].memo:
+                memo = self.memo.setdefault(self.chain_of(run)["id"], {})
+                if len(memo) >= MEMO_MAX:
+                    del memo[next(iter(memo))]
+                memo[self._digest(found, child.function, child.inputs)] = child.id
         if self.graph is None:
             return
         edge = {
@@ -1734,12 +1850,15 @@ class Runner:
         return {"loop": loop_id, **held, "cancelled": bool(held.get("cancelled"))}
 
     def _remember(self, run: Run, step: str, child: str) -> None:
-        """A call's child kept in its caller's state, by the call's step, before the child starts."""
+        """A call's child kept in its caller's state, by the call's step, before the child starts: on the run as
+        the runner holds it, and on /data as it parks (`_park` saves it before any child is launched), waits or
+        ends, so a call costs its caller one write of its record, not three."""
         run = self.current.get(run.id, run)
         state = RunState.from_json(run.state)
         state.calls[step] = child
         run.state = state.to_json()
-        self.records.save(run)
+        if child.startswith(REMOTE):
+            self.records.save(run)
 
     async def _end_children(self, run: Run) -> None:
         """The children a run called that still wait, cancelled with it."""
@@ -1877,7 +1996,8 @@ class Runner:
         """Whether a run's function names `named` among its calls (or a pattern does) and the access plan grants it."""
         try:
             program, function = named.split(".")
-            if self.guard is None or not self.declares(run, program, function):
+            caller = self.programs.get(run.program, run.version)
+            if self.guard is None or not self.declares(caller, run.function, program, function):
                 return False
             self.guard.access.require_call(self._who(run), program, function)  # a check: no audit event
         except (RrotorError, KeyError, ValueError):
@@ -1943,11 +2063,27 @@ class Runner:
         return {"run_id": graded.id, **kept}
 
     async def _kept(self, run: Run) -> None:
-        """A run's outcomes row written, as it ended or was graded: a write that fails is logged, never the run's."""
+        """A run's outcomes row made, as it ended or was graded, and written with those of the runs ending beside it
+        (the table opened once for them, a moment later: `_flushed`; a read of the table writes them first). A row
+        that fails to be made or written is logged, never the run's."""
         try:
-            await asyncio.to_thread(self.outcomes.kept, run)
+            if run.by is None or run.grades:
+                await asyncio.to_thread(self.outcomes.kept, run)
+                return
+            self.outcomes.keep(run)
         except Exception:
             log.exception("a run's outcome was not kept", extra=about(run))
+            return
+        if self.flushing is None or self.flushing.done():
+            self.flushing = asyncio.create_task(self._flushed())
+
+    async def _flushed(self, wait: float = OUTCOMES_WAIT) -> None:
+        await asyncio.sleep(wait)
+        self.flushing = None  # a child ending during the write schedules the next batch
+        try:
+            await asyncio.to_thread(self.outcomes.flush)
+        except Exception:
+            log.exception("runs' outcomes were not written")
 
     def _on_head(self, run: Run, what: str) -> None:
         """What only the cluster's head does (a call, a write of DuckDB), refused on a follower: a run that went on
@@ -2092,13 +2228,17 @@ class Runner:
                 return
         self.workers[run.id] = worker
         self.current[run.id] = run
-        await worker.send(
+        sent = await worker.send(
             "start",
             seconds_left=self._left(run, found),
             sandbox=self.launcher.sandbox(mounts),
             readonly=mounts.readonly,
             **start,
         )
+        if not sent:
+            await worker.stop(grace=0)
+            await self._end(run, None, failed(run.function, "E_WORKER", "The worker stopped before starting the run."))
+            return
         if run.id in self.cancelling:  # cancelled while its worker started: the worker keeps it, and stops at once
             await worker.send("cancel")
         await self._await_result(run, worker, found)
@@ -2179,6 +2319,8 @@ class Runner:
         process, as for a program that says `"reuse": false`, or past the version's live workers)."""
         if not self.live.on or not found.manifest.reuse:
             return None
+        # Reaping detaches idle workers before awaiting their shutdown. Reserve the chosen lane without yielding.
+        await self._reap()
         key = self._key(found)
         async with self.live.lock(key):  # a version's first calls together: one worker started, the rest share it
             live = self.live.take(key)
@@ -2187,7 +2329,6 @@ class Runner:
                 live = None
             if live is None and self.live.room(key):
                 live = await self._live_up(found)
-            await self._reap()
             if live is None:
                 return None
             return live.open(run.id, self.live.clock())
@@ -2369,7 +2510,10 @@ class Runner:
         it (its children ended before it: `_end_children`)."""
         used = self.tokens(run.id)
         chain = run.chain["id"] if run.chain is not None else run.id
+        if self.cells:
+            self.cells.pending.pop(run.id, None)
         if chain == run.id:
+            self.memo.pop(chain, None)
             self.chains.drop(run.id)
         elif used:
             self.chains.add(chain, tokens=used)
@@ -2383,20 +2527,28 @@ class Runner:
         if result["status"] != "done":
             return result
         try:
-            fn = self.programs.get(run.program, run.version).manifest.functions[run.function]
-        except (RrotorError, KeyError):
+            found = self.programs.get(run.program, run.version)
+        except RrotorError:
+            return result
+        return self._outputs(run.id, found, run.function, run.inputs, result)
+
+    def _outputs(
+        self, run_id: str, found: Version, function: str, inputs: dict[str, Any], result: dict[str, Any]
+    ) -> dict[str, Any]:
+        fn = found.manifest.functions.get(function)
+        if fn is None or result["status"] != "done":
             return result
         data = result.get("data")
         wrong = contracts.output_error(fn.outputs, data)
         if wrong is not None:
-            self.records.log(run.id, {"event": "outputs refused", "reason": wrong})
-            return failed(run.function, "E_OUTPUT", f"{run.program}.{run.function}'s outputs: {wrong}")
-        broken = contracts.after(fn.post, run.inputs, data)
+            self.records.log(run_id, {"event": "outputs refused", "reason": wrong})
+            return failed(function, "E_OUTPUT", f"{found.program}.{function}'s outputs: {wrong}")
+        broken = contracts.after(fn.post, inputs, data)
         if broken is None:
             return result
-        self.records.log(run.id, {"event": "post broken", **broken})
+        self.records.log(run_id, {"event": "post broken", **broken})
         why = "; ".join(broken.get("rules") or [broken.get("reason", "")]).rstrip(".")
-        ended = failed(run.function, "E_POSTCONDITION", f"{run.program}.{run.function}'s post is broken: {why}.")
+        ended = failed(function, "E_POSTCONDITION", f"{found.program}.{function}'s post is broken: {why}.")
         return {**ended, "data": {**ended["data"], **broken}}
 
     def _count(self, run: Run, what: str, many: int = 1) -> None:
@@ -2531,7 +2683,12 @@ class Runner:
     async def recover(self) -> list[str]:
         """At start: runs that were running when rrotor stopped have failed; waiting ones can still be continued."""
         lost = []
-        for run in self.records.all():
+        runs = self.records.all()
+        try:
+            await asyncio.to_thread(self.outcomes.recover, runs)
+        except Exception:
+            log.exception("could not restore missing outcome rows")
+        for run in runs:
             if run.status == "running":
                 await self._finish(run, failed(run.function, "E_RESTARTED", "rrotor restarted during the run."))
                 lost.append(run.id)
@@ -2585,6 +2742,10 @@ class Runner:
             await asyncio.gather(self.reaper, return_exceptions=True)
         for live in self.live.drain():
             await self._let_live_go(live)
+        if self.flushing is not None:
+            self.flushing.cancel()
+            await asyncio.gather(self.flushing, return_exceptions=True)
+        await self._flushed(0)  # the rows still held, written before it stops
         await self.connections.close()
         if self.graph is not None:
             self.graph.close()

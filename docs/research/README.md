@@ -37,7 +37,9 @@ Mₜ₊₁ = Mₜ
 
 Agents, applications, automation and decision systems can be built on this machinery. They are not its purpose.
 
-## What exists today
+## Published runtime
+
+The table covers published 1.8.0. See the [Phase 0 runtime report](phase0-runtime.md) for the experiment branch.
 
 | Element | In rrotor 1.8.0 |
 |---|---|

@@ -8,7 +8,7 @@ import os
 import re
 import threading
 import uuid
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -154,7 +154,8 @@ class Records:
 
     def save(self, run: Run) -> None:
         run.updated_at = now()
-        write_json(self.folder(run.id) / "run.json", asdict(run))
+        # Serialized synchronously. Deep-copying every earlier checkpoint here makes long chains expensive.
+        write_json(self.folder(run.id) / "run.json", {f.name: getattr(run, f.name) for f in fields(run)})
 
     def load(self, run_id: str) -> Run | None:
         if not well_formed(run_id):

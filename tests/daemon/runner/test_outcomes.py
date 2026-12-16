@@ -4,6 +4,7 @@ and run_grade give a run a score, kept on it and in its row, an audit event."""
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -123,6 +124,44 @@ async def test_a_running_run_is_graded_as_the_runner_holds_it_and_a_test_never(e
     assert (await env.runner.program_grade(tried, {"run_id": held.id, "score": 1}))["data"]["code"] == "E_TRIAL"
     gone = Run("00000000-0000-0000-0000-0000000000a3", "nobody", 9, "d" * 40, "start", {}, "claude", "local")
     assert (await env.runner.program_grade(gone, {"run_id": held.id}))["data"]["code"] == "E_PROGRAM_MISSING"
+
+
+async def test_recovery_repairs_missing_rows_and_preserves_newer_grades(env, monkeypatch):
+    run = await env.runner.call(program="reader", function="start", inputs={})
+    rows = env.runner.outcomes
+    assert not await env.runner.recover()
+    assert rows.read({})["rows"][0]["run_id"] == run.id
+    pending = Run("00000000-0000-0000-0000-000000000010", "reader", 1, "a" * 40, "start", {}, "local", "call")
+    pending.status, pending.ended_at, pending.outcome = "done", run.ended_at, run.outcome
+    env.records.save(pending)
+    assert not await env.runner.recover()
+    assert len(rows.read({})["rows"]) == 2
+    original = rows._open
+
+    @contextlib.contextmanager
+    def concurrent(write):
+        with original(write) as db:
+            yield db
+        pending.grades.append({"score": 1})
+        rows.keep(pending)
+
+    rows.keep(pending)
+    with monkeypatch.context() as patch:
+        patch.setattr(rows, "_open", concurrent)
+        assert rows.flush() == 1
+    assert rows.flush() == 1
+    assert rows.read({"where": "run_id = ?", "params": [pending.id]})["rows"][0]["grades"] == [{"score": 1}]
+
+
+async def test_a_background_write_failure_does_not_strand_the_run(env, monkeypatch, caplog):
+    def broken(*args):
+        raise OSError("disk")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(env.runner.outcomes, "flush", broken)
+        await env.runner._flushed(0)
+        assert not await env.runner.recover()
+    assert "outcomes were not written" in caplog.text and "could not restore" in caplog.text
 
 
 async def test_a_row_that_cannot_be_written_is_logged_and_the_run_stands(env, monkeypatch, caplog):

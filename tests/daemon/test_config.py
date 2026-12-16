@@ -9,6 +9,14 @@ from rrotord.errors import RrotorError
 DIGEST = "ab" * 32
 
 
+def test_research_is_explicitly_enabled():
+    env = {"RROTOR_LOCAL_TOKEN_SHA256": DIGEST}
+    assert not config.load(env).research
+    assert config.load({**env, "RROTOR_RESEARCH": "on"}).research
+    with pytest.raises(RrotorError, match="RROTOR_RESEARCH"):
+        config.load({**env, "RROTOR_RESEARCH": "sometimes"})
+
+
 def test_load_reads_the_environment():
     c = config.load(
         {

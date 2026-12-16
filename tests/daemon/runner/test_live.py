@@ -61,6 +61,48 @@ def lines(env: Env, run_id: str) -> list[str]:
     return [line["line"] for line in env.records.lines(run_id) if line.get("stream") == "stdout"]
 
 
+async def test_start_send_failure_ends_the_run_immediately(env, monkeypatch):
+    env.deploy(PROGRAM)
+    original = live_module.Lane.send
+
+    async def send(lane, op, **kwargs):
+        return False if op == "start" else await original(lane, op, **kwargs)
+
+    monkeypatch.setattr(live_module.Lane, "send", send)
+    run = await asyncio.wait_for(call(env), 5)
+    assert outcome(run)["data"]["code"] == "E_WORKER"
+    assert not lives(env)[0].lanes
+
+
+async def test_retirement_while_starting_keeps_the_version_lock(env):
+    clock = [0.0]
+    pool = env.runner.live = Pool(idle=30, life=60, clock=lambda: clock[0])
+    env.deploy(PROGRAM)
+    await call(env)
+    key = next(iter(pool.live))
+    live = lives(env)[0]
+    lane = live.open("busy", clock[0])
+    clock[0] = 61
+    assert not pool.idled() and pool.take(key) is None and live.retiring
+    live.leave(lane)
+    lock = pool.lock(key)
+    async with lock:
+        await env.runner._reap()
+        assert pool.lock(key) is lock and not pool.count()
+
+
+async def test_arriving_at_the_idle_deadline_replaces_the_worker(env):
+    clock = [0.0]
+    env.runner.live = Pool(idle=30, life=100, clock=lambda: clock[0])
+    env.deploy(PROGRAM)
+    await call(env)
+    (old,) = lives(env)
+    clock[0] = 30
+    run = await asyncio.wait_for(call(env, n=2), 5)
+    assert outcome(run)["data"] == {"n": 2}
+    assert old not in lives(env) and not old.worker.alive
+
+
 async def test_a_versions_calls_share_one_process_at_once(env):
     env.deploy(PROGRAM)
     first, second = await asyncio.gather(call(env, n=1, meet=True), call(env, n=2, meet=True))

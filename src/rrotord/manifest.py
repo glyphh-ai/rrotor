@@ -156,6 +156,7 @@ class Recurs(BaseModel):
 
 class Function(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    memo: bool = Field(False, strict=True, exclude_if=lambda value: not value)
     description: str = ""
     inputs: dict[str, Any] = Field(default_factory=lambda: {"type": "object"})
     approvals: list[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]] = []
@@ -751,6 +752,7 @@ class Manifest(BaseModel):
     # its worker is kept live and serves its calls on threads, sharing its module (rrotord/runner/live.py); false: a
     # process of its own for each run (it keeps one call's things in its globals, or runs what a person gave it)
     reuse: bool = True
+    pure: bool = Field(False, strict=True, exclude_if=lambda value: not value)
     # it may propose a version of a program (ctx.propose): placed, screened, and waiting for the admin always
     propose: bool = False
     # the runs' history of every program here (ctx.history): what ran and how it ended, never inputs or results
@@ -763,6 +765,24 @@ class Manifest(BaseModel):
     datasets: dict[Annotated[str, Field(pattern=COLUMN)], Dataset] = Field({}, max_length=100)
     # the outside tool servers rrotor calls for it (rrotord/connections.py), as ctx.connection(name)
     connections: dict[Annotated[str, Field(pattern=CONNECTION)], Connection] = {}
+
+    @model_validator(mode="after")
+    def _repeatable(self) -> Manifest:
+        for fn in self.functions.values():
+            if self.pure or fn.memo:
+                if not self.contract or self.contract.deterministic is not True or self.contract.side_effects != "none":
+                    raise ValueError("memo and pure require a deterministic contract with side_effects 'none'.")
+                if (
+                    fn.writes
+                    or fn.calls
+                    or fn.approvals
+                    or self.data
+                    or self.secrets
+                    or self.egress()
+                    or self.databases
+                ):
+                    raise ValueError("memo and pure cannot write, call out, request approvals or require secrets.")
+        return self
 
     def egress(self) -> frozenset[str]:
         """The hosts its sandbox may reach: its `hosts`, and each MCP connection's."""
@@ -977,7 +997,7 @@ def _defined(program: Path) -> set[str]:
     return {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
 
 
-def read(src: Path) -> Manifest:
+def read(src: Path, *, research: bool = False) -> Manifest:
     """The manifest of a checked-out version, refused with E_MANIFEST and why."""
     path, program = src / "glyphh.json", src / "program.py"
     if not path.is_file():
@@ -988,6 +1008,8 @@ def read(src: Path) -> Manifest:
         if kind != "cli" and not (kind == "app" and not raw.get("functions")) and not program.is_file():
             raise DeployError("The commit has no program.py.", code="E_MANIFEST")  # a CLI or a static app needs none
         manifest = Manifest.model_validate(raw)
+        if not research and "pure" in raw:
+            raise DeployError("The pure declaration requires RROTOR_RESEARCH=on.", code="E_MANIFEST")
     except (ValueError, ValidationError) as err:
         errors = err.errors(include_url=False, include_input=False) if isinstance(err, ValidationError) else None
         why = (
@@ -1011,7 +1033,25 @@ def read(src: Path) -> Manifest:
     return manifest
 
 
+def simple_match(schema: Any, value: Any) -> bool:
+    """Fast positive check for plain structural schemas. Any other keyword or mismatch goes to Draft 2020-12."""
+    if not isinstance(schema, dict):
+        return False
+    kind = schema.get("type")
+    if kind == "integer":
+        return len(schema) == 1 and type(value) is int
+    if kind == "array" and isinstance(value, list) and schema.keys() == {"type", "items"}:
+        return all(simple_match(schema["items"], item) for item in value)
+    if kind == "object" and isinstance(value, dict) and schema.keys() <= {"type", "required", "properties"}:
+        return all(k in value for k in schema.get("required", ())) and all(
+            k not in value or simple_match(sub, value[k]) for k, sub in schema.get("properties", {}).items()
+        )
+    return False
+
+
 def check_inputs(function: Function, inputs: dict[str, Any]) -> None:
+    if simple_match(function.inputs, inputs):
+        return
     errors = sorted(jsonschema.Draft202012Validator(function.inputs).iter_errors(inputs), key=lambda e: list(e.path))
     if errors:
         e = errors[0]

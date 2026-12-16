@@ -11,6 +11,31 @@ def manifest(name: str = "p", description: str = "") -> Manifest:
     return Manifest.model_validate({"name": name, "description": description, "functions": {"start": {}}})
 
 
+def test_cached_versions_and_trigger_view_refresh_on_deploy_and_restore(tmp_path, monkeypatch):
+    p = Programs(tmp_path)
+    clock = [0.0]
+    p.clock = lambda: clock[0]
+    first = p.record("p", 1, SHA1, manifest())
+    p.activate(first)
+    index = p.actives()
+    with monkeypatch.context() as patch:
+        patch.setattr("rrotord.programs.read_json", lambda *_: pytest.fail("reread"))
+        assert p.get("p") is first and p.versions("p")[0] is first
+        clock[0] = 3
+        assert p.actives() is index
+    changed = p.record("p", 1, SHA1, manifest(description="updated"))
+    assert p.get("p") is changed and p.actives()["p"] is changed
+    other = Programs(tmp_path)
+    other.activate(other.record("p", 2, SHA2, manifest()))
+    assert p.get("p").version == 2
+    clock[0] += 2
+    assert p.actives()["p"].version == 2
+    p.deactivate("p")
+    assert not p.actives()
+    with pytest.raises(NotFound):
+        p.get("../programs/p")
+
+
 def test_paths(tmp_path):
     p = Programs(tmp_path)
     assert p.folder("x") == tmp_path / "programs" / "x"

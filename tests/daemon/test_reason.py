@@ -9,7 +9,7 @@ import pytest
 import z3  # type: ignore[import-untyped]
 
 from rrotord.errors import BadRequest
-from rrotord.reason import check
+from rrotord.reason import check, prepared
 
 VARS: dict[str, Any] = {"amount": "int", "approved": "bool", "tier": ["gold", "silver"], "rate": "real"}
 RULES = [
@@ -18,6 +18,18 @@ RULES = [
     "0 <= rate <= 1",
     "iff(rate > 0.5, tier != 'silver')",
 ]
+
+
+def test_prepared_rules_do_not_keep_facts_across_checks():
+    for i in range(10):
+        variables, rules = {"x": "int"}, [f"x > {i}"]
+        assert prepared(variables, rules, {"x": i})["verdict"] == "contradiction"
+        with pytest.raises(BadRequest):
+            prepared(variables, rules, {"x": i, "y": 1})
+        assert prepared(variables, rules, {"x": i + 1})["verdict"] == "consistent"
+    for n in range(260):
+        assert prepared({"x": "int"}, ["x >= 0"], {"x": n}) == {"verdict": "consistent"}
+    assert prepared({"x": "int"}, ["x >= 0"], {"x": 259}) == {"verdict": "consistent"}
 
 
 def test_a_claim_that_follows_is_proved_and_one_that_cannot_hold_is_refuted_with_values_that_show_it():

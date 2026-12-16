@@ -27,8 +27,11 @@ A question that does not read (an undeclared name, a word a variable may not be,
 from __future__ import annotations
 
 import ast
+import hashlib
 import operator
 import re
+import threading
+from collections import OrderedDict
 from collections.abc import Callable
 from typing import Any
 
@@ -229,11 +232,7 @@ def _tried(problem: Problem, solver: Any, goal: Any) -> tuple[Any, dict[str, Any
     return result, model
 
 
-def check(
-    variables: Any, rules: Any, facts: Any = None, claim: Any = None, timeout_ms: int = TIMEOUT_MS
-) -> dict[str, Any]:
-    """The verdict on `claim` under `rules` and `facts` (this module's own words say each); with no claim, whether
-    the facts fit the rules."""
+def _compile(variables: Any, rules: Any, timeout_ms: int) -> tuple[Problem, Any, list[Any]]:
     problem = Problem(named(variables, "vars"))
     texts = listed(rules)
     if len(texts) > RULES_MAX:
@@ -244,6 +243,55 @@ def check(
     solver.add(*problem.bounds)
     for at, text in enumerate(texts):
         solver.assert_and_track(problem.formula(text, f"rules[{at}]"), z3.Bool(f"rule:{at}", problem.ctx))
+    return problem, solver, texts
+
+
+def check(
+    variables: Any, rules: Any, facts: Any = None, claim: Any = None, timeout_ms: int = TIMEOUT_MS
+) -> dict[str, Any]:
+    """A question from a program gets its own context and timeout."""
+    return _answer(*_compile(variables, rules, timeout_ms), facts, claim)
+
+
+class _Prepared(threading.local):
+    def __init__(self) -> None:
+        # Z3 contexts are confined to one thread. Only deployed conditions and the owner's rules enter here.
+        self.entries: OrderedDict[str, tuple[Problem, Any, list[Any]]] = OrderedDict()
+        self.consistent: OrderedDict[bytes, None] = OrderedDict()
+
+
+_prepared = _Prepared()
+
+
+def prepared(variables: dict[str, Any], rules: list[Any], facts: dict[str, Any]) -> dict[str, Any]:
+    """Reuse only the declarations and rules. Pop even when a fact is refused partway through."""
+    entries = _prepared.entries
+    key = repr((variables, rules))
+    # Only the verdict is needed. Include both declarations and typed facts, never cache unknowns or models.
+    digest = hashlib.sha256(repr((key, facts)).encode("utf-8", "surrogatepass")).digest()
+    if digest in _prepared.consistent:
+        return {"verdict": "consistent"}
+    if key not in entries:
+        entries[key] = _compile(variables, rules, TIMEOUT_MS)
+        if len(entries) > 8:
+            entries.popitem(last=False)
+    entries.move_to_end(key)
+    problem, solver, texts = entries[key]
+    solver.push()
+    try:
+        answer = _answer(problem, solver, texts, facts, None, include_example=False)
+        if answer["verdict"] == "consistent":
+            _prepared.consistent[digest] = None
+            if len(_prepared.consistent) > 256:
+                _prepared.consistent.popitem(last=False)
+        return answer
+    finally:
+        solver.pop()
+
+
+def _answer(
+    problem: Problem, solver: Any, texts: list[Any], facts: Any, claim: Any, include_example: bool = True
+) -> dict[str, Any]:
     for name, value in named(facts, "facts").items():
         solver.assert_and_track(problem.fact(name, value), z3.Bool(f"fact:{name}", problem.ctx))
     goal = problem.formula(claim, "claim") if claim is not None else None
@@ -258,6 +306,8 @@ def check(
     if held == z3.unknown:
         return {"verdict": "unknown"}
     if goal is None:
+        if not include_example:
+            return {"verdict": "consistent"}
         return {"verdict": "consistent", "example": problem.values(solver.model())}
     (holds, example), (fails, counterexample) = _tried(problem, solver, goal), _tried(problem, solver, z3.Not(goal))
     if fails == z3.unsat:
