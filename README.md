@@ -69,6 +69,10 @@ Linux dry check, each arm ran the same 100 inputs from one snapshot. The local p
 reported 100 calls and 700 tokens with the model enabled. With it disabled, the records showed zero
 calls and zero tokens. This checks isolation and accounting before testing learning.
 
+The [Phase 2 dry check](docs/research/phase2-field.md) exercised the retriever and field on 20 synthetic
+tasks with model access off. Under bounded search, learned and semantic ranking solved the same five tasks.
+Shuffled weights solved seven. The held-out test of a learned advantage remains open.
+
 ## Composable Hopfield Networks
 
 A Composable Hopfield Network is a recurrent, sparsely connected network of contract-bearing executable programs,
@@ -120,15 +124,15 @@ What each part of the runtime is for in the architecture, and whether it does th
 | The context graph | persistent knowledge and relationships | built; it holds no learned weights |
 | DuckDB | computational data and analytical state | built |
 | Ada | a cell's decisions from precedents (HDC); not the associative field | built |
-| Agents and CLIs (`ctx.agent`, `ctx.cli`) | the optional foundation-model interface | built, metered |
+| Agents and CLIs (`ctx.agent`, `ctx.cli`) | the optional foundation-model interface | keyed usage metered, opaque TLS counted by connection |
 | Outcomes and grades | outcome feedback | recorded; nothing learns from them yet |
-| Run history | observed trajectories | status and counts, not states |
+| Run history | observed trajectories | status and counts, plus opt-in research trajectories for a pinned learner |
 | Z3 | verification of declared constraints | built |
 | Network tests | isolated verification | built |
-| Versions, bundles and backups | checkpoints | built, for a whole rrotor |
+| Versions, bundles and backups | checkpoints | whole instances and offline snapshots of selected stateless research programs |
 | Federation | networks across rrotors | one remote call |
 | Governance | execution and admission boundaries | execution built; admission is a person's |
-| The associative field, its learning and settling | activation | research; not built |
+| The associative field, its learning and settling | activation | [research implementation and dry check](docs/research/phase2-field.md) |
 | Independent admission and promotion of compositions | recursive learning | research; not built |
 
 **Reason. Compute. Verify. Retain. Compose. Repeat.**

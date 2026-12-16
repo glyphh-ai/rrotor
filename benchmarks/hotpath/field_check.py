@@ -1,0 +1,369 @@
+"""Phase 2 smoke test. Run in an offline Linux rrotor image. JSONL goes to stdout."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import random
+import sys
+import tempfile
+from collections import Counter
+from dataclasses import asdict, dataclass
+from itertools import permutations
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
+
+from seed_check import SEEDS, expected, state  # noqa: E402
+from tests.fakes import install, manifest  # noqa: E402
+
+import rrotor  # noqa: E402
+from rrotor_research.checkpoints import Checkpoints  # noqa: E402
+from rrotor_research.field import Weights  # noqa: E402
+from rrotor_research.reasoning import Budget, Episode, identity, reason  # noqa: E402
+from rrotor_research.retrieval import Catalog, Cell, State  # noqa: E402
+from rrotord.config import Config  # noqa: E402
+from rrotord.daemon import Daemon  # noqa: E402
+from rrotord.runner.engine import Runner  # noqa: E402
+from rrotord.runner.record import Records, Run  # noqa: E402
+from rrotord.sandbox.probe import probe  # noqa: E402
+from rrotord.store import read_json, write_json  # noqa: E402
+
+K, SEED = 6, 1203
+TRAIN = Budget(calls=42, depth=2, sweeps=12)
+EVAL = Budget(calls=18, depth=3, sweeps=12)
+NAMES = [f"{name}.apply" for name in SEEDS]
+DRIVER = """
+from rrotor import Result
+
+def start(ctx, inputs):
+    if not inputs:
+        return Result.done({})
+    return Result.done(ctx.call(inputs["cell"], "apply", inputs["state"], version=inputs["version"]))
+"""
+OPS = {
+    "reverse": ("reverse order", "xs[::-1]"),
+    "sort_asc": ("sorted ascending order", "sorted(xs)"),
+    "drop_first": ("shorter remove first", "xs[1:]"),
+    "drop_last": ("shorter remove last", "xs[:-1]"),
+    "inc": ("add one larger", "[x + 1 for x in xs]"),
+    "double": ("multiply two larger", "[x * 2 for x in xs]"),
+    "dedupe": ("shorter remove duplicates", "list(dict.fromkeys(xs))"),
+    "keep_even": ("shorter even filter", "[x for x in xs if x % 2 == 0]"),
+}
+BODY = """
+from rrotor import Result
+
+def apply(ctx, inputs):
+    rows = [EXPRESSION for xs in inputs["rows"]]
+    sizes = [len(xs) for xs in rows]
+    return Result.done({"rows": rows, "count": len(rows), "n_min": min(sizes, default=0),
+                        "n_max": max(sizes, default=0), "v_max": max((abs(x) for xs in rows for x in xs), default=0)})
+"""
+
+
+def install_cells(runner: Runner) -> None:
+    schema = {
+        "type": "object",
+        "required": list(state([])),
+        "properties": {
+            **{k: {"type": "integer"} for k in state([]) if k != "rows"},
+            "rows": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
+        },
+    }
+    sources = [(manifest("driver", functions={"start": {"calls": NAMES}}), DRIVER)]
+    for name, (description, expression) in OPS.items():
+        minimum = int(name.startswith("drop"))
+        fn = {
+            "inputs": schema,
+            "outputs": schema,
+            "writes": False,
+            "pre": {"vars": {"n_min": "int"}, "rules": [f"n_min >= {minimum}"]},
+            "post": {"vars": {"in_count": "int", "out_count": "int"}, "rules": ["out_count == in_count"]},
+        }
+        spec = manifest(
+            name,
+            description=description,
+            pure=True,
+            functions={"apply": fn},
+            contract={"deterministic": True, "side_effects": "none"},
+        )
+        sources.append((spec, BODY.replace("EXPRESSION", expression)))
+    for spec, code in sources:
+        sha = hashlib.sha1((identity(spec) + code).encode(), usedforsecurity=False).hexdigest()
+        version = install(runner.programs, spec, code, sha=sha)
+        write_json(version.src / "glyphh.json", spec)
+        (version.venv / "bin").mkdir()
+        (version.venv / "bin/python").symlink_to("/usr/bin/python3")
+
+
+@dataclass(frozen=True)
+class Task:
+    reference: tuple[str, ...]
+    initial: State
+    goal: State
+    hidden: State
+    target: State
+
+    def distance(self, current: State) -> int:
+        pairs = zip(current["rows"], self.goal["rows"], strict=True)
+        return sum(abs(len(a) - len(b)) + sum(x != y for x, y in zip(a, b, strict=False)) for a, b in pairs)
+
+    def describe(self, current: State) -> str:
+        # Only visible examples are available. No reference program, hidden probe or arm enters retrieval.
+        a, b = current["rows"], self.goal["rows"]
+        words = []
+        if sum(map(len, a)) > sum(map(len, b)):
+            words.append("shorter remove")
+        if all(row == sorted(row) for row in b):
+            words.append("sorted ascending order")
+        if all(x % 2 == 0 for row in b for x in row):
+            words.append("even multiply two")
+        if any(len(set(row)) < len(row) for row in a):
+            words.append("duplicates")
+        if any(x and y and x[-1] == y[0] for x, y in zip(a, b, strict=True)):
+            words.append("reverse order")
+        if sum(map(sum, b)) > sum(map(sum, a)):
+            words.append("larger add")
+        return " ".join(words)
+
+
+def tasks() -> tuple[list[Task], list[Task]]:
+    rng = random.Random(SEED)  # noqa: S311 (synthetic fixture)
+    used: set[tuple[str, ...]] = set()
+
+    def generate(depth: int, count: int) -> list[Task]:
+        paths = list(permutations(SEEDS, depth))
+        rng.shuffle(paths)
+        batch = []
+        for path in paths:
+            if path in used:
+                continue
+            rows = [[rng.randint(-6, 9) for _ in range(rng.randint(5, 9))] for _ in range(7)]
+            current = state(rows)
+            for op in path:
+                answer = expected(op, current)
+                if isinstance(answer, str) or answer["rows"][:4] == current["rows"][:4]:
+                    break
+                current = answer
+            else:
+                if current["rows"][:4] == rows[:4]:
+                    continue
+                used.add(path)
+                batch.append(
+                    Task(path, state(rows[:4]), state(current["rows"][:4]), state(rows[4:]), state(current["rows"][4:]))
+                )
+                if len(batch) == count:
+                    return batch
+        raise RuntimeError("Insufficient distinct synthetic tasks")
+
+    return generate(2, 24), generate(2, 10) + generate(3, 10)
+
+
+class Network:
+    def __init__(self, runner: Runner, checkpoint: str | None) -> None:
+        self.runner, self.checkpoint = runner, checkpoint
+        self.runs: list[str] = []
+        self.cells: dict[str, Cell] = {}
+
+    async def freeze(self) -> Catalog:
+        r = self.runner
+        if not r.cells or not r.guard:
+            raise RuntimeError("A dedicated research daemon is required")
+        driver = r.programs.get("driver")
+        grants = [{"id": f"g-{n}", "to": "*", "action": "call", "on": {"program": n}} for n in SEEDS]
+        r.guard.access.set_plan({"grants": grants}, "dry")
+        for name in SEEDS:
+            if not r.cells.admit(driver, r.programs.get(name), "apply"):
+                raise RuntimeError(f"Admission refused for {name}")
+        caller = await self.call({})
+        catalog = Catalog.freeze(r, caller, K)
+        self.cells = {c.name: c for c in catalog.cells}
+        if sorted(self.cells) != sorted(NAMES):
+            raise RuntimeError("Wrong catalog")
+        return catalog
+
+    async def call(self, inputs: State) -> Run:
+        run = await asyncio.wait_for(
+            self.runner.call(program="driver", function="start", inputs=inputs, model="off"), 30
+        )
+        if run.status != "done" or not run.result or run.checkpoint != self.checkpoint:
+            raise RuntimeError(f"Driver failed or changed checkpoint: {run.result}")
+        self.runs.append(run.id)
+        return run
+
+    async def apply(self, cell: Cell, before: State) -> State:
+        program = cell.name.split(".")[0]
+        if self.runner.programs.get(program, cell.version).commit_sha != cell.commit:
+            raise RuntimeError("Cell changed after freeze")
+        run = await self.call({"cell": program, "version": cell.version, "state": before})
+        if len(run.called) != 1 or run.called[0].get("mode") != "inline" or run.called[0]["program"] != program:
+            raise RuntimeError(f"Unexpected application: {run.called}")
+        answer = (run.result or {}).get("data")
+        if not isinstance(answer, dict) or expected(program, before) != answer:
+            raise RuntimeError("Independent oracle disagrees")
+        return answer
+
+    async def score(self, episode: Episode, task: Task) -> bool:
+        if episode.terminal != "goal":
+            return False
+        result = task.hidden
+        for name in episode.path:
+            cell = self.cells[name]
+            if not cell.accepts(result):
+                return False
+            result = await self.apply(cell, result)
+        return result == task.target
+
+    def audit(self, data: Path) -> int:
+        records = Records(data).all()
+        if self.runner.parked or {r.id for r in records} != set(self.runs):
+            raise RuntimeError("Unaccounted runs")
+        for run in records:
+            if (
+                run.model_access != "off"
+                or run.checkpoint != self.checkpoint
+                or not run.outcome
+                or any(run.outcome[k] for k in ("model_calls", "model_tunnels", "inference_tokens", "proposals_made"))
+                or run.outcome["calls_made"] != len(run.called)
+            ):
+                raise RuntimeError(f"Invalid evidence in {run.id}")
+        return len(records)
+
+
+async def network(root: Path, digest: str | None) -> Network:
+    config = Config(
+        root / "data", "local", "http://127.0.0.1:1", 0, 0, "ab" * 32, Path(rrotor.__file__).parent, root, research=True
+    )
+    runner = Daemon(config, await probe()).runner
+    if digest is None:
+        install_cells(runner)
+    return Network(runner, digest)
+
+
+def report(**fields: Any) -> None:
+    print(json.dumps(fields, sort_keys=True, separators=(",", ":")), flush=True)
+
+
+async def check(root: Path) -> None:
+    training, evaluation = tasks()
+    source = root / "train"
+    data = source / "data"
+    path = root / "snapshot.bundle"
+    net = await network(source, None)
+    learned = Weights({})
+    try:
+        catalog = await net.freeze()
+        for index, task in enumerate(training):
+            first = len(net.runs)
+            episode = await reason(
+                catalog,
+                learned,
+                task.initial,
+                describe=task.describe,
+                distance=task.distance,
+                apply=net.apply,
+                budget=TRAIN,
+                descent=False,
+            )
+            exact = await net.score(episode, task)
+            learned = learned.learn(episode.path, reward=int(exact) * 2, baseline=1, rate=240, bound=960, prune=12)
+            report(phase="train", task=index, exact=exact, episode=asdict(episode), runs=net.runs[first:])
+    finally:
+        await net.runner.shutdown()
+    train_runs = net.audit(data)
+    for name in SEEDS:
+        write_json(data / "research/weights" / f"{name}.json", dict(learned.rows.get(f"{name}.apply", {})))
+    digest = Checkpoints(data, research=True).export(["driver", *SEEDS], path)
+    target = root / "evaluate"
+    destination = target / "data"
+    await Checkpoints(destination, research=True).restore(path, digest)
+    frozen = Weights({f"{name}.apply": read_json(destination / "research/weights" / f"{name}.json") for name in SEEDS})
+    if frozen != learned or not frozen.rows:
+        raise RuntimeError("Weights missing or changed during restore")
+    controls = {"semantic": None, "learned": frozen, "equal": Weights({}), "shuffled": frozen.permuted(NAMES, SEED)}
+    report(
+        phase="snapshot",
+        digest=digest,
+        catalog=catalog.digest(),
+        weights={n: dict(row) for n, row in frozen.rows.items()},
+        seed=SEED,
+        k=K,
+        train_budget=asdict(TRAIN),
+        eval_budget=asdict(EVAL),
+    )
+    net = await network(target, digest)
+    solved: Counter[str] = Counter()
+    ranks = []
+    matched = 0
+    try:
+        restored = await net.freeze()
+        if restored.digest() != catalog.digest():
+            raise RuntimeError("Catalog changed during restore")
+        for index, task in enumerate(evaluation):
+            reference = f"{task.reference[0]}.apply"
+            names = [c.name for c in restored.retrieve(task.initial, task.describe(task.initial))]
+            ranks.append(names.index(reference) + 1 if reference in names else 0)
+            seen: dict[str, Any] = {}
+            for descent in (False, True):
+                baseline = None
+                for arm, weights in controls.items():
+                    first = len(net.runs)
+                    episode = await reason(
+                        restored,
+                        weights,
+                        task.initial,
+                        describe=task.describe,
+                        distance=task.distance,
+                        apply=net.apply,
+                        budget=EVAL,
+                        descent=descent,
+                    )
+                    if arm == "semantic":
+                        baseline = episode
+                    if arm == "equal" and episode != baseline:
+                        raise RuntimeError("Equal weights changed retrieval order")
+                    for step in episode.steps:
+                        key = identity(step.decision.state)
+                        candidates = step.decision.candidates
+                        if key in seen:
+                            matched += 1
+                        if seen.setdefault(key, candidates) != candidates:
+                            raise RuntimeError("Matched candidate scores diverged")
+                    exact = await net.score(episode, task)
+                    search = "descent" if descent else "bounded"
+                    solved[f"{search}/{arm}"] += int(exact)
+                    report(
+                        phase="evaluation",
+                        checkpoint=digest,
+                        task=index,
+                        arm=arm,
+                        search=search,
+                        exact=exact,
+                        goal=task.goal,
+                        reference_rank=ranks[-1],
+                        episode=asdict(episode),
+                        runs=net.runs[first:],
+                    )
+    finally:
+        await net.runner.shutdown()
+    report(
+        phase="summary",
+        tasks=len(evaluation),
+        training_runs=train_runs,
+        evaluation_runs=net.audit(destination),
+        solved=dict(solved),
+        matched_decisions=matched,
+        model_calls=0,
+        inference_tokens=0,
+        reference_recall=sum(bool(rank) for rank in ranks) / len(ranks),
+        reference_mrr=sum(1 / rank for rank in ranks if rank) / len(ranks),
+    )
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="rr-") as folder:
+        asyncio.run(check(Path(folder)))

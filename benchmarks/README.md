@@ -1,5 +1,8 @@
 # Benchmarks
 
+The [Phase 2 field check](../docs/research/phase2-field.md) compares four selection methods under
+two search policies on 20 synthetic tasks. It emits per-step candidates, activations and energy as JSONL.
+
 The [Phase 1 isolation check](../docs/research/phase1-isolation.md#paired-check) runs an offline
 model fixture through the Linux sandbox and keyed proxy, then verifies both arms from the run records.
 

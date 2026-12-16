@@ -85,7 +85,7 @@ checkpoint.
 | Experiment | Tests | State |
 |---|---|---|
 | 1. Field ablation | A learned field against equal and shuffled weights, model-free | Running on 1.8.0. No result yet. Not evidence for H3. |
-| 2. Matched retrieval and inference independence | H1, H2 | Not started. Needs phases 0 to 2 of the plan. |
+| 2. Matched retrieval and inference independence | H1, H2 | [Phase 2 dry check](phase2-field.md) on synthetic tasks only. The held-out comparison still requires a frozen protocol. |
 | 3. Model and network at matched snapshots | H3: `Iₜ`, `D` | Not started. Needs phases 0 to 4. |
 | Acquisition comparison | Reciprocal learning | Not started. Needs phases 0 to 5. |
 
