@@ -1,0 +1,40 @@
+{
+  "name": "recall",
+  "functions": {
+    "fire": {
+      "description": "Recall associations for similar structures.",
+      "inputs": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "memory"
+        ],
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "memory": {
+            "type": "object",
+            "required": [
+              "signals",
+              "path",
+              "visits"
+            ],
+            "properties": {
+              "signals": {
+                "type": "object",
+                "required": [
+                  "abstraction.fire"
+                ]
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "calls": [
+        "reinforcement.weights"
+      ]
+    }
+  }
+}

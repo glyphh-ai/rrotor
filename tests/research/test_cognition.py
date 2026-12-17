@@ -3,6 +3,7 @@
 import importlib.util
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 from rrotor.testing import Harness
 from rrotord.manifest import read
@@ -47,3 +48,78 @@ def test_heartbeat_refuses_injected_state_or_missing_cells(tmp_path):
         h = Harness(load("heartbeat"), tmp_path)
         assert h.call("tick", inputs).status == "failed"
         assert not h.call_calls and not h.recurred
+
+
+def test_frozen_language_and_reflection_get_no_guidance(tmp_path):
+    initial = Harness(load("language"), tmp_path, local_model=lambda _: "draft")
+    first = initial.call("fire", {"prompt": "unchanged", "memory": {}}).data
+    assert initial.local_model_requests == [{"prompt": "unchanged", "max_tokens": 4096}]
+    memory: dict[str, Any] = {"path": ["language.fire"], "signals": {"language.fire": first["signal"]}}
+    reflection = Harness(load("reflection"), tmp_path, local_model=lambda _: "revision")
+    signal = reflection.call("fire", {"prompt": "unchanged", "memory": memory}).data["signal"]
+    assert reflection.local_model_requests == [
+        {"prompt": "unchanged", "turns": [("draft", "unchanged")], "max_tokens": 4096}
+    ]
+    memory["path"].append("reflection.fire")
+    memory["signals"]["reflection.fire"] = signal
+    assert load("expression").fire(None, {"memory": memory}).data == {"answer": "revision"}
+
+
+def test_independent_grading_and_symmetric_recall(tmp_path):
+    database = tmp_path / "edges.db"
+
+    def call(name: str, inputs: dict[str, Any]):
+        return Harness(load("reinforcement"), tmp_path, database=database).call(name, inputs)
+
+    def grade(expected: str):
+        h = Harness(
+            load("evaluation"),
+            tmp_path,
+            calls={
+                "reinforcement.record": lambda inputs: call("record", inputs),
+                "abstraction.fire": lambda inputs: load("abstraction").fire(None, inputs),
+            },
+        )
+        return h.call(
+            "grade",
+            {
+                "prompt": "a b a",
+                "episode": "ep",
+                "answer": "ok",
+                "expected": expected,
+                "path": ["left.fire", "right.fire", "left.fire"],
+            },
+        )
+
+    assert grade("ok").data == {"correct": True, "added": True}
+    assert grade("ok").data["added"] is False
+    assert grade("other").status == "failed"
+    shape = load("abstraction").fire(None, {"prompt": "z y z"}).data["signal"]
+    memory = {"signals": {"abstraction.fire": shape}}
+    recalled = Harness(load("recall"), tmp_path, calls={"reinforcement.weights": lambda x: call("weights", x)})
+    got = recalled.call("fire", {"memory": memory}).data["signal"]
+    assert got == {"episodes": 1, "rows": {"left.fire": {"right.fire": 6}, "right.fire": {"left.fire": 6}}}
+    assert call("weights", {"shape": "x"}).data == {"episodes": 0, "rows": {}}
+
+
+def test_association_can_change_activation(tmp_path):
+    names = ["left.fire", "right.fire", "other.fire"]
+    memory: dict[str, Any] = {"path": ["other.fire"], "signals": {}, "visits": {"other.fire": 1}}
+    inputs = {"prompt": "x", "cells": names, "purposes": {n: "" for n in names}, "memory": memory}
+
+    def select() -> Any:
+        h = Harness(
+            load("cog_field"),
+            tmp_path,
+            calls={
+                "attention.score": lambda x: load("attention").score(None, x),
+                "curiosity.score": lambda x: load("curiosity").score(None, x),
+            },
+        )
+        return h.call("choose", inputs).data
+
+    first = select()
+    other = next(n for n in names[:2] if n != first["cell"])
+    memory["signals"]["recall.fire"] = {"episodes": 1, "rows": {other: {"other.fire": 6}, "other.fire": {other: 6}}}
+    learned = select()
+    assert learned["cell"] == other and learned["final_energy"] <= learned["initial_energy"]

@@ -1,0 +1,38 @@
+{
+  "name": "reflection",
+  "functions": {
+    "fire": {
+      "description": "Revisit a draft response.",
+      "inputs": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "memory"
+        ],
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "memory": {
+            "type": "object",
+            "required": [
+              "signals",
+              "path",
+              "visits"
+            ],
+            "properties": {
+              "signals": {
+                "type": "object",
+                "required": [
+                  "language.fire"
+                ]
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "local_model": true
+}

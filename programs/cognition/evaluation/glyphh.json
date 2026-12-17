@@ -1,0 +1,46 @@
+{
+  "name": "evaluation",
+  "functions": {
+    "grade": {
+      "description": "Compare a completed answer against a test reference.",
+      "inputs": {
+        "type": "object",
+        "required": [
+          "episode",
+          "path",
+          "prompt",
+          "answer",
+          "expected"
+        ],
+        "properties": {
+          "episode": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*\\.fire$"
+            },
+            "minItems": 1
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "answer": {
+            "type": "string"
+          },
+          "expected": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "calls": [
+        "abstraction.fire",
+        "reinforcement.record"
+      ]
+    }
+  }
+}

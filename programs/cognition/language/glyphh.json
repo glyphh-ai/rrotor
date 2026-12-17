@@ -1,0 +1,35 @@
+{
+  "name": "language",
+  "functions": {
+    "fire": {
+      "description": "Generate text in response to the request.",
+      "inputs": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "memory"
+        ],
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "memory": {
+            "type": "object",
+            "required": [
+              "signals",
+              "path",
+              "visits"
+            ],
+            "properties": {
+              "signals": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "local_model": true
+}

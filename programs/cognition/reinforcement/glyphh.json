@@ -1,0 +1,61 @@
+{
+  "name": "reinforcement",
+  "functions": {
+    "record": {
+      "description": "Commit a scored path once.",
+      "inputs": {
+        "type": "object",
+        "required": [
+          "episode",
+          "path",
+          "shape",
+          "reward"
+        ],
+        "properties": {
+          "episode": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*\\.fire$"
+            },
+            "minItems": 1
+          },
+          "shape": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "reward": {
+            "enum": [
+              -1,
+              1
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "weights": {
+      "description": "Read learned pair weights.",
+      "inputs": {
+        "type": "object",
+        "required": [
+          "shape"
+        ],
+        "properties": {
+          "shape": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "databases": [
+    "sqlite"
+  ]
+}

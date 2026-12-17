@@ -1,0 +1,30 @@
+{
+  "name": "curiosity",
+  "functions": {
+    "score": {
+      "description": "Measure novelty within the episode.",
+      "inputs": {
+        "type": "object",
+        "required": [
+          "cells",
+          "visits"
+        ],
+        "properties": {
+          "cells": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*\\.fire$"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "visits": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

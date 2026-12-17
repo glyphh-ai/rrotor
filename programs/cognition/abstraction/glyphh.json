@@ -1,0 +1,34 @@
+{
+  "name": "abstraction",
+  "functions": {
+    "fire": {
+      "description": "Describe structure and repeated tokens.",
+      "inputs": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "memory"
+        ],
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "memory": {
+            "type": "object",
+            "required": [
+              "signals",
+              "path",
+              "visits"
+            ],
+            "properties": {
+              "signals": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

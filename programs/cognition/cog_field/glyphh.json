@@ -1,0 +1,42 @@
+{
+  "name": "cog_field",
+  "functions": {
+    "choose": {
+      "description": "Select one eligible firing cell.",
+      "inputs": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "memory",
+          "cells",
+          "purposes"
+        ],
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "memory": {
+            "type": "object"
+          },
+          "cells": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*\\.fire$"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "purposes": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "calls": [
+        "attention.score",
+        "curiosity.score"
+      ]
+    }
+  }
+}

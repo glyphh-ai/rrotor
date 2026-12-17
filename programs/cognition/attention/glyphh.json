@@ -1,0 +1,24 @@
+{
+  "name": "attention",
+  "functions": {
+    "score": {
+      "description": "Measure overlap with the request.",
+      "inputs": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "purposes"
+        ],
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "purposes": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

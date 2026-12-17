@@ -1,0 +1,37 @@
+{
+  "name": "expression",
+  "functions": {
+    "fire": {
+      "description": "Return the latest answer.",
+      "inputs": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "memory"
+        ],
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "memory": {
+            "type": "object",
+            "required": [
+              "signals",
+              "path",
+              "visits"
+            ],
+            "properties": {
+              "signals": {
+                "type": "object",
+                "required": [
+                  "language.fire"
+                ]
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}
