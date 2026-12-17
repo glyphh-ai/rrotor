@@ -67,6 +67,8 @@ def brought_in(version: Version) -> dict[str, Any]:
         for name, held in (("data", m.data), ("folders", m.folders), ("propose", m.propose), ("grades", m.grades))
         if held
     ]
+    if m.local_model:
+        reach.append("local_model")
     reach += [f"database:{d}" for d in m.databases] + [f"part:{n}" for n in m.needs]
     functions, links = m.functions.items(), m.connections.items()
     return {

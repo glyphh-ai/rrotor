@@ -15,6 +15,9 @@ without one is a failed run's, or is raised inside a cluster or at start.
 |---|---|---|
 | `E_RESEARCH` | 400 | The model switch or offline checkpoints require research mode |
 | `E_MODEL` | 400 | A program call's model setting is neither `on` nor `off` |
+| `E_LOCAL_MODEL` | in a program | The local provider is unconfigured, unreachable or returned an unusable response |
+| `E_MODEL_INPUT` | in a program | Invalid prompt or output token limit for local inference |
+| `E_MODEL_UNDECLARED` | in a program | The program omitted `"local_model": true` |
 | `E_MODEL_OFF` | Run or 403 | A run needs a disabled capability, or continuing it would change its model policy |
 | `E_TRAJECTORY_DENIED` | Run | The learner commit or requested cell lacks an operator grant, or this is a trial |
 | `E_TRAJECTORY` | Run | Invalid observation query or failure to retain an observation |
@@ -136,7 +139,7 @@ In a program each is a `ConnectionsError` with the code. A tool that ran and fai
 | Code | Status | When |
 |---|---|---|
 | `E_CLI_INPUTS` | 400 | Too many or too long arguments, stdin or files |
-| `E_INFERENCE_BUDGET` | a run's result | An inference budget was spent while the run went: the proxy refused a keyed host's request 429 ([inference](../concepts/inference.md)) |
+| `E_INFERENCE_BUDGET` | a run's result | An inference budget blocked a local or keyed model request ([inference](../concepts/inference.md)) |
 | `E_CLI_DENIED` | 403 | The arguments match no `allow` pattern |
 | `E_CLI_DECLINED` | failed run | The person declined a command that needed approval |
 | `E_CLI_EXEC` | failed run | The command could not start |

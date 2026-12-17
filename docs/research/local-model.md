@@ -1,0 +1,78 @@
+# Learning with a local model
+
+On December 17, 2026, two rrotor programs used the Mac's cached
+`mlx-community/Meta-Llama-3-8B-Instruct-4bit` weights through MLX LM 0.32.2
+in offline mode. The [advisor](../../benchmarks/local_model/advisor/program.py)
+called [`ctx.local_model`](../concepts/local-model.md) directly. The
+[learner](../../benchmarks/local_model/learner/program.py) ran the checks,
+retried through `ctx.recur` and stored verified operations in SQLite. Neither
+program used a CLI. The model weights stayed fixed.
+
+## Results
+
+The first task keeps the last occurrence of each value in order. The second also
+doubles the remaining values. Each row below started with fresh storage. The advisor saw
+input/output examples, the operation definitions, previous proposals that failed and a
+new counterexample on a failed check. It could suggest up to five operations at a time
+and had four attempts per task.
+
+| Mode | First task | Second task | Local calls | Tokens |
+|---|---|---|---:|---:|
+| `raw` | All four proposals failed | Skipped | 4 | 926 |
+| `repair` | Passed after one edit to proposal two | Failed even with the saved sequence in the prompt | 6 | 1,447 |
+| `memory` | Passed after the same edit | Passed after restart with model access off | 2 | 422 |
+
+The learner tried replacing, inserting or deleting one operation in a proposed sequence.
+It checked edits against the visible examples first. Llama's second proposal was
+`reverse → unique → sort`. The learner replaced the final sort with a reversal.
+Reversing first makes the last occurrence the first one seen by `unique`. Reversing again
+restores the required ordering.
+
+In the memory run, the learner also tried the second task **before** learning anything,
+with model access off. One edit to an empty sequence gave eight single operations.
+None fit the examples. After learning the first task, the check restarted the daemon
+against the same data directory with the model provider removed and model access disabled.
+It now had a saved operation to edit. Its tenth candidate, `double → saved`, passed.
+For example, `[9, 2, 9, -4, 2, 11, 11]` became `[18, -8, 4, 22]`.
+
+The gate for each accepted sequence checked all 1,365 lists of length 0–5 over
+`{-2, 0, 1, 3}`. A separate calculation sorted values by their final index to check
+256 new lists of length 6–40 per task. All 512 results matched. The transfer and replay
+runs each recorded zero model calls, CLI calls, program calls and inference tokens.
+
+## Scope
+
+This demonstrates persistent reuse of executable steps on two related tasks. We added
+the one-edit search after observing the raw failures, then tried starting from memory
+after the hint failed. The learner had a supplied verifier, eight primitives and explicit
+access to the first solution. The two model-off searches had different candidate sets.
+The experiment does not establish that Llama was necessary, that learned field weights
+helped, or that the effect generalizes to structurally new problems.
+
+## Reproduction
+
+Start a [local server](../concepts/local-model.md#setup) with a cached model.
+Run the [check](../../benchmarks/local_model/check.py) from the repository root.
+The default host command uses temporary data and the project's unsandboxed test launcher
+with only the two synthetic programs. Generated text is parsed as data.
+
+```sh
+uv run python benchmarks/local_model/check.py --model default_model --port 18087 --mode memory
+```
+
+The reported runs used the Linux sandbox in a dedicated rrotor image, with Docker Desktop
+on the same Mac as the server. Use a trusted local rrotor image with its usual sandbox
+settings. The source mounts supply the new runtime and the test helpers.
+
+```sh
+docker run --rm --pull=never \
+  --security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=unconfined \
+  -v "$PWD/src:/work/src:ro" -v "$PWD/tests:/work/tests:ro" -v "$PWD/scripts:/work/scripts:ro" \
+  -v "$PWD/benchmarks/local_model:/work/benchmarks/local_model:ro" \
+  --entrypoint /opt/rrotord/bin/python ghcr.io/glyphh-ai/rrotor:latest \
+  /work/benchmarks/local_model/check.py --sandbox --host host.docker.internal --mode memory
+```
+
+Use `--mode raw` or `--mode repair` to reproduce the other conditions. A failed task
+exits nonzero after printing its attempts and usage. Responses can vary with the model
+and server. The check removes temporary data on exit.

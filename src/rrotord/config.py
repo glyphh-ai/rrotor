@@ -33,6 +33,7 @@ from rrotor_research.models import Models
 from rrotord.errors import RrotorError
 from rrotord.folders import roots_of
 from rrotord.keys import public_key
+from rrotord.local_model import LocalModel
 
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 NODE_ID = re.compile(r"^[a-z0-9-]{1,63}$")
@@ -153,6 +154,7 @@ class Config:
     call_runs: int = 32
     research: bool = False
     models: Models | None = None
+    local_model: LocalModel | None = None
     call_seconds: int = 900
     # RROTOR_INFERENCE_DAILY_TOKENS, _PERSON_DAILY_TOKENS, _RUN_TOKENS: the inference tokens the keyed hosts may
     # answer a day, a day for one person, and in one run (rrotord/inference.py); none: no budget
@@ -568,6 +570,11 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         redis_maxmemory=redis_maxmemory(env),
         call_runs=count(env, "RROTOR_CALL_RUNS", 32),
         research=research,
+        local_model=LocalModel(
+            name, env.get("RROTOR_LOCAL_MODEL_HOST", "127.0.0.1"), whole(env, "RROTOR_LOCAL_MODEL_PORT", 8080, 1, 65535)
+        )
+        if (name := env.get("RROTOR_LOCAL_MODEL", "").strip())
+        else None,
         models=Models.configured(on_off(env, "RROTOR_MODEL", "on"), env.get("RROTOR_MODEL_HOSTS", ""))
         if research
         else None,

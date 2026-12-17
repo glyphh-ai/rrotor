@@ -213,6 +213,7 @@ class Daemon:
             call_runs=c.call_runs,
             research=c.research,
             models=c.models,
+            local_model=c.local_model,
             call_seconds=float(c.call_seconds),
             chain_tokens=c.chain_tokens,
             warm=c.warm,

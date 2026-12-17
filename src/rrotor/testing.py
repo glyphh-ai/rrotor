@@ -806,6 +806,7 @@ class Harness:
         declared: Iterable[str] | None = None,
         database: Path | None = None,
         clis: Mapping[str, FakeCli | None] | None = None,
+        local_model: Callable[[str], str] | None = None,
         graph: FakeGraph | None = None,
         folders: Iterable[Mapping[str, str]] = (),
         ada: FakeAda | None = None,
@@ -854,6 +855,7 @@ class Harness:
         self.graph = graph or FakeGraph(None)  # ctx.graph: a manifest that names none refuses, as on rrotor
         self.clis = dict(clis or {})  # the CLIs the manifest names: None for one not on the rrotor
         self.cli_calls: list[tuple[str, list[str], str | None]] = []
+        self.local_model = local_model
         self.agent_calls: list[tuple[str, str]] = []  # each prompt a program sent an agent: (the CLI, the prompt)
         self.secrets = Secrets(declared if declared is not None else (secrets or {}), secrets)
         self.data, self.clearance, self.caller = data, clearance, caller
@@ -953,6 +955,11 @@ class Harness:
         return {"status": "done", "data": {**ask, "score": float(score), "by": "run:test", "at": "now"}}
 
     def _cli(self, ask: dict[str, Any]) -> dict[str, Any]:
+        if "local_model" in ask:
+            if self.local_model is None:
+                reason = "This test provides no local model."
+                return {"status": "failed", "data": {"code": "E_MODEL_UNDECLARED", "reason": reason}}
+            return {"status": "done", "data": self.local_model(ask["local_model"]["prompt"])}
         if "call" in ask:
             return self._call(ask["call"])
         if "recur" in ask:

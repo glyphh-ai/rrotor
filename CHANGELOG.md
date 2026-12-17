@@ -10,6 +10,8 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+- Add [local model inference](docs/concepts/local-model.md) through `ctx.local_model`, including
+  budget checks, checkpointed replies and a [model-off reuse check](docs/research/local-model.md).
 - Add an opt-in [information preservation experiment](docs/research/preservation.md)
   for the eight list operations, including an independent check of the field signal.
 - Compare [remaining-goal scoring](docs/research/remaining-goal.md) with ordinary goal overlap.

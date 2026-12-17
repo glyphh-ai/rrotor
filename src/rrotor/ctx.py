@@ -22,6 +22,7 @@ from rrotor.errors import (
     ComposeError,
     DatabaseUndeclared,
     GradeError,
+    LocalModelError,
     LoopError,
     NotJson,
     ProposeError,
@@ -377,6 +378,21 @@ class Ctx:
         """A connection the manifest names (`connections`), reached by rrotor: `.tools()` and `.call(tool,
         arguments)`, which answers the tool's result. Not named: E_CONNECTION_UNDECLARED."""
         return self.connections(name)
+
+    def local_model(self, prompt: str, *, max_tokens: int = 512, key: str | None = None) -> str:
+        """Ask the daemon's local model for text. Identical requests share a checkpoint within this run.
+        Supply a distinct key for a fresh sample. Requires local_model in glyphh.json."""
+        given = {"prompt": prompt, "max_tokens": max_tokens}
+        digest = hashlib.sha256(json.dumps([given, key]).encode()).hexdigest()
+
+        def complete() -> str:
+            answer = self._request({"local_model": given})
+            data = answer["data"]
+            if answer["status"] != "done":
+                raise LocalModelError(data["reason"], data["code"])
+            return str(data)
+
+        return str(self.checkpoint(f"local_model:{digest}", complete))
 
     def agent(self, name: str, approve: bool = False) -> Agent:
         """A session with a CLI on this rrotor spoken to as an agent (named in the manifest's `clis`; one whose own

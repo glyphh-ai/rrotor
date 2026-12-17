@@ -10,7 +10,7 @@ from rrotord.errors import BadRequest, RrotorError
 from rrotord.manifest import HOST, Manifest
 
 OFF = "E_MODEL_OFF"
-WHY = "Model access is off. This run cannot use CLIs, agents, connections or model hosts."
+WHY = "Model access is off. This run cannot use CLIs, agents, connections, local models or model hosts."
 
 # Include the inference endpoints of the built-in CLIs and common third-party gateways.
 HOSTS = frozenset(
@@ -87,7 +87,13 @@ class Models:
         )
 
     def refuses(self, manifest: Manifest) -> bool:
-        return bool(manifest.kind == "cli" or manifest.clis or manifest.connections or self.exposed(manifest))
+        return bool(
+            manifest.kind == "cli"
+            or manifest.clis
+            or manifest.connections
+            or manifest.local_model
+            or self.exposed(manifest)
+        )
 
 
 def select(policy: Models | None, requested: str | None, chain: dict[str, Any] | None) -> str | None:

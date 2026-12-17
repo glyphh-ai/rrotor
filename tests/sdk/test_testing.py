@@ -203,3 +203,14 @@ def test_an_agent_that_fails_a_turn_or_cannot_end_raises_with_its_code():
         "agent": {"session": None, "approve": False, "prompt": "hello", "files": {"a": "b"}},
     }
     assert asked[2] == {"cli": "gemini", "agent": {"session": "r1", "approve": False, "end": True}}
+
+
+def test_local_model_harness(tmp_path):
+    def start(ctx, inputs):
+        return Result.done([ctx.local_model("hello", key=key) for key in (None, None, "new")])
+
+    program = module(start=start)
+    assert Harness(program, tmp_path).call("start").data["code"] == "E_MODEL_UNDECLARED"
+    replies = iter(["one", "two"])
+    h = Harness(program, tmp_path, local_model=lambda prompt: prompt + next(replies))
+    assert h.call("start") == Result.done(["helloone", "helloone", "hellotwo"])

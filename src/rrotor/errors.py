@@ -151,6 +151,14 @@ class DuckError(ProgramError):
         return cls('This program reads with DuckDB: writing needs "duck": "write" in glyphh.json.', "E_DUCK_READONLY")
 
 
+class LocalModelError(ProgramError):
+    """The local model refused a request or failed to answer it."""
+
+    def __init__(self, message: str, code: str = "E_LOCAL_MODEL") -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class CallError(ProgramError):
     """`ctx.call` refused or failed: a function the manifest's `calls` does not name (E_CALL_UNDECLARED), no grant
     of `call` (E_CALL_DENIED), its chain's budget spent (E_BUDGET), or the child run's own failure, with its

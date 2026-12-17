@@ -89,6 +89,7 @@ from rrotord.graph import WRITES, Graph
 from rrotord.guard import Guard
 from rrotord.inference import Inference, Meter, total
 from rrotord.lineage import Chains, Loops, Once
+from rrotord.local_model import LocalModel
 from rrotord.manifest import CALLEE, OWN_ADDRESS, Manifest, check_inputs, names_callee
 from rrotord.otel import Telemetry
 from rrotord.parts import KNOWN, Parts
@@ -240,6 +241,7 @@ class Runner:
         live: Pool | None = None,
         research: bool = False,
         models: model_policy.Models | None = None,
+        local_model: LocalModel | None = None,
     ) -> None:
         self.call_runs, self.call_seconds = call_runs, call_seconds
         self.chain_tokens = chain_tokens  # the inference tokens one chain's runs may spend together; none: no budget
@@ -254,6 +256,7 @@ class Runner:
         data = records.root.parent
         self.cells = Admissions(data, programs) if research else None
         self.trajectories = Trajectories(data) if research else None
+        self.local_model = local_model
         self.models = (models or model_policy.Models()) if research else None
         self.memo: dict[str, dict[str, str]] = {}  # chain -> digest of version, function and inputs -> child id
         self.chains, self.loops, self.once = Chains(data / "chains"), Loops(data / "loops"), Once(data / "once")
@@ -269,7 +272,7 @@ class Runner:
         self.budget_spent: dict[str, str] = {}  # the runs a budget refused, and why: each ends E_INFERENCE_BUDGET
         # what calls the programs' connections (rrotord/connections.py); none given: MCP ones only, with no licence
         self.connections = connections or Connections(vault, None)
-        self.connecting: dict[str, set[asyncio.Task[dict[str, Any]]]] = {}  # each run's connection calls in flight
+        self.connecting: dict[str, set[asyncio.Task[Any]]] = {}  # connection and local model calls in flight
         self.ada = ada  # the Ada models this rrotor keeps (rrotord/ada.py); none: it keeps none
         # the door every access to data passes (rrotord/guard.py): the catalog, the access plan, DuckDB; none: no
         # plan is kept, and no DuckDB
@@ -703,12 +706,13 @@ class Runner:
             spec["agent"] = {"prompt": run.inputs.get("prompt")}
         await self._start(run, found, mounts, None, None, cli=spec, function=CLI, hosts=sorted(hosts), **paths)
 
-    def _meter(self, run: Run) -> Meter:
-        """A CLI run's inference, as its proxy meets it: counted to the run, the program that ran the CLI (else the
-        CLI), its owner and the day; a budget spent is an audit event `inference.refused`, and the run ends
-        E_INFERENCE_BUDGET."""
+    def _meter(self, run: Run, *, local: bool = False) -> Meter:
+        """Charge local inference to the program and keyed CLI inference to the program that ran the CLI
+        (else the CLI). A spent budget is audited and ends the run with E_INFERENCE_BUDGET."""
         assert self.inference is not None  # noqa: S101  (only metered where it is kept)
-        program = run.caller.removeprefix("program:") if run.caller.startswith("program:") else run.program
+        program = run.program
+        if not local and run.caller.startswith("program:"):
+            program = run.caller.removeprefix("program:")
         owner = run.owner or "unknown"
 
         def refused(why: str) -> None:
@@ -1105,7 +1109,10 @@ class Runner:
             if follow
             else self.connections.call(run.program, manifest, name, tool, arguments, run.id, lineage)
         )
-        task = asyncio.ensure_future(made)
+        return await self._in_flight(run, made)
+
+    async def _in_flight[T](self, run: Run, made: Coroutine[Any, Any, T]) -> T:
+        task = asyncio.create_task(made)
         self.connecting.setdefault(run.id, set()).add(task)
         try:
             return await task
@@ -1180,6 +1187,29 @@ class Runner:
             with contextlib.suppress(RrotorError):
                 await self.resume(session, {"end": True})
 
+    async def _local_model(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
+        """A local model request stays with its calling run. The worker cannot supply a URL or model name."""
+        try:
+            self._held(run, "local model request")
+            if not self.programs.get(run.program, run.version).manifest.local_model:
+                raise Forbidden('Declare "local_model": true in glyphh.json.', code="E_MODEL_UNDECLARED")
+            if self.local_model is None or self.inference is None:
+                raise Unavailable("No local model configured on this rrotor.", code="E_LOCAL_MODEL")
+            payload = self.local_model.request(ask)
+            meter = self._meter(run, local=True)
+            if why := meter.spent():
+                raise Forbidden(why, code=BUDGET)
+            chain = self.chain_of(run)["id"]
+            spent = self.chain_spent(chain) + (self.tokens(run.id) if chain != run.id else 0)
+            if self.chain_tokens is not None and spent >= self.chain_tokens:
+                raise Forbidden("This chain's inference budget is spent.", code="E_BUDGET")
+            self._count(run, "model_calls")
+            self.records.log(run.id, {"event": "local_model", "model": self.local_model.name})
+            text = await self._in_flight(run, self.local_model.complete(payload, meter))
+            return {"status": "done", "data": text}
+        except RrotorError as err:
+            return failed("local_model", err.code, err.message)
+
     async def program_cli(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
         """A program's ctx.cli: one command of a CLI its manifest names, run as that CLI's own run (its sandbox, a
         HOME of the program's own, hosts, keys but no secret in its env, allow and deny patterns, audit), by the
@@ -1200,6 +1230,10 @@ class Runner:
             return self.program_find(run, ask["find"])
         if isinstance(ask.get("grade"), dict):  # ctx.grade: a score on another run
             return await self.program_grade(run, ask["grade"])
+        if isinstance(ask.get("local_model"), dict):
+            if run.model_access == "off":
+                return failed("local_model", model_policy.OFF, model_policy.WHY)
+            return await self._local_model(run, ask["local_model"])
         if run.model_access == "off" and not any(isinstance(ask.get(key), dict) for key in ("propose", "call")):
             return failed(CLI, model_policy.OFF, model_policy.WHY)
         if run.trial and run.network is not None and "propose" not in ask:

@@ -68,6 +68,17 @@ Linux dry check, each arm ran the same 100 inputs from one snapshot. The local p
 reported 100 calls and 700 tokens with the model enabled. With it disabled, the records showed zero
 calls and zero tokens. This checks isolation and accounting before testing learning.
 
+### Local open-weight model
+
+Programs can use [`ctx.local_model()`](docs/concepts/local-model.md) with a local chat server.
+The daemon handles the request, checks the model policy and meters tokens. No CLI login is required.
+
+In a [Linux sandbox check](docs/research/local-model.md), Llama 3 8B Instruct made two local
+proposals. The learner repaired one operation, verified the sequence on 1,365 lists and saved it.
+After restart with model access disabled, the learner used the sequence to solve a related task
+that failed with empty memory. Both sequences passed all **512 replay checks**. The learner
+used a supplied verifier and a one-edit search. The model weights stayed fixed.
+
 ### Phase 2 results
 
 The field chooses among up to six eligible operations at a time. The first-choice controller follows
@@ -137,7 +148,7 @@ The architecture has five elements:
 - **Persistent computational knowledge**: state, relationships, precedents and outcomes that later reasoning reads.
   *Built.*
 - **A shared, optional foundation-model interface**: a frozen model that interprets, proposes and synthesizes for
-  many cells. A cell can run without a model. *Built as `ctx.agent` and `ctx.cli`. The opt-in
+  many cells. A cell can run without a model. *Built as `ctx.agent`, `ctx.cli` and `ctx.local_model`. The opt-in
   [research switch](docs/research/phase1-isolation.md) blocks model access across a run and its descendants.*
 - **A recursive learning and verification mechanism**: what reasoning produces is kept only after independent
   verification. *Partly built: a program can propose a program, and a person approves it.*
@@ -174,7 +185,7 @@ What each part of the runtime is for in the architecture, and whether it does th
 | The context graph | persistent knowledge and relationships | built; it holds no learned weights |
 | DuckDB | computational data and analytical state | built |
 | Ada | a cell's decisions from precedents (HDC); not the associative field | built |
-| Agents and CLIs (`ctx.agent`, `ctx.cli`) | the optional foundation-model interface | keyed usage metered, opaque TLS counted by connection |
+| Agents, CLIs and local models (`ctx.agent`, `ctx.cli`, `ctx.local_model`) | the optional foundation-model interface | local and keyed usage metered, opaque TLS counted by connection |
 | Outcomes and grades | outcome feedback | recorded by the runtime. Research pilots learn from verified replay |
 | Run history | observed trajectories | status and counts, plus opt-in research trajectories for a pinned learner |
 | Z3 | verification of declared constraints | built |

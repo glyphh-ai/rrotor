@@ -1,0 +1,6 @@
+{
+  "name": "advisor",
+  "local_model": true,
+  "functions": {"propose": {}},
+  "limits": {"seconds": 130}
+}

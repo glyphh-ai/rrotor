@@ -40,6 +40,9 @@ is required, or malformed, stops it at start with `E_CONFIG`, naming the variabl
 | `RROTOR_LIVE_THREADS` | `16` | The runs one live worker serves at once; past it another is started, four a version at most (1 to 64) |
 | `RROTOR_RESEARCH` | `off` | Set to `on` only on a dedicated experiment instance. Allows deployment of [pure cells](../research/phase0-runtime.md#admission) and loads the local admission list at startup. |
 | `RROTOR_MODEL` | `on` | Research only. Set to `off` to deny model access to all runs. A caller cannot override this setting. |
+| `RROTOR_LOCAL_MODEL` | Empty | Enable [local inference](../concepts/local-model.md) with this server-side model identifier. |
+| `RROTOR_LOCAL_MODEL_HOST` | `127.0.0.1` | Local chat server host. Docker Desktop may use `host.docker.internal`. |
+| `RROTOR_LOCAL_MODEL_PORT` | `8080` | Local chat server port from 1 to 65535. |
 | `RROTOR_MODEL_HOSTS` | Empty | Research only. Comma-separated exact names or `*.example.org` patterns to add to the [model host list](../research/phase1-isolation.md#model-access). |
 | `RROTOR_ADMIN_KEYS_SHA256` | none | The runtime keys that are the admin's, by their SHA-256, comma-separated; none: every runtime key is |
 | `RROTOR_FOLDERS` | none | The folders of this machine a run may be given, absolute paths joined by `:` ([the machine's folders](../concepts/folders.md)) |
@@ -68,7 +71,7 @@ None is needed: everything that runs is free ([the licence](../concepts/licence.
 | `RROTOR_BACKUP_HOURS` | `24` | How often a backup is made |
 | `RROTOR_RESTORE`, `RROTOR_RESTORE_AT` | none | Set by Glyphh to restore a backup at the next boot: its key, and the time that asks for it (restored once per time) |
 | `RROTOR_CHAIN_TOKENS` | none | The inference tokens one chain's runs may spend together (`E_BUDGET`; [loops](../concepts/loops.md#chain-budgets)) |
-| `RROTOR_INFERENCE_DAILY_TOKENS`, `RROTOR_INFERENCE_PERSON_DAILY_TOKENS`, `RROTOR_INFERENCE_RUN_TOKENS` | unset | The inference tokens the keyed hosts may answer a day, one person's day and one run; once one is spent, the next request is refused 429 and the run fails `E_INFERENCE_BUDGET` ([inference](../concepts/inference.md)) |
+| `RROTOR_INFERENCE_DAILY_TOKENS`, `RROTOR_INFERENCE_PERSON_DAILY_TOKENS`, `RROTOR_INFERENCE_RUN_TOKENS` | unset | Daily, per-person daily and per-run token limits for keyed hosts and local inference. Once a limit is reached, the next request is refused and the run fails `E_INFERENCE_BUDGET` ([inference](../concepts/inference.md)) |
 | `RROTOR_TRIGGER_CONCURRENCY` | `4` | Triggered runs at once; the others wait in the queue ([triggers](../concepts/runs.md#triggers)) |
 | `RROTOR_TRIGGER_QUEUE` | `10000` | The events waiting past which a hook is refused 503 `E_QUEUE_FULL` (rrotor's own events are always kept) |
 | `RROTOR_DUCK_MAX` | `10g` | The bytes a program's DuckDB database holds at most, a whole number and a unit (`k`, `m`, `g`): a write that would take it past, and grows it, is rolled back, 507 `E_DUCK_FULL` ([pipelines](../operations/pipelines.md#the-size-cap)) |

@@ -752,6 +752,7 @@ class Manifest(BaseModel):
     # its worker is kept live and serves its calls on threads, sharing its module (rrotord/runner/live.py); false: a
     # process of its own for each run (it keeps one call's things in its globals, or runs what a person gave it)
     reuse: bool = True
+    local_model: bool = Field(False, strict=True, exclude_if=lambda value: not value)
     pure: bool = Field(False, strict=True, exclude_if=lambda value: not value)
     trajectory: bool = Field(False, strict=True, exclude_if=lambda value: not value)
     # it may propose a version of a program (ctx.propose): placed, screened, and waiting for the admin always
@@ -780,6 +781,7 @@ class Manifest(BaseModel):
                     or self.data
                     or self.secrets
                     or self.egress()
+                    or self.local_model
                     or self.databases
                 ):
                     raise ValueError("memo and pure cannot write, call out, request approvals or require secrets.")
@@ -863,6 +865,7 @@ class Manifest(BaseModel):
                 ("databases", self.databases),
                 ("needs", self.needs),
                 ("clis", self.clis),
+                ("local_model", self.local_model),
                 ("graph", self.graph),
                 ("ada", self.ada),
                 ("duck", self.duck),
@@ -975,7 +978,7 @@ class Manifest(BaseModel):
         DuckDB (the head's alone, as the vault is), or one that calls another program (a call runs on the head), or
         connections (their credentials in the head's vault): every call to it runs on the head."""
         local = self.graph is not None or self.ada is not None or self.duck is not None or self.calling
-        local = local or bool(self.connections)
+        local = local or self.local_model or bool(self.connections)
         return self.keeps_data or bool(self.secrets) or self.kind == "cli" or bool(self.clis) or local
 
     def writes(self, function: str) -> bool:

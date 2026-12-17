@@ -44,7 +44,7 @@ An individual `POST /v1/runs` or MCP `program_call` can request the following.
 The effective mode is recorded on the run. An off setting wins over any on setting. Calls,
 trigger descendants and loop iterations inherit it. The runner checks declared capabilities before
 starting a worker. Keep optional model work in a separate program so an off-mode caller can still
-perform deterministic work. A CLI, a program declaring CLIs or connections, and a program whose
+perform deterministic work. A CLI, a program declaring CLIs, local models or connections, and a program whose
 declared hosts overlap a model endpoint fail with `E_MODEL_OFF`. A waiting run whose effective mode
 would change after restart must be started afresh.
 

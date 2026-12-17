@@ -1,5 +1,8 @@
 # Benchmarks
 
+The [local model check](../docs/research/local-model.md) uses a real open-weight model,
+then restarts without it and checks reuse on fresh inputs.
+
 The [Phase 2 field check](../docs/research/phase2-field.md) compares four selection methods under
 two search policies on 20 synthetic tasks. It emits per-step candidates, activations and energy as JSONL.
 Pass `--pathways` for the [recursive credit check](../docs/research/pathways.md) with three additional

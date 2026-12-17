@@ -1,0 +1,26 @@
+{
+  "name": "pattern_loop",
+  "description": "Infer list transformations from examples, check them and remember a passing sequence.",
+  "databases": [
+    "sqlite"
+  ],
+  "functions": {
+    "learn": {
+      "writes": true,
+      "recurs": {
+        "max": 4,
+        "seconds": 600
+      },
+      "calls": [
+        "advisor.propose"
+      ]
+    },
+    "recall": {
+      "writes": false
+    }
+  },
+  "limits": {
+    "seconds": 150,
+    "memory_mb": 128
+  }
+}

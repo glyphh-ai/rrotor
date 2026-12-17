@@ -7,6 +7,10 @@ request on over HTTPS with the key set ([CLIs](clis.md), keys). So every request
 the proxy in the clear, and rrotor counts what it costs there (`rrotord/inference.py`): a program that runs an agent
 (`ctx.agent`), or Claude Code, Codex or Gemini as a CLI, is metered without asking anything of it.
 
+[Local model](local-model.md) responses also count toward the same budgets, using reported
+prompt and completion tokens. The daemon checks the budget before sending a local prompt and
+returns `E_INFERENCE_BUDGET` when it is exhausted.
+
 ## What is counted
 
 The proxy reads each response of a keyed host as it passes to the run, never holding it back (a stream reaches the
