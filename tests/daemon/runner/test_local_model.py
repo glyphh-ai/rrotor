@@ -136,3 +136,66 @@ async def test_bad_requests_and_server_errors(env, tmp_path):
         assert "too large" in (await error("large"))["reason"]
         assert (await error("usage"))["code"] == (await error("content"))["code"] == "E_LOCAL_MODEL"
     assert "Cannot reach" in (await error("offline"))["reason"]
+
+
+async def test_conversation_separates_prompt_and_observations(env, tmp_path):
+    sent = []
+
+    async def respond(request):
+        sent.append(await request.json())
+        return web.json_response(
+            {
+                "choices": [{"message": {"content": str(len(sent))}}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 1},
+            }
+        )
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", respond)
+    env.deploy(
+        """
+from rrotor import Result
+
+def start(ctx, inputs):
+    first = ctx.local_model("original", system="channel")
+    turns = [(first, "observed")]
+    second = ctx.local_model("original", system="channel", turns=turns)
+    again = ctx.local_model("original", system="channel", turns=turns)
+    return Result.done([first, second, again])
+""",
+        local_model=True,
+    )
+    runner = env.runner
+    runner.inference = Inference(tmp_path)
+    runner.models = Models()
+    async with TestServer(app) as server:
+        assert server.port is not None
+        runner.local_model = LocalModel("llama", port=server.port)
+        run = await runner.call(program="sample", function="start", inputs={})
+    assert run.result["data"] == ["1", "2", "2"]
+    assert run.outcome["model_calls"] == len(sent) == 2
+    assert run.outcome["inference_tokens"] == 12
+    assert sent[0]["messages"] == [{"role": "system", "content": "channel"}, {"role": "user", "content": "original"}]
+    assert sent[1]["messages"] == [
+        *sent[0]["messages"],
+        {"role": "assistant", "content": "1"},
+        {"role": "user", "content": "observed"},
+    ]
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"system": 42},
+        {"turns": "text"},
+        {"turns": [["a", "b"]] * 33},
+        {"turns": [{"role": "system"}]},
+        {"turns": [["reply"]]},
+        {"turns": [["reply", ""]]},
+        {"turns": [["reply", "é" * 32768]]},
+    ],
+)
+def test_reject_invalid_conversation(invalid):
+    with pytest.raises(RrotorError) as exc:
+        LocalModel("test").request({"prompt": "p", "max_tokens": 32, **invalid})
+    assert exc.value.code == "E_MODEL_INPUT"

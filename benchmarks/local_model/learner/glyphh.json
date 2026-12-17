@@ -16,6 +16,16 @@
       ]
     },
     "recall": {
+      "description": "Apply a previously saved list transformation to each row.",
+      "inputs": {
+        "type": "object",
+        "required": ["job", "rows"],
+        "properties": {
+          "job": {"enum": ["base", "extend"]},
+          "rows": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}}
+        },
+        "additionalProperties": false
+      },
       "writes": false
     }
   },

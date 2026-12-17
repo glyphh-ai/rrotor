@@ -856,6 +856,7 @@ class Harness:
         self.clis = dict(clis or {})  # the CLIs the manifest names: None for one not on the rrotor
         self.cli_calls: list[tuple[str, list[str], str | None]] = []
         self.local_model = local_model
+        self.local_model_requests: list[dict[str, Any]] = []
         self.agent_calls: list[tuple[str, str]] = []  # each prompt a program sent an agent: (the CLI, the prompt)
         self.secrets = Secrets(declared if declared is not None else (secrets or {}), secrets)
         self.data, self.clearance, self.caller = data, clearance, caller
@@ -959,6 +960,7 @@ class Harness:
             if self.local_model is None:
                 reason = "This test provides no local model."
                 return {"status": "failed", "data": {"code": "E_MODEL_UNDECLARED", "reason": reason}}
+            self.local_model_requests.append(ask["local_model"])
             return {"status": "done", "data": self.local_model(ask["local_model"]["prompt"])}
         if "call" in ask:
             return self._call(ask["call"])

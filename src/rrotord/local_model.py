@@ -26,13 +26,31 @@ class LocalModel:
 
     def request(self, ask: dict[str, Any]) -> dict[str, Any]:
         prompt, limit = ask.get("prompt"), ask.get("max_tokens")
-        if not isinstance(prompt, str) or not prompt.strip() or len(prompt.encode(errors="replace")) > 65536:
-            raise BadRequest("A local prompt needs 1 to 65536 bytes of text.", code="E_MODEL_INPUT")
+        messages = []
+        if "system" in ask:
+            messages.append({"role": "system", "content": ask["system"]})
+        messages.append({"role": "user", "content": prompt})
+        turns = ask.get("turns", [])
+        if not isinstance(turns, list) or len(turns) > 32:
+            raise BadRequest("A local conversation takes up to 32 turns.", code="E_MODEL_INPUT")
+        for turn in turns:
+            if not isinstance(turn, list) or len(turn) != 2:
+                raise BadRequest("Each turn needs an assistant reply and a user observation.", code="E_MODEL_INPUT")
+            messages.append({"role": "assistant", "content": turn[0]})
+            messages.append({"role": "user", "content": turn[1]})
+        size = 0
+        for message in messages:
+            text = message["content"]
+            if not isinstance(text, str) or not text.strip():
+                raise BadRequest("Each local message needs nonempty text.", code="E_MODEL_INPUT")
+            size += len(text.encode(errors="replace"))
+        if size > 65536:
+            raise BadRequest("A local conversation can contain up to 65536 bytes of text.", code="E_MODEL_INPUT")
         if type(limit) is not int or not 1 <= limit <= 4096:
             raise BadRequest("max_tokens must be an integer from 1 to 4096.", code="E_MODEL_INPUT")
         return {
             "model": self.name,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": messages,
             "max_tokens": limit,
             "temperature": 0,
             "stream": False,

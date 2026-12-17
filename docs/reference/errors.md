@@ -15,8 +15,9 @@ without one is a failed run's, or is raised inside a cluster or at start.
 |---|---|---|
 | `E_RESEARCH` | 400 | The model switch or offline checkpoints require research mode |
 | `E_MODEL` | 400 | A program call's model setting is neither `on` nor `off` |
+| `E_ACTION_LIMIT` | local chat | The [local chat program](../concepts/local-model.md#local-chat) stopped before a ninth action |
 | `E_LOCAL_MODEL` | in a program | The local provider is unconfigured, unreachable or returned an unusable response |
-| `E_MODEL_INPUT` | in a program | Invalid prompt or output token limit for local inference |
+| `E_MODEL_INPUT` | in a program | Invalid conversation, prompt or output token limit for local inference |
 | `E_MODEL_UNDECLARED` | in a program | The program omitted `"local_model": true` |
 | `E_MODEL_OFF` | Run or 403 | A run needs a disabled capability, or continuing it would change its model policy |
 | `E_TRAJECTORY_DENIED` | Run | The learner commit or requested cell lacks an operator grant, or this is a trial |

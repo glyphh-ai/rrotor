@@ -10,6 +10,8 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+- Add optional conversation turns to `ctx.local_model` and an opt-in [local chat program](docs/concepts/local-model.md#local-chat)
+  for model-requested discovery, calls and reviewed drafts.
 - Add [local model inference](docs/concepts/local-model.md) through `ctx.local_model`, including
   budget checks, checkpointed replies and a [model-off reuse check](docs/research/local-model.md).
 - Add an opt-in [information preservation experiment](docs/research/preservation.md)

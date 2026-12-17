@@ -79,6 +79,11 @@ After restart with model access disabled, the learner used the sequence to solve
 that failed with empty memory. Both sequences passed all **512 replay checks**. The learner
 used a supplied verifier and a one-edit search. The model weights stayed fixed.
 
+The [local chat experiment](docs/concepts/local-model.md#local-chat) gives the model a way
+to inspect its environment and invoke permitted functions. In a [puzzle run](docs/research/local-model.md#discovery-check),
+Llama discovered a saved function and corrected five invalid calls. It described the function's output
+and left the puzzle unanswered. It submitted no new program.
+
 ### Phase 2 results
 
 The field chooses among up to six eligible operations at a time. The first-choice controller follows

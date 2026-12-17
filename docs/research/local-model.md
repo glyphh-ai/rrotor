@@ -76,3 +76,35 @@ docker run --rm --pull=never \
 Use `--mode raw` or `--mode repair` to reproduce the other conditions. A failed task
 exits nonzero after printing its attempts and usage. Responses can vary with the model
 and server. The check removes temporary data on exit.
+
+## Discovery check
+
+On December 17, 2026 the local Llama 3 8B Instruct model received a table of button
+sequences and three-bit lamp readings with four missing readings. The original single
+message run guessed all four incorrectly. A second experiment kept the user message
+unchanged and added the [interface protocol](../concepts/local-model.md#local-chat)
+in a separate system message. It supplied no puzzle strategy or initial operation list.
+
+Two early runs exposed a formatting mismatch. Llama put commentary before a separate
+JSON paragraph, first when inspecting and then when calling a function. The bridge now
+accepts a complete final request paragraph. The existing recall program also now describes
+its required inputs in its manifest. Each replay started a fresh conversation.
+
+In the final run, Llama requested inspection. It saw the proposal operation and one
+granted function, `pattern_loop.recall`. It chose recall. Five calls failed input validation.
+On its sixth attempt it supplied integer arrays. The function applied the previous list
+experiment's stored sequence and returned three rows. Llama described those rows and
+ended the conversation without supplying any missing lamp readings.
+
+| Observation | Final run |
+|---|---:|
+| Local model calls | 8 |
+| Reported tokens across all calls, including repeated context | 21,871 |
+| Child calls requested / executed | 6 / 1 |
+| CLI calls / program proposals | 0 / 0 |
+| Missing readings answered | 0 of 4 |
+
+The model corrected its use of the interface within one conversation. This run supplied
+no evidence of a new persistent skill or a model-authored reasoning loop. The saved list
+transformation predated the puzzle. The bridge never received the answer key, a correctness
+signal, or a follow-up request to keep going.

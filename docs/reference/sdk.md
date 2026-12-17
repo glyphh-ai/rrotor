@@ -27,7 +27,7 @@ ctx.clearance                 # who asks, 0 to 1; 1 unless the call says (the pr
 ctx.caller                    # who called: "claude", or "schedule" for a run its schedule started (schedules)
 ctx.readonly                  # a cluster follower's run: its folders are read-only
 ctx.secrets["NAME"], ctx.secrets.get("NAME")   # a secret the manifest declares (secrets)
-ctx.local_model(prompt, *, max_tokens=512, key=None) -> str
+ctx.local_model(prompt, *, max_tokens=512, key=None, system=None, turns=()) -> str
 ctx.cli(name, args, stdin=None) -> CliResult   # a command of a CLI the manifest names: exit_code, stdout, stderr
 ctx.agent(name, approve=False) -> Agent        # a session with a CLI that is an agent (ACP): .prompt(text), .end() (agents)
 ctx.call(program, function, inputs=None, *, key=None, version=None)   # another program's function, a child run: its data (calls)
@@ -65,7 +65,9 @@ Ada with `ctx.ada`, not with the SDK: the sandbox has no route to a local rrotor
   rolled back. On a cluster's follower it opens read-only (`mode=ro`), though a program with a database runs on the
   head. A program that does not declare it gets `E_DATABASE_UNDECLARED`.
 - **`ctx.local_model`** sends a prompt to the [local chat server](../concepts/local-model.md)
-  configured by the operator. It needs `"local_model": true`. A refusal raises `LocalModelError`.
+  configured by the operator. The optional `system` message comes first. Pass prior assistant
+  replies and observations as `turns=[(reply, observation), ...]` after the original user prompt.
+  It needs `"local_model": true`. A refusal raises `LocalModelError`.
 - **`ctx.cli`** runs one command of a CLI on this rrotor that the manifest's `clis` names (else `E_CLI_UNDECLARED`;
   one no longer here, `E_CLI_MISSING`), as that CLI's own run: rrotor runs it in the CLI's sandbox, with its private
   HOME (so a CLI signed in with `cli_login` is signed in here too), its hosts, its env and secrets, by the program

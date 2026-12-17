@@ -47,13 +47,16 @@ def answer(ctx, inputs):
     return Result.done(ctx.local_model(inputs["prompt"], max_tokens=128))
 ```
 
-Each prompt is one user message. Temperature is zero. An identical prompt, token limit and
-optional `key` reuse a checkpoint within the run, including after a wait. Change the key to
+A plain prompt is one user message. Optionally pass a separate `system` message and
+up to 32 `turns` after the prompt. Each turn pairs an assistant reply with a user-role
+observation. The daemon constructs the roles. The caller supplies every previous turn.
+Temperature is zero. An identical conversation, token limit and optional `key` reuse a
+checkpoint within the run, including after a wait. Change the key to
 request another completion. Checkpointed replies are part of run state. The local model log
 event contains the configured model identifier. The server receives the prompt, so use only
 data suitable for that server.
 
-The daemon accepts up to 65,536 UTF-8 bytes of prompt text and 1–4,096 output tokens
+The daemon accepts up to 65,536 UTF-8 bytes across all messages and 1–4,096 output tokens
 (default 512). The response must arrive within 120 seconds, fit in 256 KiB and contain
 `choices[0].message.content` as text and integer `usage.prompt_tokens` and
 `usage.completion_tokens`. The run's own time limit still applies.
@@ -68,3 +71,48 @@ refuses programs declaring it when access is off. Keep deterministic work in a s
 program so it can still run with the model disabled.
 
 See the [local learning check](../research/local-model.md) for a working two-program example.
+
+## Local chat
+
+The optional [local_chat program](../../programs/research/local_chat/program.py) implements
+a small text protocol for models that lack native tool calls. Deploy its `program.py` and
+[`glyphh.json`](../../programs/research/local_chat/glyphh.json) together on a dedicated
+instance. Use a daemon and SDK from the same checkout.
+
+Call `local_chat.answer` with `{"prompt":"..."}` for a text result. Add `"trace":true` for
+`{reply, turns}` with each model request and observation. Use `local_chat.direct` for the
+original single message without the interface. Nothing automatically continues after a final
+answer. Each new run starts a new conversation.
+
+The bridge preserves the user message and sends this separate system message.
+
+```text
+Optional interface: reply with exactly {"rrotor":"inspect"} to see available operations, or {"rrotor":"NAME","arguments":{}} to invoke one. Any other reply is final.
+```
+
+A complete JSON object in the final paragraph also counts as a request when Llama adds
+a preamble. Inline text, Markdown fences and trailing commentary do not invoke operations.
+Each request returns a JSON result or error to the next model turn. The program stops
+after at most eight actions and nine model calls. A ninth action fails with `E_ACTION_LIMIT`.
+The observation limit is 8,192 serialized bytes. The total conversation limit, the model's
+own context window, the run timeout and the operator's inference budgets still apply.
+
+- `inspect` uses `ctx.find()` to list the functions available to this run and their input
+  schemas. An optional `name` argument asks for one operation's interface.
+- A `program.function` request uses `ctx.call()`. The runner checks grants, input types
+  and budgets. The bridge refuses direct self-calls. It checkpoints each observation so
+  a worker resuming after a child call sees the same conversation.
+- `propose` takes a `manifest` object and `source` text. Only Python programs named
+  `draft_...` are accepted. `ctx.propose()` submits the two files for normal screening
+  and [admin review](reviews.md#proposals-by-programs). The bridge never executes
+  the source itself or approves a draft.
+
+The manifest permits discovery across program names. **The access plan determines what
+the model can call.** Check existing wildcard grants before deploying. Use only functions
+you are willing to let the model invoke on its own. Their arguments and results enter
+the conversation, and a requested trace includes them. On the experiment instance the
+only call grant for this program was the following read of previously saved steps.
+
+```json
+{"id":"chat-recall","to":"program:local_chat","action":"call","on":{"program":"pattern_loop","function":"recall"}}
+```

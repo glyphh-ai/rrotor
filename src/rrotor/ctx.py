@@ -379,10 +379,23 @@ class Ctx:
         arguments)`, which answers the tool's result. Not named: E_CONNECTION_UNDECLARED."""
         return self.connections(name)
 
-    def local_model(self, prompt: str, *, max_tokens: int = 512, key: str | None = None) -> str:
-        """Ask the daemon's local model for text. Identical requests share a checkpoint within this run.
-        Supply a distinct key for a fresh sample. Requires local_model in glyphh.json."""
-        given = {"prompt": prompt, "max_tokens": max_tokens}
+    def local_model(
+        self,
+        prompt: str,
+        *,
+        max_tokens: int = 512,
+        key: str | None = None,
+        system: str | None = None,
+        turns: Iterable[tuple[str, str]] = (),
+    ) -> str:
+        """Send a user prompt, optionally preceded by a system message and followed by
+        (assistant reply, user observation) pairs. Identical requests share a checkpoint
+        within a run. Supply a distinct key for a fresh sample."""
+        given: dict[str, Any] = {"prompt": prompt, "max_tokens": max_tokens}
+        if system is not None:
+            given["system"] = system
+        if history := list(turns):
+            given["turns"] = history
         digest = hashlib.sha256(json.dumps([given, key]).encode()).hexdigest()
 
         def complete() -> str:

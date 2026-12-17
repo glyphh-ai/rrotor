@@ -1,0 +1,23 @@
+{
+  "name": "local_chat",
+  "description": "An optional text interface to the operations granted to this program.",
+  "local_model": true,
+  "propose": true,
+  "functions": {
+    "answer": {
+      "description": "Return the final text after any model-requested actions.",
+      "calls": ["*"],
+      "inputs": {
+        "type": "object", "required": ["prompt"],
+        "properties": {
+          "prompt": {"type": "string", "minLength": 1},
+          "max_tokens": {"type": "integer", "minimum": 1, "maximum": 4096},
+          "trace": {"type": "boolean"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "direct": {"description": "Send one plain prompt without the interface."}
+  },
+  "limits": {"seconds": 480, "memory_mb": 128}
+}
