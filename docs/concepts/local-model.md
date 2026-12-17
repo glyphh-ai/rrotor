@@ -81,8 +81,7 @@ instance. Use a daemon and SDK from the same checkout.
 
 Call `local_chat.answer` with `{"prompt":"..."}` for a text result. Add `"trace":true` for
 `{reply, turns}` with each model request and observation. Use `local_chat.direct` for the
-original single message without the interface. Nothing automatically continues after a final
-answer. Each new run starts a new conversation.
+original single message without the interface. Each new run starts a new conversation.
 
 The bridge preserves the user message and sends this separate system message.
 
@@ -92,8 +91,23 @@ Optional interface: reply with exactly {"rrotor":"inspect"} to see available ope
 
 A complete JSON object in the final paragraph also counts as a request when Llama adds
 a preamble. Inline text, Markdown fences and trailing commentary do not invoke operations.
-Each request returns a JSON result or error to the next model turn. The program stops
-after at most eight actions and nine model calls. A ninth action fails with `E_ACTION_LIMIT`.
+Each request returns a JSON result or error to the next model turn.
+
+By default the first ordinary text response ends the run. For one round of reflection,
+call `answer` with `{"prompt":"...","reflections":1,"trace":true}`. The program keeps
+the original request and all earlier turns, then appends the draft as an assistant
+message and this follow-up as a user message.
+
+```text
+Reconsider your last response against the original request. Give your best answer or continue if needed.
+```
+
+The model can answer again or request an operation, [even after a correct
+draft](../research/local-model.md#a-correct-answer-can-drift). Each reflection uses one ordinary
+response and appears in `turns` as a draft paired with the follow-up. Set `reflections`
+to 0, 1 or 2. The whole conversation shares eight actions and at most nine model calls
+plus one per reflection. A ninth action fails with `E_ACTION_LIMIT`. With tracing
+enabled the failure includes the previous turns and the unexecuted request.
 The observation limit is 8,192 serialized bytes. The total conversation limit, the model's
 own context window, the run timeout and the operator's inference budgets still apply.
 

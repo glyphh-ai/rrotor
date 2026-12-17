@@ -11,6 +11,7 @@ from aiohttp.test_utils import TestServer
 
 from rrotor.testing import FakeProposals, Harness
 from rrotor_research.models import Models
+from rrotord.errors import BadRequest
 from rrotord.inference import Inference
 from rrotord.local_model import LocalModel
 from tests.daemon.runner import test_calls
@@ -44,6 +45,29 @@ def test_direct_has_no_interface(tmp_path):
     h = Harness(bridge(), tmp_path, local_model=lambda _: INSPECT)
     assert h.call("direct", {"prompt": "x"}).data == INSPECT
     assert h.local_model_requests == [{"prompt": "x", "max_tokens": 512}]
+
+
+@pytest.mark.parametrize("count", [0, 1, 2])
+def test_reflection_replays_drafts_with_the_original_request(tmp_path, count):
+    program = bridge()
+    replies = iter(["first", "second", "third"])
+    h = Harness(program, tmp_path, local_model=lambda _: next(replies))
+    result = h.call("answer", {"prompt": "unchanged", "reflections": count, "trace": True})
+    assert result.data["reply"] == ["first", "second", "third"][count]
+    assert result.data["turns"] == [(draft, program.REFLECTION) for draft in ["first", "second"][:count]]
+    assert len(h.local_model_requests) == count + 1
+    for index, req in enumerate(h.local_model_requests):
+        assert req["prompt"] == "unchanged" and req["system"] == program.INTERFACE
+        assert req.get("turns", []) == result.data["turns"][:index]
+
+
+def test_reflection_shares_action_limit_and_preserves_trace(tmp_path):
+    replies = iter([INSPECT] * 7 + ["draft", INSPECT, "revision", INSPECT])
+    h = Harness(bridge(), tmp_path, local_model=lambda _: next(replies))
+    result = h.call("answer", {"prompt": "x", "reflections": 2, "trace": True})
+    assert result.data["code"] == "E_ACTION_LIMIT" and result.data["actions"] == 8
+    assert len(h.local_model_requests) == 11
+    assert len(result.data["turns"]) == 10 and result.data["reply"] == INSPECT
 
 
 def test_draft_never_executes_or_activates(tmp_path):
@@ -111,7 +135,9 @@ async def test_live_call_parking_and_observations(env, tmp_path):
     )
     runner.inference = Inference(tmp_path)
     runner.models = Models()
-    replies = iter([INSPECT, '{"rrotor":"other.start"}', '{"rrotor":"allowed.start","arguments":{"x":2}}', "ok"])
+    replies = iter(
+        [INSPECT, '{"rrotor":"other.start"}', "draft", '{"rrotor":"allowed.start","arguments":{"x":2}}', "ok"]
+    )
     sent = []
 
     async def respond(request):
@@ -128,18 +154,23 @@ async def test_live_call_parking_and_observations(env, tmp_path):
     async with TestServer(app) as server:
         assert server.port is not None
         runner.local_model = LocalModel("test", port=server.port)
-        run = await runner.call(program="local_chat", function="answer", inputs={"prompt": "unchanged"})
+        run = await runner.call(
+            program="local_chat", function="answer", inputs={"prompt": "unchanged", "reflections": 1}
+        )
+        with pytest.raises(BadRequest, match="reflections"):
+            await runner.call(program="local_chat", function="answer", inputs={"prompt": "x", "reflections": 3})
         off = await runner.call(program="local_chat", function="answer", inputs={"prompt": "unchanged"}, model="off")
     assert off.outcome["code"] == "E_MODEL_OFF"
     assert run.result["data"] == "ok", run.result
     assert len(run.called) == 1 and run.called[0]["program"] == "allowed"
-    assert run.outcome["model_calls"] == len(sent) == 4
-    assert run.outcome["inference_tokens"] == 24 and run.outcome["cli_calls"] == 0
-    assert [len(messages) for messages in sent] == [2, 4, 6, 8]
+    assert run.outcome["model_calls"] == len(sent) == 5
+    assert run.outcome["inference_tokens"] == 30 and run.outcome["cli_calls"] == 0
+    assert [len(messages) for messages in sent] == [2, 4, 6, 8, 10]
     assert all(m[1] == {"role": "user", "content": "unchanged"} for m in sent)
     assert "allowed.start" in sent[1][-1]["content"] and "other.start" not in sent[1][-1]["content"]
     assert json.loads(sent[2][-1]["content"])["error"] == "E_CALL_DENIED"
-    assert json.loads(sent[3][-1]["content"])["result"] == {"echo": {"x": 2}}
+    assert sent[3][-2:] == [{"role": "assistant", "content": "draft"}, {"role": "user", "content": bridge().REFLECTION}]
+    assert json.loads(sent[4][-1]["content"])["result"] == {"echo": {"x": 2}}
 
 
 def test_inspection_can_have_a_preamble(tmp_path):

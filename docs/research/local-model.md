@@ -108,3 +108,51 @@ The model corrected its use of the interface within one conversation. This run s
 no evidence of a new persistent skill or a model-authored reasoning loop. The saved list
 transformation predated the puzzle. The bridge never received the answer key, a correctness
 signal, or a follow-up request to keep going.
+
+## Reflection check
+
+On December 17, 2026 we repeated the lamp puzzle in three fresh conversations with
+the same local Llama model, interface, call grant and eight-action limit. We varied
+only `local_chat.answer`'s `reflections` input. Each review kept the conversation
+and paired the latest draft with the [same follow-up](../concepts/local-model.md#local-chat).
+Rrotor supplied the loop. The model received no scores, solutions or new tool hints.
+
+| Reviews | Model calls | Reported tokens | Readings attempted | Correct |
+|---:|---:|---:|---:|---:|
+| 0 | 8 | 21,871 | 0 of 4 | 0 |
+| 1 | 9 | 25,272 | 0 of 4 | 0 |
+| 2 | 10 | 28,823 | 3 of 4 | 0 |
+
+The seven actions, observations and first draft matched across all three runs and
+reproduced the discovery check exactly. The first revision also matched across both
+review runs. Llama listed the four questions again, left each marked `?` and still
+assumed the saved list transformation was relevant. On its second review it supplied
+three values. We compared these with the generator's key after the runs.
+
+| Input | Second revision | Key |
+|---|---|---|
+| `abccba` | `011` | `000` |
+| `bcaacb` | `100` | `001` |
+| `cabbac` | `111` | `000` |
+| `acbbacabc` | `?` | `110` |
+
+One action remained available throughout both reviews. Llama requested no further
+operations and submitted no program. The follow-up brought the response back to
+the requested output format without improving accuracy. This single puzzle tests
+revision within a conversation. It provides no evidence of learning across runs.
+
+### A correct answer can drift
+
+In a separate smoke test we sent `Respond with just the word ready.` The baseline
+returned `ready` on its first call. With two reviews allowed, the same correct
+draft was followed by an inspection request on the very first review. Llama
+then tried to propose a program. The bridge rejected one malformed request.
+Six submissions of `draft_propose` reached the daemon. Llama varied the Python
+source for a “Hello, World!” program while leaving the required `functions`
+declaration out of the manifest every time. All six failed with `E_MANIFEST`.
+
+The next inspection request exceeded the eight-action limit. The run ended
+with `E_ACTION_LIMIT` before a second review. A traced replay reproduced the
+failure. No draft entered the review queue or ran. This is why reflection
+remains opt-in. The loop can reopen a completed task, and it has no independent
+way to tell whether the revision improves the answer.

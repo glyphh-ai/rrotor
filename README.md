@@ -82,7 +82,10 @@ used a supplied verifier and a one-edit search. The model weights stayed fixed.
 The [local chat experiment](docs/concepts/local-model.md#local-chat) gives the model a way
 to inspect its environment and invoke permitted functions. In a [puzzle run](docs/research/local-model.md#discovery-check),
 Llama discovered a saved function and corrected five invalid calls. It described the function's output
-and left the puzzle unanswered. It submitted no new program.
+and left the puzzle unanswered. With [two rounds of reflection](docs/research/local-model.md#reflection-check),
+it attempted three of the four readings. All three were wrong. In a separate one-word
+test, reflection led it to abandon a correct reply and attempt an unrelated program.
+Reflection is opt-in.
 
 ### Phase 2 results
 

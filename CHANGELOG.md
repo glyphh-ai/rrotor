@@ -10,6 +10,8 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+- Let `local_chat.answer` revisit a draft up to twice while sharing the original
+  action limit. See the [reflection experiment](docs/research/local-model.md#reflection-check).
 - Add optional conversation turns to `ctx.local_model` and an opt-in [local chat program](docs/concepts/local-model.md#local-chat)
   for model-requested discovery, calls and reviewed drafts.
 - Add [local model inference](docs/concepts/local-model.md) through `ctx.local_model`, including

@@ -12,6 +12,7 @@ INTERFACE = (
 )
 MAX_ACTIONS = 8
 MAX_OBSERVATION = 8192
+REFLECTION = "Reconsider your last response against the original request. Give your best answer or continue if needed."
 
 
 def direct(ctx, inputs):
@@ -113,17 +114,27 @@ def observe(ctx, action, index):
 
 def answer(ctx, inputs):
     turns = []
-    for index in range(MAX_ACTIONS + 1):
+    remaining = inputs.get("reflections", 0)
+    actions = 0
+    while True:
         reply = ctx.local_model(
             inputs["prompt"], system=INTERFACE, turns=turns, max_tokens=inputs.get("max_tokens", 512)
         )
         action = request(reply)
         if action is None:
+            if remaining:
+                turns.append((reply, REFLECTION))
+                remaining -= 1
+                continue
             if inputs.get("trace"):
                 return Result.done({"reply": reply, "turns": turns})
             return Result.done(reply)
-        if index == MAX_ACTIONS:
-            return Result.failed("interface", "Action limit reached.", {"code": "E_ACTION_LIMIT", "actions": index})
+        if actions == MAX_ACTIONS:
+            data = {"code": "E_ACTION_LIMIT", "actions": actions}
+            if inputs.get("trace"):
+                data.update(reply=reply, turns=turns)
+            return Result.failed("interface", "Action limit reached.", data)
         # A child call can park and replay the parent. Preserve the first observation for every turn.
-        observation = ctx.checkpoint(f"observation:{index}", partial(observe, ctx, action, index))
+        observation = ctx.checkpoint(f"observation:{actions}", partial(observe, ctx, action, actions))
         turns.append((reply, observation))
+        actions += 1

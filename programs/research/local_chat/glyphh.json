@@ -5,13 +5,14 @@
   "propose": true,
   "functions": {
     "answer": {
-      "description": "Return the final text after any model-requested actions.",
+      "description": "Return the final text after any model-requested actions and optional reflections.",
       "calls": ["*"],
       "inputs": {
         "type": "object", "required": ["prompt"],
         "properties": {
           "prompt": {"type": "string", "minLength": 1},
           "max_tokens": {"type": "integer", "minimum": 1, "maximum": 4096},
+          "reflections": {"type": "integer", "minimum": 0, "maximum": 2},
           "trace": {"type": "boolean"}
         },
         "additionalProperties": false
