@@ -82,6 +82,9 @@ checkpoint.
 
 ## Experiments
 
+The [cognition experiment](cognition.md) separates the heartbeat from the
+programs that choose and perform work. It uses the runtime's native recurrence.
+
 | Experiment | Tests | State |
 |---|---|---|
 | 1. Field ablation | A learned field against equal and shuffled weights, model-free | Running on 1.8.0. No result yet. Not evidence for H3. |

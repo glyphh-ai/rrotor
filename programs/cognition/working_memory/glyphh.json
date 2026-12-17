@@ -1,0 +1,20 @@
+{
+  "name": "working_memory",
+  "description": "Track the activation path, visit counts and latest signal of each cell.",
+  "functions": {
+    "apply": {
+      "inputs": {
+        "type": "object", "required": ["memory", "cell", "event"],
+        "properties": {
+          "memory": {"type": "object", "required": ["path", "signals", "visits"]},
+          "cell": {"type": "string"},
+          "event": {
+            "type": "object", "additionalProperties": false,
+            "properties": {"signal": {"type": "object"}, "answer": {"type": "string"}},
+            "oneOf": [{"required": ["signal"]}, {"required": ["answer"]}]
+          }
+        }, "additionalProperties": false
+      }
+    }
+  }
+}

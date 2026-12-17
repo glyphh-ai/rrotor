@@ -48,6 +48,10 @@ of new compositions remain open work. See the [hypotheses](docs/research/README.
 
 ## CHN experiment runtime
 
+The [cognition experiment](docs/research/cognition.md) starts on an empty
+Rrotor volume. A native heartbeat advances one activation per run. Working
+memory carries the signals, path and visit counts between iterations.
+
 Phase 0 makes repeated cell applications practical. The daemon caches version metadata and compiled proofs,
 indexes completion triggers, and retires idle workers before assigning new calls. Deterministic functions can
 opt into [chain memoization](docs/reference/manifest.md#repeated-calls).

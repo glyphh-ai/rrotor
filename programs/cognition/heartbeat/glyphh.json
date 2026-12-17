@@ -1,0 +1,19 @@
+{
+  "name": "heartbeat",
+  "description": "Advance one activation in a Rrotor cognition episode.",
+  "functions": {
+    "tick": {
+      "calls": ["*"],
+      "recurs": {"max": 1000000, "seconds": 480},
+      "inputs": {
+        "type": "object",
+        "required": ["prompt"],
+        "properties": {
+          "prompt": {"type": "string", "minLength": 1},
+          "continuation": {"type": "object"}
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}
