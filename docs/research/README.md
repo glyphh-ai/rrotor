@@ -85,7 +85,7 @@ checkpoint.
 | Experiment | Tests | State |
 |---|---|---|
 | 1. Field ablation | A learned field against equal and shuffled weights, model-free | Running on 1.8.0. No result yet. Not evidence for H3. |
-| 2. Matched retrieval and inference independence | H1, H2 | Synthetic pilots include [longer paths](long-paths.md) and [remaining-goal scoring](remaining-goal.md). The held-out comparison still requires a frozen protocol. |
+| 2. Matched retrieval and inference independence | H1, H2 | Synthetic pilots include [longer paths](long-paths.md), [remaining-goal scoring](remaining-goal.md) and [information preservation](preservation.md). The held-out comparison still requires a frozen protocol. |
 | 3. Model and network at matched snapshots | H3: `Iₜ`, `D` | Not started. Needs phases 0 to 4. |
 | Acquisition comparison | Reciprocal learning | Not started. Needs phases 0 to 5. |
 

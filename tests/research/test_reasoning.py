@@ -6,7 +6,17 @@ import pytest
 
 from rrotor_research.field import Weights
 from rrotor_research.models import Models
-from rrotor_research.reasoning import Activate, Activity, Budget, Carry, Episode, Propagate, Propagation, reason
+from rrotor_research.reasoning import (
+    Activate,
+    Activity,
+    Budget,
+    Carry,
+    Episode,
+    Preserve,
+    Propagate,
+    Propagation,
+    reason,
+)
 from rrotor_research.retrieval import Catalog, Cell, State, similarity, tokens
 from rrotord.manifest import Function
 from tests.daemon.runner import test_calls, test_cells
@@ -62,6 +72,7 @@ async def play(
     backtrack: bool = True,
     carry: Carry | None = None,
     retrieval_cue: bool = True,
+    preserve: Preserve | None = None,
 ) -> Episode:
     async def apply(cell: Cell, state: State) -> State:
         x = state["x"]
@@ -89,7 +100,35 @@ async def play(
         backtrack=backtrack,
         carry=carry,
         retrieval_cue=retrieval_cue,
+        preserve=preserve,
     )
+
+
+async def test_preservation_is_centered_and_does_not_prune():
+    flags = (False, True)
+
+    async def preserve(state, names, remaining):
+        assert names == ("dead", "up") and remaining == 1
+        state["x"] = 100
+        return flags
+
+    run = await play("dead", "up", goal=1, depth=1, preserve=preserve)
+    assert run.steps[0].decision.bias == (-1000, 1000)
+    assert run.steps[0].decision.preserved == flags
+    assert run.path == ("up",)
+    flags = (False, False)
+    run = await play("dead", "up", goal=1, depth=1, preserve=preserve)
+    assert run.steps[0].decision.bias == (0, 0)
+    assert [step.selected for step in run.steps] == ["dead", "up"]
+
+
+@pytest.mark.parametrize("flags", [(True,), (True, 1)])
+async def test_invalid_preservation_signals(flags):
+    async def preserve(state, names, remaining):
+        return flags
+
+    with pytest.raises(ValueError, match="preservation flag"):
+        await play("dead", "up", goal=1, depth=1, preserve=preserve)
 
 
 async def test_removing_retrieval_cue_preserves_shortlist_and_other_support():

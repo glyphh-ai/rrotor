@@ -74,6 +74,28 @@ The field chooses among up to six eligible operations at a time. The first-choic
 the top choice at every step. Bounded search can retry alternatives within 18 attempts. A solve
 requires an exact match on four visible lists and three hidden replay lists. Model access is off.
 
+#### Latest experiment · Information preservation
+
+On 96 fresh four- and five-step tasks, a hand-written rule checked whether each move left
+enough copies of the needed values in a usable order. It previewed each of the six candidates
+and supplied a signal to the field. All candidates remained available for retries.
+
+| [Information preservation](docs/research/preservation.md) | Without retries | With retries allowed |
+|---|---:|---:|
+| Bidirectional baseline | 6 | 8 |
+| Baseline plus immediate preview | 8 | 8 |
+| Baseline plus value counts | 25 | 25 |
+| Baseline plus value counts and order | **32** | **32** |
+| Same signals shifted to different candidates | 0 | 1 |
+| Retrieval plus counts and order, learned signals removed | **33** | **33** |
+
+The rule helped in both batches. Retrieval with the rule alone solved one more task than
+the learned field with the rule. The improvement establishes the value of checking what
+later operations need in this list library. The contribution of learning remains open.
+The extra previews cost computation. The research controller keeps its original defaults.
+
+#### Earlier experiments
+
 | Comparison | Tasks | Without retries | With retries allowed |
 |---|---:|---:|---:|
 | [Semantic retrieval](docs/research/phase2-field.md) | 20 short | 2 | 5 |
@@ -92,16 +114,13 @@ requires an exact match on four visible lists and three hidden replay lists. Mod
 | [Progress on unmet features](docs/research/remaining-goal.md#new-sequences) | Same new 96 | 2 | 5 |
 | [Progress without the direct retrieval score](docs/research/remaining-goal.md#new-sequences) | Same new 96 | 1 | 2 |
 
-**The early gain did not repeat.** On the new sequences, scoring progress without the direct
-retrieval score cut unchanged-state stops from 49 to 21 without retries. Yet it solved only
-2 of 96 with retries allowed, against 9 for the baseline. On 61 of the 76 tasks with a reachable
-answer, its first or second choice ruled out every remaining solution within the budget.
-The research controller keeps the original scoring by default.
+On the second 96 tasks, using progress without the direct retrieval score reduced
+unchanged-state stops from 49 to 21. Its initial improvement in solves did not repeat.
 
 The short sequences used two or three operations. Their no-retry counts come from successful
 bounded runs that never backtracked. The long tasks required four or five operations and ran
-the two policies separately. The original 96 include the first 48. The new 96 use distinct
-reference sequences from the same synthetic task family and the same training snapshot.
+the two policies separately. The original 96 include the first 48. Each subsequent group of
+96 used distinct reference sequences from the same synthetic family and the same training snapshot.
 The [held-out hypotheses](docs/research/README.md#hypotheses) remain open.
 
 ## Composable Hopfield Networks

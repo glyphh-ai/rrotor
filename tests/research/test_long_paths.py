@@ -1,7 +1,7 @@
 """Protocol checks for the offline task generator and post-run reachability diagnostic."""
 
 from collections import Counter
-from dataclasses import replace
+from dataclasses import asdict, replace
 from importlib import import_module
 from pathlib import Path
 
@@ -24,7 +24,7 @@ def test_sequences_and_replacement_examples(pilot):
     sequences = {t.reference for t in batch}
     assert len(sequences) == 48 and sequences.isdisjoint(t.reference for t in train + short)
     assert Counter(map(len, sequences)) == {4: 24, 5: 24}
-    for name in ("replica", "check-a", "check-b"):
+    for name in ("replica", "check-a", "check-b", "preserve-a", "preserve-b"):
         extra = {t.reference for t in pilot.long_tasks(batch_name=name)}
         assert extra.isdisjoint(sequences) and Counter(map(len, extra)) == {4: 24, 5: 24}
         sequences.update(extra)
@@ -48,6 +48,43 @@ def test_minimum_checks_repeated_operations_and_diagnostic_requires_replay(pilot
     assert not pilot.minimal(replace(task, reference=("reverse", "inc", "inc", "reverse")))
     assert ("inc.apply", "inc.apply") in report.solutions(task)
     assert ("inc.apply", "inc.apply") not in report.solutions(replace(task, target=task.hidden))
+
+
+def test_inverse_check_preserves_every_generated_solution_prefix(pilot):
+    compatible = import_module("long_report").compatible
+    for task in pilot.long_tasks(batch_name="preserve-a"):
+        current = task.initial
+        for left, op in zip(reversed(range(len(task.reference))), task.reference, strict=True):
+            current = pilot.expected(op, current)
+            assert compatible(current["rows"], task.goal["rows"], left, "order")
+    assert not compatible([[1, 2], [1, 2]], [[2, 3], [2, 4]], 1, "counts")
+    assert not compatible([[1, 2, 3]], [[1, 3, 2]], 2, "order")
+    assert compatible([[1, 2, 3]], [[1, 3, 2]], 2, "counts")
+    assert not compatible([[1]], [[1, 1]], 3, "order")
+
+
+def test_preservation_report_checks_flags_and_unlearned_control(pilot):
+    report = import_module("long_report")
+    source, goal = pilot.state([[1]]), pilot.state([[2]])
+    task = pilot.Task(("inc",), source, goal, source, goal)
+    names = ("inc.apply", "reverse.apply")
+    weights = pilot.Weights({})
+    decision = {
+        "state": source,
+        "path": [],
+        "candidates": [{"name": name, "score": 0} for name in names],
+        "preserved": [True, False],
+        "activity": [],
+        "bias": [1000, -1000],
+        "propagation": None,
+        "field": asdict(report.settle(weights, names, (1000, -1000), sweeps=12)),
+    }
+    assert report.check_preservation(task, decision, "rules_only", weights, {("inc.apply",)}) == [0, 0]
+    with pytest.raises(ValueError, match="preservation flags"):
+        report.check_preservation(task, decision, "shifted", weights, set())
+    decision["bias"][0] += 1
+    with pytest.raises(ValueError, match="learned signal"):
+        report.check_preservation(task, decision, "rules_only", weights, set())
 
 
 def test_first_loss_requires_a_solution_under_the_actual_prefix(pilot):
