@@ -93,6 +93,11 @@ apply. [Replaying the one-word task](docs/research/local-model.md#open-reflectio
 with the original review wording yielded 123 actions before timeout. The
 last 68 were inspections.
 
+[Specification memory](docs/research/spec-memory.md) makes the runtime reference
+and SDK signatures available through `spec_memory.lookup`. The local experiment
+indexed 645 passages in Ada and the graph. Llama discovered the operation on its
+own. The lamp puzzle answer stayed unchanged.
+
 ### Phase 2 results
 
 The field chooses among up to six eligible operations at a time. The first-choice controller follows

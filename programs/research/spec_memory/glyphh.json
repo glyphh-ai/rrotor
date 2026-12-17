@@ -1,0 +1,17 @@
+{
+  "name": "spec_memory",
+  "description": "Read the indexed rrotor specification.",
+  "graph": "read",
+  "ada": "read",
+  "functions": {
+    "lookup": {
+      "description": "Find rrotor reference passages by question, identifier or passage key.",
+      "inputs": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 1000}},
+        "additionalProperties": false
+      }
+    }
+  }
+}

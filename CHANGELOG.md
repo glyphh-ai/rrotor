@@ -10,6 +10,8 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+- Add [specification memory](docs/research/spec-memory.md) with persistent Ada
+  precedents, linked graph passages and a read-only lookup for local chat.
 - Let `local_chat.answer` take any number of actions and review drafts until
   the model finishes with [open reflection](docs/concepts/local-model.md#open-reflection).
   Numeric review counts remain available for controlled comparisons.

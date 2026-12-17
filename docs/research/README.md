@@ -46,7 +46,7 @@ summarize what the opt-in harness on `main` has demonstrated so far.
 |---|---|
 | Cells | The runtime enforces contracts, calls, loops, sandboxing and versioning. [Phase 0](phase0-runtime.md) measures repeated calls. |
 | Field | Research runs use [symmetric weights and checked energy descent](phase2-field.md). [Goal propagation](bidirectional.md) and [activation memory](activation-memory.md) are optional. |
-| Persistent knowledge | The graph, DuckDB, Ada's precedents, outcomes and grades are available. Research runs can restore a frozen network. |
+| Persistent knowledge | The graph, DuckDB, Ada's precedents, outcomes and grades are available. [Specification memory](spec-memory.md) connects Ada precedents to reference passages in the graph. Research runs can restore a frozen network. |
 | Model interface | The runtime meters `ctx.agent`, `ctx.cli` and [`ctx.local_model`](local-model.md). [Phase 1](phase1-isolation.md) adds an inherited model switch for research runs. |
 | Recursive learning and verification | [Recursive credit](pathways.md) uses verified outcomes. A person still approves new programs. Independent promotion remains open. |
 
