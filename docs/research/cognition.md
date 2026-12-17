@@ -62,3 +62,63 @@ shape. No diagonal is stored. The credit table stores episode IDs, shapes,
 paths and rewards. The daemon still keeps its normal run records. Regrading
 the same episode with a conflicting record fails. Ungraded episodes leave
 the weights alone.
+
+## Reproduce the pilot
+
+Use a dedicated clean daemon with the [local model](../concepts/local-model.md#setup)
+configured. The client uses loopback. The commands below assume host port 7780
+mapped to container port 7777. Supply `--port` and `--token-file` before the
+subcommand for a different setup. The installer deploys 12 program bundles,
+including the checked-in field module in the `cog_field` bundle, then adds 12
+specific call grants. It refuses an instance with existing grants.
+
+```sh
+python3 scripts/cognition.py install
+python3 scripts/cognition.py ask --json "Respond with just the word ready."
+python3 scripts/cognition.py pilot > transfer.jsonl
+```
+
+The [client](../../scripts/cognition.py) submits the request once, prints the
+episode ID to stderr and polls the daemon. It never chooses which cell fires.
+Use standard input to preserve a multiline prompt. After receiving the episode
+ID, Control-C requests loop cancellation. A normal `ask` leaves the weights
+unchanged. For a scored test, `ask --json --expected-file reference.txt`
+reads the expected text after completion. Whitespace and case count. The
+evaluation endpoint trusts its caller to provide the actual episode and
+reference. The heartbeat and model cells have no grants to grade or record.
+
+The pilot uses `Reply with only WORD` with four test words (ECHO, FOXTROT,
+GOLF, HOTEL), four training words (ALPHA, BRAVO, CHARLIE, DELTA), then the
+same four test words. The scoring client calls evaluation only on training
+episodes. Each pilot invocation adds four records. Start with an empty volume
+to reproduce the cold condition. These prompts share one structural signature.
+
+## First local run
+
+On December 17, 2026 we ran the network with frozen MLX Llama 3 8B Instruct
+4-bit weights. The language cell made a single plain user request. Only the
+reflection cell could issue a second model request, repeating the same user
+text after the model's own draft. The old chat program, reviewer and
+specification index were absent.
+
+| Phase | Exact answers | Ticks | Model calls | Reported tokens |
+|---|---:|---:|---:|---:|
+| Before | 4/4 | 16 | 5 | 110 |
+| Training | 3/4 | 13 | 6 | 141 |
+| After | 4/4 | 15 | 4 | 75 |
+
+For GOLF the initial path was abstraction → recall → language → reflection →
+expression. After training, expression followed language directly. The field
+receipt shows +10 support for expression from the previous language activation.
+The answer remained `GOLF`. Three of the four final test paths read the
+four-episode memory. ECHO finished without recalling it. Counts come from
+the child run records, including repeated context. The one-call saving is
+specific to this sample. Accuracy was already at the ceiling.
+
+Three other prompts went ungraded. The one-word task returned `Ready` with
+a capital R. The manifest request produced an invalid example. For the
+[earlier lamp task](local-model.md#reflection-check), the network returned
+`011`, `110`, `101`, `111`. All four differed from the generator's key.
+No benchmark answer was made available to a firing cell. These observations
+show that retained path credit changed routing in one case. They leave
+generalization, useful skill acquisition and H3 open.

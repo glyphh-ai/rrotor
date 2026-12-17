@@ -1,13 +1,23 @@
 """Native heartbeat and independent cognitive cells."""
 
 import importlib.util
+import json
+import runpy
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from rrotor.testing import Harness
-from rrotord.manifest import read
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 
+from rrotor.testing import Harness
+from rrotord.inference import Inference
+from rrotord.local_model import LocalModel
+from rrotord.manifest import read
+from tests.daemon.runner import test_calls, test_loops
+from tests.fakes import install
+
+env = test_calls.env
 ROOT = Path(__file__).resolve().parents[2] / "programs/cognition"
 
 
@@ -123,3 +133,54 @@ def test_association_can_change_activation(tmp_path):
     memory["signals"]["recall.fire"] = {"episodes": 1, "rows": {other: {"other.fire": 6}, "other.fire": {other: 6}}}
     learned = select()
     assert learned["cell"] == other and learned["final_energy"] <= learned["initial_energy"]
+
+
+async def test_native_ticks_and_post_run_credit(env, tmp_path):
+    """Run a real loop with separate workers and a recording model endpoint."""
+    repo = ROOT.parents[1]
+    client = runpy.run_path(str(repo / "scripts/cognition.py"))
+    for spec in ROOT.glob("*/glyphh.json"):
+        deployed = install(env.programs, json.loads(spec.read_text()), (spec.parent / "program.py").read_text())
+        if deployed.program == "cog_field":
+            (deployed.src / "field.py").write_bytes((repo / "src/rrotor_research/field.py").read_bytes())
+    runner = env.runner
+    plan = client["access_plan"]()
+    assert all(g["to"] == "program:evaluation" for g in plan["grants"] if g["on"]["function"] == "record")
+    runner.guard.access.set_plan(plan, "test")
+    runner.inference = Inference(tmp_path)
+    seen = []
+
+    async def echo(request):
+        seen.append((await request.json())["messages"])
+        return web.json_response(
+            {"choices": [{"message": {"content": "GOLF"}}], "usage": {"prompt_tokens": 8, "completion_tokens": 1}}
+        )
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", echo)
+    prompt = "Reply with only GOLF"
+    async with TestServer(app) as server:
+        assert server.port
+        runner.local_model = LocalModel("test", port=server.port)
+        initial = await runner.call(program="heartbeat", function="tick", inputs={"prompt": prompt})
+        assert initial.status == "done", initial.result
+        ticks = await test_loops.settled(env, initial.id, 5)
+    result = ticks[-1].result
+    assert result and result["status"] == "done"
+    final = result["data"]
+    assert final["path"] == ["abstraction.fire", "recall.fire", "language.fire", "reflection.fire", "expression.fire"]
+    assert final["answer"] == "GOLF" and len(seen) == 2
+    assert seen[0] == [{"role": "user", "content": prompt}]
+    assert seen[1] == [*seen[0], {"role": "assistant", "content": "GOLF"}, *seen[0]]
+    graded = await runner.call(
+        program="evaluation",
+        function="grade",
+        inputs={
+            "episode": initial.id,
+            "path": final["path"],
+            "prompt": prompt,
+            "answer": final["answer"],
+            "expected": "GOLF",
+        },
+    )
+    assert graded.result["data"] == {"added": True, "correct": True}

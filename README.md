@@ -50,7 +50,17 @@ of new compositions remain open work. See the [hypotheses](docs/research/README.
 
 The [cognition experiment](docs/research/cognition.md) starts on an empty
 Rrotor volume. A native heartbeat advances one activation per run. Working
-memory carries the signals, path and visit counts between iterations.
+memory carries the signals, path and visit counts between iterations. Twelve
+programs share the work. Only language and reflection call the frozen model.
+The [first comparison](docs/research/cognition.md#first-local-run) retained
+credit from four scored examples. Across four held-out prompts the network
+used five model calls before and four after, with 4/4 correct both times.
+The lamp puzzle remained at 0/4.
+
+On an installed instance, run an episode with
+`python3 scripts/cognition.py ask --json "Your request"`. See the
+[setup and pilot](docs/research/cognition.md#reproduce-the-pilot) for the
+dedicated local configuration.
 
 Phase 0 makes repeated cell applications practical. The daemon caches version metadata and compiled proofs,
 indexes completion triggers, and retires idle workers before assigning new calls. Deterministic functions can

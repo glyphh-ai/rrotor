@@ -10,6 +10,9 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+- Add the [cognition experiment](docs/research/cognition.md) with a native
+  heartbeat, independently deployed cells, a symmetric activation field and
+  post-run pathway credit. Include a local installer and a transfer comparison.
 - Add [specification memory](docs/research/spec-memory.md) with persistent Ada
   precedents, linked graph passages and a read-only lookup for local chat.
 - Let `local_chat.answer` take any number of actions and review drafts until
