@@ -83,7 +83,8 @@ Call `local_chat.answer` with `{"prompt":"..."}` for a text result. Add `"trace"
 `{reply, turns}` with each model request and observation. Use `local_chat.direct` for the
 original single message without the interface. Each new run starts a new conversation.
 
-The bridge preserves the user message and sends this separate system message.
+The bridge preserves the user message. With the default settings it sends this
+separate system message.
 
 ```text
 Optional interface: reply with exactly {"rrotor":"inspect"} to see available operations, or {"rrotor":"NAME","arguments":{}} to invoke one. Any other reply is final.
@@ -93,23 +94,53 @@ A complete JSON object in the final paragraph also counts as a request when Llam
 a preamble. Inline text, Markdown fences and trailing commentary do not invoke operations.
 Each request returns a JSON result or error to the next model turn.
 
-By default the first ordinary text response ends the run. For one round of reflection,
-call `answer` with `{"prompt":"...","reflections":1,"trace":true}`. The program keeps
-the original request and all earlier turns, then appends the draft as an assistant
-message and this follow-up as a user message.
+### Open reflection
+
+To let the model choose when to finish, pass the following inputs to `local_chat.answer`.
+
+```json
+{"prompt":"...","reflections":"open","max_tokens":1024,"trace":true}
+```
+
+The system message ends with “Any other reply is a draft.” Each draft gets this
+follow-up in the same conversation.
+
+```text
+Reconsider your last response against the original request. To return that response, reply with exactly {"rrotor":"finish"}. Otherwise continue.
+```
+
+The model can revise the draft or request operations. A finish request returns
+the latest draft, even if there were operations in between. A finish request
+before any draft gets an observation explaining that there is nothing to return.
+There is no action count or review count cutoff. A model that never finishes
+can use the whole run budget.
+
+The program keeps the original prompt and the latest complete pairs that fit
+within 32 turns and 65,536 UTF-8 bytes. It fails with `E_MODEL_INPUT` if the most
+recent exchange cannot fit beside the prompt and system message. A successful
+trace includes all pairs, even those outside the current window. The model's
+context size, 8,192-byte observation limit, per-call output limit (default 512
+tokens), 480-second run timeout, memory limit and inference budgets still apply.
+
+To identify a long-running request, supply a unique `request_id` of 32 lowercase
+hex digits. Find the matching `detail.request_id` in `GET /v1/logs?stream=run`.
+Use that entry's `run_id` with `POST /v1/runs/{run_id}/cancel` to stop the run.
+
+### Fixed review count
+
+Omit `reflections` or use zero to return the first ordinary reply. For a
+controlled comparison, use any nonnegative integer. Each requested reflection
+pairs a draft with this follow-up.
 
 ```text
 Reconsider your last response against the original request. Give your best answer or continue if needed.
 ```
 
 The model can answer again or request an operation, [even after a correct
-draft](../research/local-model.md#a-correct-answer-can-drift). Each reflection uses one ordinary
-response and appears in `turns` as a draft paired with the follow-up. Set `reflections`
-to 0, 1 or 2. The whole conversation shares eight actions and at most nine model calls
-plus one per reflection. A ninth action fails with `E_ACTION_LIMIT`. With tracing
-enabled the failure includes the previous turns and the unexecuted request.
-The observation limit is 8,192 serialized bytes. The total conversation limit, the model's
-own context window, the run timeout and the operator's inference budgets still apply.
+draft](../research/local-model.md#a-correct-answer-can-drift). Operations never
+consume a review. The same rolling window applies.
+
+### Available operations
 
 - `inspect` uses `ctx.find()` to list the functions available to this run and their input
   schemas. An optional `name` argument asks for one operation's interface.

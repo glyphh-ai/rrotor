@@ -85,7 +85,13 @@ Llama discovered a saved function and corrected five invalid calls. It described
 and left the puzzle unanswered. With [two rounds of reflection](docs/research/local-model.md#reflection-check),
 it attempted three of the four readings. All three were wrong. In a separate one-word
 test, reflection led it to abandon a correct reply and attempt an unrelated program.
-Reflection is opt-in.
+
+With [open reflection](docs/concepts/local-model.md#open-reflection), the model
+chooses when to return its latest draft. There is no fixed number of operations
+or reviews. The sandbox, run timeout, inference budgets and proposal review still
+apply. [Replaying the one-word task](docs/research/local-model.md#open-reflection)
+with the original review wording yielded 123 actions before timeout. The
+last 68 were inspections.
 
 ### Phase 2 results
 

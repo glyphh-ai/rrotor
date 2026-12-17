@@ -156,3 +156,45 @@ with `E_ACTION_LIMIT` before a second review. A traced replay reproduced the
 failure. No draft entered the review queue or ran. This is why reflection
 remains opt-in. The loop can reopen a completed task, and it has no independent
 way to tell whether the revision improves the answer.
+
+## Open reflection
+
+On December 17, 2026 we removed the eight-action cutoff and the maximum of two
+reviews. We ran two different checks. The first kept the earlier messages intact
+to isolate the effect of removing the action cutoff. The second changed the
+[interface](../concepts/local-model.md#open-reflection) so Llama could end
+review itself. All runs used the same local weights and access plan.
+
+### Beyond eight actions
+
+With the original two reviews requested, the one-word task reproduced the first
+eight actions. Action nine was an inspection. Five more submissions then failed
+manifest validation. The model kept alternating between inspections and invalid
+submissions after the conversation had outgrown the 32-turn window.
+
+The daemon started 125 model calls and recorded 124 replies before reaching
+the existing 480-second run timeout. There were six distinct replies and
+454,154 reported tokens including repeated context. The checkpoints account
+for 123 actions, including 91 inspections, one malformed request and 31
+submissions rejected with `E_MANIFEST`. The final 68 actions were consecutive
+inspections. No draft reached review. The model had room to keep trying but
+did not correct the manifest.
+
+### Model-controlled finish
+
+With open reflection, the final sentence of the system message calls an ordinary
+reply a draft. The review message explains how to return it. This changes the
+model input, so these results cannot be attributed solely to removing the caps.
+
+- The one-word task started with a correct `ready`. By call eight, the model
+  chose to finish with malformed JSON describing a Python draft. The parser
+  treated it as text. No program entered review.
+- On the original lamp puzzle with 512 output tokens per call, Llama chose to
+  finish on call two. It concatenated bit strings and supplied no correct
+  three-bit readings. The draft ended partway through the fourth question.
+- While the one-word replay was running, requests allowing 4,096 and 1,024
+  output tokens each hit the 120-second model timeout. With the server to
+  itself, the 1,024-token run finished in 9.8 seconds. Llama chose to finish
+  on the second call and gave four strings of 15, 15, 15 and 24 bits. None
+  matched the three-bit readings. The solo 4,096-token retry returned the
+  same text. No correctness feedback went to the model.

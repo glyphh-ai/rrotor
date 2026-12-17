@@ -4,13 +4,18 @@ import json
 import re
 from functools import partial
 
-from rrotor import ProgramError, Result
+from rrotor import LocalModelError, ProgramError, Result
 
-INTERFACE = (
+PROTOCOL = (
     'Optional interface: reply with exactly {"rrotor":"inspect"} to see available operations, '
-    'or {"rrotor":"NAME","arguments":{}} to invoke one. Any other reply is final.'
+    'or {"rrotor":"NAME","arguments":{}} to invoke one. '
 )
-MAX_ACTIONS = 8
+INTERFACE = PROTOCOL + "Any other reply is final."
+OPEN_INTERFACE = PROTOCOL + "Any other reply is a draft."
+REVIEW = (
+    "Reconsider your last response against the original request. "
+    'To return that response, reply with exactly {"rrotor":"finish"}. Otherwise continue.'
+)
 MAX_OBSERVATION = 8192
 REFLECTION = "Reconsider your last response against the original request. Give your best answer or continue if needed."
 
@@ -112,29 +117,59 @@ def observe(ctx, action, index):
     return text
 
 
+def window(prompt, system, turns):
+    """Keep the original request and the most recent complete pairs the daemon accepts."""
+    available = 65536 - len(prompt.encode()) - len(system.encode())
+    recent = []
+    for reply, observation in reversed(turns[-32:]):
+        available -= len(reply.encode()) + len(observation.encode())
+        if available < 0:
+            if not recent:
+                raise LocalModelError("The latest exchange cannot fit alongside the original request.", "E_MODEL_INPUT")
+            break
+        recent.append((reply, observation))
+    return recent[::-1]
+
+
 def answer(ctx, inputs):
+    if "request_id" in inputs:
+        ctx.checkpoint("started", partial(ctx.log, "local_chat", request_id=inputs["request_id"]))
     turns = []
     remaining = inputs.get("reflections", 0)
+    open_ended = remaining == "open"
+    system = OPEN_INTERFACE if open_ended else INTERFACE
+    draft = None
     actions = 0
     while True:
         reply = ctx.local_model(
-            inputs["prompt"], system=INTERFACE, turns=turns, max_tokens=inputs.get("max_tokens", 512)
+            inputs["prompt"],
+            system=system,
+            turns=window(inputs["prompt"], system, turns),
+            max_tokens=inputs.get("max_tokens", 512),
+            # After the window slides, identical messages can represent distinct steps.
+            key=str(len(turns)),
         )
         action = request(reply)
+        if open_ended and action == {"rrotor": "finish"}:
+            if draft is None:
+                turns.append((reply, "There is no draft to return yet."))
+                continue
+            reply = draft
+            break
         if action is None:
+            if open_ended:
+                draft = reply
+                turns.append((reply, REVIEW))
+                continue
             if remaining:
                 turns.append((reply, REFLECTION))
                 remaining -= 1
                 continue
-            if inputs.get("trace"):
-                return Result.done({"reply": reply, "turns": turns})
-            return Result.done(reply)
-        if actions == MAX_ACTIONS:
-            data = {"code": "E_ACTION_LIMIT", "actions": actions}
-            if inputs.get("trace"):
-                data.update(reply=reply, turns=turns)
-            return Result.failed("interface", "Action limit reached.", data)
+            break
         # A child call can park and replay the parent. Preserve the first observation for every turn.
         observation = ctx.checkpoint(f"observation:{actions}", partial(observe, ctx, action, actions))
         turns.append((reply, observation))
         actions += 1
+    if inputs.get("trace"):
+        return Result.done({"reply": reply, "turns": turns})
+    return Result.done(reply)
