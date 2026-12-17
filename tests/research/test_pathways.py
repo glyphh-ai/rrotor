@@ -12,6 +12,28 @@ from tests.fakes import install
 env = test_calls.env
 
 
+async def test_preserve_checks_visible_copies_order_and_budget(env):
+    src = Path(__file__).resolve().parents[2] / "programs/research/preserve"
+    install(env.programs, json.loads((src / "glyphh.json").read_text()), (src / "program.py").read_text())
+    env.runner.models = Models()
+    for rows, goal, name, depth, mode, flag in (
+        ([[1, 2, 1]], [[2, 1]], "dedupe", 2, "order", True),
+        ([[1, 2, 1]], [[2, 1, 2]], "dedupe", 3, "counts", False),
+        ([[-3, -5, -3, -2, 5, -5, 9]], [[-4, -2, -1, 6, 10]], "dedupe", 4, "counts", True),
+        # Sorting can fix this row alone. It cannot also preserve the order of the second row.
+        ([[-3, -5, -3, -2, 5, -5, 9]], [[-4, -2, -1, 6, 10]], "dedupe", 4, "order", True),
+        ([[-3, -5, -3, -2, 5, -5, 9], [7, -4, 5]], [[-4, -2, -1, 6, 10], [8, -3, 6]], "dedupe", 4, "order", False),
+        ([[1], [2]], [[4], [4]], "inc", 2, "order", False),
+        ([[2, 2]], [[2]], "dedupe", 1, "preview", True),
+        ([[2, 2]], [[4]], "dedupe", 1, "preview", False),
+        ([[2, 2]], [[4]], "keep_even", 3, "preview", False),
+    ):
+        inputs = {"rows": rows, "goal": goal, "names": [name + ".apply"], "depth": depth, "mode": mode}
+        run = await env.runner.call(program="preserve", function="start", inputs=inputs, model="off")
+        assert run.status == "done" and not run.called, run.result
+        assert run.result["data"]["preserved"] == [flag], inputs
+
+
 async def test_remaining_goal_scores_change_and_ignores_satisfied_features(env):
     src = Path(__file__).resolve().parents[2] / "programs/research/propagate"
     install(env.programs, json.loads((src / "glyphh.json").read_text()), (src / "program.py").read_text())

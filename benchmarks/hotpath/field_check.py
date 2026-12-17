@@ -24,7 +24,17 @@ from tests.fakes import install, manifest  # noqa: E402
 import rrotor  # noqa: E402
 from rrotor_research.checkpoints import Checkpoints  # noqa: E402
 from rrotor_research.field import Weights  # noqa: E402
-from rrotor_research.reasoning import Activate, Budget, Carry, Episode, Propagate, Propagation, identity, reason  # noqa: E402
+from rrotor_research.reasoning import (  # noqa: E402
+    Activate,
+    Budget,
+    Carry,
+    Episode,
+    Preserve,
+    Propagate,
+    Propagation,
+    identity,
+    reason,
+)
 from rrotor_research.retrieval import Catalog, Cell, State  # noqa: E402
 from rrotord.config import Config  # noqa: E402
 from rrotord.daemon import Daemon  # noqa: E402
@@ -44,6 +54,8 @@ LONG_BATCHES = {
     "replica": REPLICATION_SEEDS,
     "check-a": (2107, 2108, 2109),
     "check-b": (2110, 2111, 2112),
+    "preserve-a": (2113, 2114, 2115),
+    "preserve-b": (2116, 2117, 2118),
 }
 PER_DEPTH = 8
 FRESH_SEED = 1204
@@ -299,6 +311,15 @@ GOAL_ARMS = {
     "progress_no_cue": GoalRule("progress", retrieval_cue=False),
 }
 
+PRESERVATION_ARMS = {
+    "bidirectional": None,
+    "preview": "preview",
+    "counts": "counts",
+    "preserve": "order",
+    "shifted": "order",
+    "rules_only": "order",
+}
+
 
 def carry_variants() -> dict[str, Carry]:
     return {
@@ -320,6 +341,7 @@ class Network:
         self.runner, self.checkpoint = runner, checkpoint
         self.pathways = pathways
         self.neuron_runs: list[str] = []
+        self.preservation_runs = 0
         self.edge_visits: list[int] = []
         self.runs: list[str] = []
         self.cells: dict[str, Cell] = {}
@@ -401,6 +423,18 @@ class Network:
 
         return propagate
 
+    def preservation(self, goal: State, mode: str, shift: bool) -> Preserve:
+        async def preserve(current: State, names: tuple[str, ...], remaining: int) -> tuple[bool, ...]:
+            answer = await self.neuron(
+                "preserve",
+                {"rows": current["rows"], "goal": goal["rows"], "names": list(names), "depth": remaining, "mode": mode},
+            )
+            self.preservation_runs += 1
+            flags = tuple(answer["preserved"])
+            return flags[1:] + flags[:1] if shift else flags
+
+        return preserve
+
     async def apply(self, cell: Cell, before: State) -> State:
         program = cell.name.split(".")[0]
         if self.runner.programs.get(program, cell.version).commit_sha != cell.commit:
@@ -464,13 +498,14 @@ async def check(
     activation_memory: bool = False,
     replicate: bool = False,
     remaining_goal: str | None = None,
+    preservation: str | None = None,
 ) -> None:
     training, evaluation = tasks()
     activation_memory = activation_memory or replicate
     goals = GOAL_ARMS if remaining_goal else {}
-    batch_name = remaining_goal or ("replica" if replicate else "pilot")
+    batch_name = preservation or remaining_goal or ("replica" if replicate else "pilot")
     seeds = LONG_BATCHES[batch_name]
-    long_paths = long_paths or activation_memory or bool(goals)
+    long_paths = long_paths or activation_memory or bool(goals) or bool(preservation)
     variants = carry_variants() if activation_memory else {}
     if long_paths:
         evaluation = long_tasks(batch_name=batch_name)
@@ -485,6 +520,8 @@ async def check(
     neurons = NEURONS if pathways else ()
     if bidirectional:
         neurons = (*neurons, "propagate")
+    if preservation:
+        neurons = (*neurons, "preserve")
     net = await network(source, None, neurons)
     graph: Graph = {}
     memory: list[State] = []
@@ -558,7 +595,10 @@ async def check(
             else:
                 controls[arm] = frozen
                 memories[arm] = memories["pathway"]
-    if goals:
+    if preservation:
+        controls = dict.fromkeys(PRESERVATION_ARMS, frozen)
+        controls["rules_only"] = Weights({})
+    elif goals:
         controls = dict.fromkeys(goals, frozen)
     elif activation_memory:
         controls = dict.fromkeys(("bidirectional", *variants), frozen)
@@ -579,6 +619,7 @@ async def check(
         evaluation_seeds=seeds if long_paths else (FRESH_SEED if fresh else SEED,),
         carry={name: asdict(config) for name, config in variants.items()},
         goal_rules={name: asdict(rule) for name, rule in goals.items()},
+        preservation=PRESERVATION_ARMS if preservation else {},
     )
     net = await network(target, digest, neurons)
     solved: Counter[str] = Counter()
@@ -601,6 +642,9 @@ async def check(
                 opening = None
                 for arm, weights in controls.items():
                     selector = "bidirectional" if arm in variants or arm in goals else arm
+                    mode = PRESERVATION_ARMS[arm] if preservation else None
+                    if preservation and arm != "rules_only":
+                        selector = "bidirectional"
                     rule = goals.get(arm, GoalRule())
                     first = len(net.runs)
                     start = len(net.neuron_runs)
@@ -620,6 +664,7 @@ async def check(
                         else None,
                         propagate=net.propagation(graph, task.goal, selector, rule) if selector in WAVES else None,
                         retrieval_cue=rule.retrieval_cue,
+                        preserve=net.preservation(task.goal, mode, arm == "shifted") if mode else None,
                         carry=variants.get(arm),
                     )
                     if activation_memory:
@@ -682,7 +727,8 @@ async def check(
         tasks=len(evaluation),
         training_runs=train_runs,
         reinforcement_runs=reinforcement_runs,
-        activation_runs=len(net.neuron_runs) - len(net.edge_visits),
+        activation_runs=len(net.neuron_runs) - len(net.edge_visits) - net.preservation_runs,
+        preservation_runs=net.preservation_runs,
         propagation_runs=len(net.edge_visits),
         edge_visits=sum(net.edge_visits),
         evaluation_runs=net.audit(destination),
@@ -714,6 +760,7 @@ if __name__ == "__main__":
     cases.add_argument(
         "--remaining-goal", choices=tuple(LONG_BATCHES), help="Score progress on unresolved goal features"
     )
+    cases.add_argument("--preservation", choices=tuple(LONG_BATCHES), help="Test visible information preservation")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="rr-") as folder:
         asyncio.run(
@@ -726,5 +773,6 @@ if __name__ == "__main__":
                 activation_memory=args.activation_memory,
                 replicate=args.replicate_memory,
                 remaining_goal=args.remaining_goal,
+                preservation=args.preservation,
             )
         )

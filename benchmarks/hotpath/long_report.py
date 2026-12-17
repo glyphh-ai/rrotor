@@ -18,6 +18,7 @@ from field_check import (
     LONG_EVAL,
     OPS,
     PER_DEPTH,
+    PRESERVATION_ARMS,
     GoalRule,
     Graph,
     K,
@@ -28,6 +29,7 @@ from field_check import (
 )
 from seed_check import expected
 
+from rrotor_research.field import Weights, settle
 from rrotor_research.reasoning import identity
 from rrotor_research.retrieval import Candidate, State, similarity, tokens
 
@@ -125,6 +127,81 @@ def goal_verifier(graph: Graph) -> Callable[[Task, State, GoalRule], None]:
     return verify
 
 
+def compatible(rows: list[list[int]], goal: list[list[int]], left: int, mode: str) -> bool:
+    """Independent inverse check. Undo shared arithmetic on targets instead of projecting source maps."""
+    if not left:
+        return rows == goal
+    if mode == "preview":
+        return True
+    sizes = [len(xs) - len(ys) for xs, ys in zip(rows, goal, strict=True)]
+    if min(sizes) < 0:
+        return False
+
+    def fits(target: list[list[int]], budget: int) -> bool:
+        pairs = list(zip(rows, target, strict=True))
+        if all(Counter(ys) <= Counter(xs) for xs, ys in pairs):
+            if mode == "counts":
+                return True
+            for order, cost in (("same", 0), ("reverse", 1), ("ascending", 1), ("descending", 2)):
+                if cost > budget:
+                    continue
+                for xs, ys in pairs:
+                    if order in ("ascending", "descending"):
+                        xs = sorted(xs, reverse=order == "descending")
+                    elif order == "reverse":
+                        xs = xs[::-1]
+                    values = iter(xs)
+                    if not all(y in values for y in ys):
+                        break
+                else:
+                    return True
+        if budget == 0:
+            return False
+        if fits([[y - 1 for y in row] for row in target], budget - 1):
+            return True
+        return all(y % 2 == 0 for row in target for y in row) and fits(
+            [[y // 2 for y in row] for row in target], budget - 1
+        )
+
+    return fits(goal, left - int(any(sizes)))
+
+
+def check_preservation(task: Task, d: State, arm: str, weights: Weights, paths: set[tuple[str, ...]]) -> list[int]:
+    """Return the bias before the preservation cue. Check actual field settlement and candidate alignment."""
+    mode = PRESERVATION_ARMS[arm]
+    names = tuple(c["name"] for c in d["candidates"])
+    prefix = tuple(d["path"])
+    flags = []
+    if mode:
+        for name in names:
+            after = expected(name.split(".")[0], d["state"])
+            if isinstance(after, str):
+                raise ValueError("Invalid preview")
+            flag = after != d["state"] and compatible(
+                after["rows"], task.goal["rows"], LONG_EVAL.depth - len(prefix) - 1, mode
+            )
+            if not flag and any(path[: len(prefix) + 1] == (*prefix, name) for path in paths):
+                raise ValueError("Preservation rule rejected a verified continuation")
+            flags.append(flag)
+        if arm == "shifted":
+            flags = flags[1:] + flags[:1]
+    if d["preserved"] != flags or d["activity"]:
+        raise ValueError("Invalid preservation flags or history")
+    bias = list(d["bias"])
+    if flags:
+        bias = [b - 1000 * (len(flags) * p - sum(flags)) for b, p in zip(bias, flags, strict=True)]
+    if arm == "rules_only":
+        weights = Weights({})
+        if any(bias) or d["propagation"] is not None:
+            raise ValueError("Unexpected learned signal in rules control")
+    scores = [c["score"] for c in d["candidates"]]
+    cue = tuple(b + len(names) * s - sum(scores) for b, s in zip(d["bias"], scores, strict=True))
+    field = settle(weights, names, cue, sweeps=LONG_EVAL.sweeps)
+    if identity(asdict(field)) != identity(d["field"]):
+        raise ValueError("Field replay disagrees with the trace")
+    return bias
+
+
 def first_loss(paths: set[tuple[str, ...]], steps: list[State]) -> int | None:
     """One-based step that first rules out every solution, if any were reachable."""
     if paths:
@@ -167,6 +244,13 @@ def analyze(path: Path) -> dict[str, Any]:
     tasks = long_tasks(batch_name=batch_name)
     arms: tuple[str, ...] = ("bidirectional", *carry_variants()) if snapshot.get("carry") else LONG_ARMS
     verify_goal = None
+    preservation = snapshot.get("preservation")
+    weights = Weights(snapshot["weights"]) if preservation else Weights({})
+    if preservation:
+        if preservation != PRESERVATION_ARMS or snapshot.get("goal_rules") or snapshot.get("carry"):
+            raise ValueError("Unexpected preservation configuration")
+        arms = tuple(PRESERVATION_ARMS)
+        verify_goal = goal_verifier(snapshot["graph"])
     if snapshot.get("goal_rules"):
         if snapshot["goal_rules"] != {name: asdict(rule) for name, rule in GOAL_ARMS.items()}:
             raise ValueError("Unexpected goal rules")
@@ -207,13 +291,12 @@ def analyze(path: Path) -> dict[str, Any]:
                     choices = candidates(task.describe(current), current["n_min"] > 0)
                     if d["candidates"] != [asdict(c) for c in choices] or not d["field"]["fixed"]:
                         raise ValueError("Candidate mismatch or unsettled field")
-                    if verify_goal:
-                        verify_goal(task, d, GOAL_ARMS[arm])
+                    bias = check_preservation(task, d, arm, weights, paths) if preservation else d["bias"]
+                    if verify_goal and arm != "rules_only":
+                        verify_goal(task, d, GoalRule() if preservation else GOAL_ARMS[arm])
                         # At a common prefix, removing the centered wave must leave identical pathway credit.
                         scores = tuple(map(max, zip(*d["propagation"]["support"], strict=True)))
-                        credit = tuple(
-                            b - len(scores) * s + sum(scores) for b, s in zip(d["bias"], scores, strict=True)
-                        )
+                        credit = tuple(b - len(scores) * s + sum(scores) for b, s in zip(bias, scores, strict=True))
                         if d["activity"] or pathways.setdefault(tuple(d["path"]), credit) != credit:
                             raise ValueError("Pathway credit or activation history differs between variants")
                     if policy == "first_choice" and (len(d["path"]) != j or step["selected"] != d["field"]["order"][0]):
@@ -235,10 +318,19 @@ def analyze(path: Path) -> dict[str, Any]:
                 count[f"seed_{seed}"] += passed
                 count["attempts"] += len(steps)
                 count["neuron_runs"] += len(record["neuron_runs"])
+                if preservation:
+                    # The controller expands an advanced state even on the final allowed attempt.
+                    expanded = 1 + sum(step["status"] == "advanced" for step in steps)
+                    previews = expanded if preservation[arm] else 0
+                    waves = expanded if arm != "rules_only" else 0
+                    if len(record["neuron_runs"]) != 2 * waves + previews or len(record["edge_visits"]) != waves:
+                        raise ValueError("Unexpected research program count")
+                    count["preservation_runs"] += previews
+                    count["projections"] += K * previews
                 count["edge_visits"] += sum(record["edge_visits"])
                 if policy == "first_choice":
                     sequence = tuple(step["selected"] for step in steps)
-                    if snapshot.get("goal_rules"):
+                    if verify_goal:
                         first = records[i, policy, "bidirectional"]["episode"]["steps"]
                         count["changed_first"] += first[0]["selected"] != sequence[0]
                         count["unchanged_state"] += any(step["answer"] == step["decision"]["state"] for step in steps)
@@ -247,6 +339,13 @@ def analyze(path: Path) -> dict[str, Any]:
                             failed = steps[loss - 1]
                             count[f"lost_at_{loss}"] += 1
                             count["lost_on_unchanged_state"] += failed["answer"] == failed["decision"]["state"]
+                            if preservation and preservation[arm]:
+                                decision = failed["decision"]
+                                names = [c["name"] for c in decision["candidates"]]
+                                flags = decision["preserved"]
+                                count["lost_among_passing_choices"] += (
+                                    sum(flags) > 1 and flags[names.index(failed["selected"])]
+                                )
                         count["repeated_state"] += episode["terminal"] == "repeated_state"
                         count["reused_operation"] += len(sequence) != len(set(sequence))
                     if snapshot.get("carry"):
@@ -259,6 +358,8 @@ def analyze(path: Path) -> dict[str, Any]:
                     for n in range(1, 5):
                         count[f"viable_prefix_{n}"] += len(sequence) >= n and any(p[:n] == sequence[:n] for p in paths)
         details.append({"task": i, "seed": seed, "depth": depth, "solutions": sorted(paths), "solved_by": winners})
+    if preservation and summary["preservation_runs"] != sum(c["preservation_runs"] for c in stats.values()):
+        raise ValueError("Unexpected preservation run count")
     if any(summary["solved"][k] != v["solved"] for k, v in stats.items()):
         raise ValueError("Summary disagrees with replay")
     return {"reachable": possible, "by_arm": stats, "tasks": details}

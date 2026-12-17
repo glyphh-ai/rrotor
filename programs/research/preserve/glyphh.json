@@ -1,0 +1,103 @@
+{
+  "name": "preserve",
+  "description": "Check whether visible targets can still fit the surviving values after a list operation.",
+  "contract": {
+    "deterministic": true,
+    "side_effects": "none"
+  },
+  "functions": {
+    "start": {
+      "writes": false,
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "rows": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {
+              "type": "array",
+              "maxItems": 9,
+              "items": {
+                "type": "integer",
+                "minimum": -1000000,
+                "maximum": 1000000
+              }
+            }
+          },
+          "goal": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {
+              "type": "array",
+              "maxItems": 9,
+              "items": {
+                "type": "integer",
+                "minimum": -1000000,
+                "maximum": 1000000
+              }
+            }
+          },
+          "names": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "reverse.apply",
+                "sort_asc.apply",
+                "drop_first.apply",
+                "drop_last.apply",
+                "inc.apply",
+                "double.apply",
+                "dedupe.apply",
+                "keep_even.apply"
+              ]
+            }
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "preview",
+              "counts",
+              "order"
+            ]
+          }
+        },
+        "required": [
+          "rows",
+          "goal",
+          "names",
+          "depth",
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "preserved": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {
+              "type": "boolean"
+            }
+          }
+        },
+        "required": [
+          "preserved"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

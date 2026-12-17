@@ -14,6 +14,7 @@ type Apply = Callable[[Cell, State], Awaitable[State]]
 type Describe = Callable[[State], str]
 type Distance = Callable[[State], int]
 type Activate = Callable[[tuple[str, ...], str, tuple[str, ...]], Awaitable[tuple[int, ...]]]
+type Preserve = Callable[[State, tuple[str, ...], int], Awaitable[tuple[bool, ...]]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +92,7 @@ class Decision:
     bias: tuple[int, ...]
     propagation: Propagation | None = None
     activity: tuple[Activity, ...] = ()
+    preserved: tuple[bool, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +129,7 @@ async def reason(
     propagate: Propagate | None = None,
     carry: Carry | None = None,
     retrieval_cue: bool = True,
+    preserve: Preserve | None = None,
 ) -> Episode:
     """With backtracking off, keep only the first choice at each decision. Every attempt costs one call."""
     cells = {cell.name: cell for cell in catalog.cells}
@@ -148,11 +151,19 @@ async def reason(
         if len(bias) != len(names) or any(type(b) is not int for b in bias):
             raise ValueError("Expected one integer bias per candidate")
         signal = None
+        remaining = budget.depth - len(path)
         if propagate is not None:
-            remaining = budget.depth - len(path)
             signal = await propagate(deepcopy(state), names, remaining)
             offset = signal.bias(len(names), remaining)
             bias = tuple(a + b for a, b in zip(bias, offset, strict=True))
+        preserved: tuple[bool, ...] = ()
+        if preserve is not None:
+            preserved = await preserve(deepcopy(state), names, remaining)
+            if len(preserved) != len(names) or any(type(p) is not bool for p in preserved):
+                raise ValueError("Expected one preservation flag per candidate")
+            # One centered unit of support. Retain all candidates, even when none pass.
+            count = sum(preserved)
+            bias = tuple(b + 1000 * (len(names) * p - count) for b, p in zip(bias, preserved, strict=True))
         prior: tuple[Activity | None, ...] = ()
         if carry and activity:
             history = {a.name: a for a in activity}
@@ -169,8 +180,15 @@ async def reason(
         if carry and carry.warm and prior:
             start = tuple(a.sign if a else (1 if h >= 0 else -1) for a, h in zip(prior, cue, strict=True))
         field = settle(weights or Weights({}), names, cue, sweeps=budget.sweeps, start=start)
-        decision = Decision(state, path, descriptor, candidates, field, bias, signal, activity)
-        semantic = retrieval_cue and weights is None and activate is None and propagate is None and carry is None
+        decision = Decision(state, path, descriptor, candidates, field, bias, signal, activity, preserved)
+        semantic = (
+            retrieval_cue
+            and weights is None
+            and activate is None
+            and propagate is None
+            and carry is None
+            and preserve is None
+        )
         order = names if semantic else field.order
         frontier.extend((decision, choice) for choice in reversed(order if backtrack else order[:1]))
 

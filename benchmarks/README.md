@@ -16,6 +16,9 @@ Use `--remaining-goal pilot` and `--remaining-goal replica` to score
 [progress toward unmet features](../docs/research/remaining-goal.md) on those two sets.
 Use `--remaining-goal check-a` and `--remaining-goal check-b` for two more disjoint sets.
 The long-path report recomputes goal support from the frozen graph for each recorded decision.
+Use `--preservation preserve-a` and `--preservation preserve-b` to test
+[information preservation](../docs/research/preservation.md) on two further batches.
+The report checks candidate previews, the field and the extra program calls separately.
 
 The [Phase 1 isolation check](../docs/research/phase1-isolation.md#paired-check) runs an offline
 model fixture through the Linux sandbox and keyed proxy, then verifies both arms from the run records.

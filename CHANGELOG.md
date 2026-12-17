@@ -10,6 +10,8 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+- Add an opt-in [information preservation experiment](docs/research/preservation.md)
+  for the eight list operations, including an independent check of the field signal.
 - Compare [remaining-goal scoring](docs/research/remaining-goal.md) with ordinary goal overlap.
   Add controls for goal pairing and the retrieval score's contribution to activation.
 - Add opt-in [activation memory](docs/research/activation-memory.md) to the research controller.
