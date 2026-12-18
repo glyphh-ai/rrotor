@@ -50,15 +50,18 @@ of new compositions remain open work. See the [hypotheses](docs/research/README.
 
 The [induction experiment](docs/research/induction.md) varies the entry
 program while holding the runtime, SDK and supporting programs fixed.
-On each tick, the local model can answer, request another turn with revised
-state, call an available cell or ask the field for a recommendation.
+The [field driver](docs/research/induction.md#field-driver) selects a cell
+on every tick. Recent firings reduce its activation temporarily. Draft
+changes shift the balance between further inference and returning an answer.
+Use `--model-directed` to run the earlier comparison.
 Run it on a configured instance with
 `python3 scripts/cognition.py ask --entry induction --json "Your request"`.
 
-In the [first lamp comparison](docs/research/induction.md#first-comparison-on-the-lamp-puzzle),
-Llama answered immediately and missed all four readings. With
-`--explicit-finish` it repeated a draft until we cancelled. Neither run
-invoked a cell.
+On the [lamp puzzle](docs/research/induction.md#field-run-on-the-lamp-puzzle),
+the field ran abstraction, language, reflection and expression. After the
+draft changed by 13%, the field chose expression over recall. Rrotor called
+Llama twice. All four readings were wrong. In the earlier model-directed
+comparison it either answered immediately or repeated a draft until cancelled.
 
 The [cognition experiment](docs/research/cognition.md) starts on an empty
 Rrotor volume. A native heartbeat advances one activation per run. Working

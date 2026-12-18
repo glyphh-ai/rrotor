@@ -2,13 +2,66 @@
 
 The experimental variable is [induction.tick](../../programs/induction/program.py).
 The daemon, SDK and [supporting programs](cognition.md#programs-and-the-field)
-stay fixed. A request starts one run. The entry program calls the configured
-local model once per iteration. The default mode schedules a subsequent
-iteration only when the model requests an operation. An optional second mode
-keeps a plain text draft until the model explicitly ends the episode. There is no background process between
-requests.
+stay fixed. A request starts one run. Each iteration refreshes discovery,
+checks the signal requirements of the available cells and uses the discovered
+versions for that tick. Both drivers keep their state inside the episode.
+Neither can grade a result, update the credit table or modify a program.
 
-## Interface
+## Field driver
+
+Induction v3 defaults to the field driver. Each tick calls
+`cog_field.choose` for its attention, novelty, recalled support and baseline
+choice. The entry program adds transient cues and settles the
+[same bipolar field](../../src/rrotor_research/field.py) a second time with
+the same symmetric weights. This second settlement determines which single
+cell actually executes. The next tick gets the resulting working memory,
+recent firing costs and bipolar activations.
+
+Only the selected language or reflection cell can call the model in this
+mode. Language sends the unmodified user message. Reflection pairs the most
+recent draft with the same user message. The model receives no system
+message, menu, energy numbers, grading signal or strategy. Expression
+publishes the most recent draft verbatim. The field controls when to run
+inference, which context to use and when to return the result.
+
+### What changes between ticks
+
+- The baseline drive is attention plus novelty plus twice the recalled edge
+  weight from the previous cell. Novelty starts at 100 and drops with visits.
+- A firing adds 25 to that cell's temporary cost, or 75 for a repeated
+  signal. Previous costs halve on each tick, rounded down. We subtract the
+  costs from the next drive.
+- A first draft adds 12 to reflection and subtracts 12 from expression.
+  On subsequent drafts we measure the percentage change in adjacent
+  character pairs using multiset Dice distance, rounded up. Identical text
+  scores zero. Disjoint pairs score 100. The new bias is change minus 50.
+  It adds to reflection and subtracts from expression. A non-text signal halves
+  the bias toward zero. These constants are experimental choices. Textual
+  instability is a proxy for change and carries no information about correctness.
+- Mean-center the drive. Start each existing cell at its previous bipolar
+  activation and each newly eligible cell at the sign of its cue. Use the
+  baseline ordering for ties. The solver checks each change in energy. Energy
+  cannot increase during one settlement. The next tick may have different
+  cues, weights and eligible cells, so its energy can rise or fall.
+
+The final JSON receipt includes a `trace`. Each step records the actual
+`cell`, the baseline `base_cell` on that same state, the text bias entering
+the tick, the energy before and after settlement, and any draft movement
+produced by the tick. The baseline column is a local comparison. It does
+not predict the path of a separate baseline run. Each run's `decision`
+also records candidate drives, costs and activations.
+
+In a [native worker test](../../tests/research/test_induction_energy.py),
+a simulated model returning the same draft led to expression after two calls.
+Replacing the second draft with disjoint text caused a third call. The
+prompt and available cells were identical in the two cases.
+
+## Model driver
+
+Use `--model-directed` to reproduce the v2 plain-text interface or
+`--explicit-finish` to retain drafts until a finish request. The entry program
+calls the local model once per iteration in these modes. A model-selected
+language or reflection cell can make a further call.
 
 The first user message is the original request, unchanged. The system message
 combines the selected completion rule (`FINAL` or `DRAFT`) with the
@@ -48,13 +101,15 @@ A model-selected cell returning a terminal answer ends either mode.
 Use a dedicated daemon with [local inference](../concepts/local-model.md#setup)
 and the cognition programs installed. On an empty daemon, `python3 scripts/cognition.py install`
 installs the original experiment first. Skip that command on an existing instance.
-The following installer deploys only induction and adds seven specific call grants.
+The following installer deploys only induction, bundling the unchanged field solver.
+It adds the seven specific call grants only if missing.
 The previous heartbeat can remain inactive.
 
 ```sh
 python3 scripts/cognition.py install-induction
 python3 scripts/cognition.py ask --entry induction --json "Your request"
 python3 scripts/cognition.py ask --entry induction --json < request.txt
+python3 scripts/cognition.py ask --entry induction --model-directed --json < request.txt
 python3 scripts/cognition.py ask --entry induction --explicit-finish --json < request.txt
 ```
 
@@ -93,5 +148,29 @@ reproduced it. The client did not automatically detect or stop repetition.
 
 This comparison shows that the termination rule affected the number of
 iterations on this request. It provides no evidence of autonomous tool use
-or improved problem solving. Both modes remain available. The default is
-plain text completion.
+or improved problem solving. Both modes remain available. Plain text completion was the v2 default.
+
+## Field run on the lamp puzzle
+
+The same local model and puzzle ran once through induction v3. We checked
+the answers offline. No reference, grade or model-directed protocol entered
+the episode. The run used 23 completed worker runs, including two model
+calls (6,976 reported tokens). No CLI ran.
+
+| Tick | Baseline choice | Actual choice | Energy before | Energy after |
+|---:|---|---|---:|---:|
+| 1 | Abstraction | Abstraction | 0 | 0 |
+| 2 | Language | Language | 0 | −100 |
+| 3 | Reflection | Reflection | −72 | −170 |
+| 4 | Recall | Expression | −88 | −222 |
+
+The first draft and its revision differed by 13% on the character-pair
+measure. That supplied a bias of −37. Expression rose from 100 to 137,
+above recall at 100. The loop ended without intervention. No recorded
+association influenced this run because recall never fired. The driver
+can reuse previously graded pathways only when recall fires.
+
+The model returned `011`, `110`, `101`, `111`. All four were wrong, matching
+the [earlier field-only pilot](cognition.md#first-local-run). The revised
+field changed which cell ran at the last tick. This one run gives no
+evidence of a gain in puzzle accuracy or new persistent learning.

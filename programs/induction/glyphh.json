@@ -1,6 +1,6 @@
 {
   "name": "induction",
-  "description": "An experimental entry point. Each model turn can end, continue or invoke a granted cell.",
+  "description": "Experimental entry point for field-driven or model-directed activation.",
   "local_model": true,
   "functions": {
     "tick": {
@@ -11,6 +11,7 @@
         "required": ["prompt"],
         "properties": {
           "prompt": {"type": "string", "minLength": 1},
+          "driver": {"enum": ["field", "model"]},
           "explicit_finish": {"type": "boolean"},
           "continuation": {"type": "object"}
         },

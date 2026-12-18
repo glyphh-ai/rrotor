@@ -1,4 +1,4 @@
-"""Only the model chooses the next operation. Use simulated replies for control tests."""
+"""The model-directed comparison arm and the shared induction installer."""
 
 import importlib.util
 import json
@@ -44,7 +44,7 @@ def load() -> ModuleType:
 )
 def test_plain_reply_has_no_follow_up(tmp_path, reply):
     h = Harness(load(), tmp_path, local_model=lambda _: reply)
-    assert h.call("tick", {"prompt": "original"}).data == {"answer": reply, "path": []}
+    assert h.call("tick", {"prompt": "original", "driver": "model"}).data == {"answer": reply, "path": []}
     assert not h.call_calls and not h.recurred
     assert len(h.local_model_requests) == 1
     assert h.local_model_requests[0]["prompt"] == "original"
@@ -54,7 +54,7 @@ def test_only_daemon_may_resume_and_unlisted_operations_never_run(tmp_path):
     h = Harness(load(), tmp_path, local_model=lambda _: '{"rrotor":"reinforcement.record"}', recurs=4)
     assert h.call("tick", {"prompt": "x", "continuation": {}}).status == "failed"
     assert not h.local_model_requests
-    assert h.call("tick", {"prompt": "x"}).status == "done"
+    assert h.call("tick", {"prompt": "x", "driver": "model"}).status == "done"
     assert not h.call_calls
     assert h.recurred[0]["continuation"]["previous"][1]["error"] == "unavailable"
 
@@ -72,7 +72,7 @@ def test_advisory_field_and_model_selected_prompt(tmp_path):
         local_model=lambda _: '{"rrotor":"cog_field.choose","prompt":"custom"}',
         recurs=3,
     )
-    assert h.call("tick", {"prompt": "original"}).status == "done"
+    assert h.call("tick", {"prompt": "original", "driver": "model"}).status == "done"
     assert [name for name, _ in h.call_calls] == ["cog_field.choose"]
     assert h.call_calls[0][1]["prompt"] == "custom" and h.call_versions["cog_field.choose"] == 3
     assert h.recurred[0]["prompt"] == "original"
@@ -133,7 +133,9 @@ async def test_native_model_initiated_recurrence_and_live_capabilities(env, tmp_
     async with TestServer(app) as server:
         assert server.port
         runner.local_model = LocalModel("test", port=server.port)
-        first = await runner.call(program="induction", function="tick", inputs={"prompt": "original"})
+        first = await runner.call(
+            program="induction", function="tick", inputs={"prompt": "original", "driver": "model"}
+        )
         assert first.status == "done", first.result
         runs = await test_loops.settled(env, first.id, 5)
     result = runs[-1].result

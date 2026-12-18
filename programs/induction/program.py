@@ -1,6 +1,12 @@
-"""One model decision per native iteration. Working state belongs to this request."""
+"""One field activation or one model-directed decision per native iteration."""
 
+import importlib.util
 import json
+import sys
+from collections import Counter
+from functools import cache
+from itertools import pairwise
+from pathlib import Path
 
 from rrotor import ProgramError, Result
 
@@ -76,20 +82,128 @@ def invoke(ctx, name, entries, available, cells, data):
     return {"result": event["signal"], "memory": memory}
 
 
+@cache
+def load_field():
+    # Use the frozen solver bundled beside this program, also used by cog_field.
+    path = Path(__file__).with_name("field.py")
+    if not path.exists():
+        path = Path(__file__).resolve().parents[2] / "src/rrotor_research/field.py"
+    spec = importlib.util.spec_from_file_location("induction_field", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def change(before, after):
+    """Percentage of character bigrams that differ, counting multiplicity."""
+    if before == after:
+        return 0
+    if not before or not after:
+        return 100
+    left, right = Counter(pairwise(before)), Counter(pairwise(after))
+    total = left.total() + right.total()
+    return 100 - 200 * (left & right).total() // total if total else 100
+
+
+def feedback(memory, name, signal, dynamics, activation):
+    """A firing depletes local drive. Other traces decay between native ticks."""
+    fatigue = {key: v // 2 for key, v in dynamics["fatigue"].items() if v >= 2}
+    previous = memory["signals"].get(name)
+    repeat = signal == previous
+    bias = int(dynamics["bias"] / 2)
+    movement = None
+    if "text" in signal:
+        drafts = (
+            memory["signals"][key]["text"] for key in reversed(memory["path"]) if "text" in memory["signals"][key]
+        )
+        last = next(drafts, None)
+        movement = change(last, signal["text"]) if last is not None else None
+        repeat = movement == 0
+        # A new draft has no comparison yet. Give it a smaller transient than a complete revision.
+        bias = 12 if movement is None else movement - 50
+    fatigue[name] = fatigue.get(name, 0) + (75 if repeat else 25)
+    return {"fatigue": fatigue, "bias": bias, "activation": activation}, movement
+
+
+def settle(base, rows, dynamics):
+    """Re-settle the same symmetric field with the current episode's transient cues."""
+    names = tuple(base["order"])
+    bias = dynamics["bias"]
+    adjustment = {"reflection.fire": bias, "expression.fire": -bias}
+    drive = {
+        name: base["attention"][name]
+        + base["novelty"][name]
+        + base["support"][name]
+        + adjustment.get(name, 0)
+        - dynamics["fatigue"].get(name, 0)
+        for name in names
+    }
+    mean = sum(drive.values()) // len(drive)
+    cue = tuple(drive[name] - mean for name in names)
+    start = tuple(dynamics["activation"].get(n, 1 if x >= 0 else -1) for n, x in zip(names, cue, strict=True))
+    field = load_field()
+    result = field.settle(field.Weights(rows), names, cue, start=start, sweeps=12)
+    if not result.fixed:
+        raise ValueError("The induction field did not settle.")
+    activation = {names[u.index]: u.value for u in result.updates}
+    return {
+        "cell": result.order[0],
+        "base_cell": base["cell"],
+        "drive": drive,
+        "fatigue": dynamics["fatigue"],
+        "bias": bias,
+        "activation": activation,
+        "initial_energy": result.energy,
+        "final_energy": result.updates[-1].energy,
+        "associations": base["associations"],
+    }
+
+
+def energy_tick(ctx, prompt, entries, memory, cells, dynamics):
+    required = {"cog_field.choose", "working_memory.apply", "expression.fire", "language.fire"}
+    if not cells or not required <= entries.keys():
+        return Result.failed("catalog", "Energy mode needs the field, working memory, language and expression.")
+    data = {"prompt": prompt, "memory": memory}
+    base = ctx.call(
+        "cog_field",
+        "choose",
+        {**data, "cells": sorted(cells), "purposes": cells},
+        version=entries["cog_field.choose"]["version"],
+    )
+    if sorted(base["order"]) != sorted(cells):
+        return Result.failed("field", "The field returned a different set of candidates.")
+    rows = memory["signals"].get("recall.fire", {}).get("rows", {})
+    decision = settle(base, rows, dynamics)
+    name = decision["cell"]
+    event = invoke(ctx, name, entries, cells, cells, data)
+    step = {k: decision[k] for k in ("cell", "base_cell", "bias", "initial_energy", "final_energy")}
+    trace = [*dynamics.get("trace", []), step]
+    receipt = {"operation": name, "decision": decision}
+    if "answer" in event:
+        return Result.done({**receipt, "answer": event["answer"], "path": [*memory["path"], name], "trace": trace})
+    updated, movement = feedback(memory, name, event["result"], dynamics, decision["activation"])
+    step["movement"] = movement
+    updated["trace"] = trace
+    continuation = {"memory": event["memory"], "dynamics": updated}
+    following = ctx.recur({"prompt": prompt, "driver": "field", "continuation": continuation})
+    return Result.done({**receipt, "movement": movement, "path": event["memory"]["path"], "next": following})
+
+
 def tick(ctx, inputs):
     prompt = inputs["prompt"]
     explicit = inputs.get("explicit_finish", False)
+    driver = inputs.get("driver", "model" if explicit else "field")
+    if explicit and driver == "field":
+        return Result.failed("driver", "Explicit finish is available only with the model driver.")
     if ctx.loop is None:
         if "continuation" in inputs:
             return Result.failed("start", "Only the native loop can supply a continuation.")
         memory = {"signals": {}, "path": [], "visits": {}}
-        previous = None
-        state = ""
-        draft = None
+        resume = {}
     else:
         resume = inputs["continuation"]
-        draft = resume.get("draft")
-        memory, previous, state = resume["memory"], resume["previous"], resume["state"]
+        memory = resume["memory"]
 
     # Checkpoint discovery across worker replays, then refresh on the next iteration.
     entries = ctx.checkpoint("catalog", lambda: catalog(ctx))
@@ -101,6 +215,13 @@ def tick(ctx, inputs):
     }
     if "working_memory.apply" not in entries:
         cells = {}
+    if driver == "field":
+        initial = {"fatigue": {}, "activation": {}, "bias": 0}
+        return energy_tick(ctx, prompt, entries, memory, cells, resume.get("dynamics", initial))
+
+    draft = resume.get("draft")
+    previous = resume.get("previous")
+    state = resume.get("state", "")
     available = dict(cells)
     if cells and "cog_field.choose" in entries:
         available["cog_field.choose"] = "Return a recommended cell without executing it."
@@ -135,5 +256,7 @@ def tick(ctx, inputs):
     continuation = {"memory": memory, "previous": [reply, observation], "state": state}
     if draft is not None:
         continuation["draft"] = draft
-    following = ctx.recur({"prompt": prompt, "continuation": continuation, "explicit_finish": explicit})
+    following = ctx.recur(
+        {"prompt": prompt, "continuation": continuation, "driver": "model", "explicit_finish": explicit}
+    )
     return Result.done({"operation": name, "path": memory["path"], "next": following})

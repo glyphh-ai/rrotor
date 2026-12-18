@@ -11,8 +11,8 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 ## [Unreleased]
 
 - Add [induction](docs/research/induction.md), an experimental entry program
-  for model-directed recurrence over the existing cognition cells.
-
+  for field-driven and model-directed recurrence over the existing cognition
+  cells. Record the baseline choice and actual activation on each field tick.
 - Add the [cognition experiment](docs/research/cognition.md) with a native
   heartbeat, independently deployed cells, a symmetric activation field and
   post-run pathway credit. Include a local installer and a transfer comparison.
