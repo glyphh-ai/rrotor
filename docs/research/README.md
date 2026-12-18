@@ -86,6 +86,8 @@ checkpoint.
 local tools and memory against field-only and model-directed runs. The
 [shared cell interface](induction.md#cognitive-program-contract) supports
 different thought patterns within a [resumable objective](induction.md#life-of-an-objective).
+[Prediction feedback](induction.md#prediction-and-field-selection) compares
+each activation with the choice on the same state without prediction error.
 
 The [cognition experiment](cognition.md) separates the heartbeat from the
 programs that choose and perform work. It uses the runtime's native recurrence.

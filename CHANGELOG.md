@@ -10,6 +10,10 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+- Give [induction](docs/research/induction.md#prediction-and-field-selection)
+  field-selected operations, per-caller output forecasts and exact comparisons
+  for predicted reads. Keep the previous driver under `--controller-only`.
+
 - Separate speech from completion in [induction](docs/research/induction.md#life-of-an-objective).
   Validate cognitive events, checkpoint each turn, suppress duplicate messages
   and support detached execution, inspection, cancellation and resumption.

@@ -132,7 +132,7 @@ def feedback(memory, name, signal, dynamics, activation):
     return {"fatigue": fatigue, "bias": bias, "activation": activation}, movement
 
 
-def settle(base, rows, dynamics):
+def settle(base, rows, dynamics, extra=None):
     """Re-settle the same symmetric field with the current episode's transient cues."""
     names = tuple(base["order"])
     bias = dynamics["bias"]
@@ -142,6 +142,7 @@ def settle(base, rows, dynamics):
         + base["novelty"][name]
         + base["support"][name]
         + adjustment.get(name, 0)
+        + (extra or {}).get(name, 0)
         - dynamics["fatigue"].get(name, 0)
         for name in names
     }
@@ -171,20 +172,40 @@ def field_tick(ctx, prompt, entries, memory, cells, resume, driver):
     required = {"cog_field.choose", "working_memory.apply", "expression.fire", "language.fire"}
     if not cells or not required <= entries.keys():
         return Result.failed("catalog", "Energy mode needs the field, working memory, language and expression.")
+    prediction = load_component("prediction.py") if driver == "predictive" else None
+    candidates = cells
+    if prediction:
+        pending = resume.get("pending")
+        if pending and pending["rrotor"].endswith(".fire") and pending["rrotor"] not in cells:
+            resume.update(pending=None, discarded=True)
+        candidates, requested = prediction.candidates(cells, resume.get("pending"))
     data = {"prompt": prompt, "memory": memory}
     base = ctx.call(
         "cog_field",
         "choose",
-        {**data, "cells": sorted(cells), "purposes": cells},
+        {**data, "cells": sorted(candidates), "purposes": candidates},
         version=entries["cog_field.choose"]["version"],
     )
-    if sorted(base["order"]) != sorted(cells):
+    if sorted(base["order"]) != sorted(candidates):
         return Result.failed("field", "The field returned a different set of candidates.")
     rows = memory["signals"].get("recall.fire", {}).get("rows", {})
-    decision = settle(base, rows, dynamics)
-    if driver == "full":
+    if prediction:
+        decision = prediction.choose(settle, base, rows, dynamics, resume, requested)
+    else:
+        decision = settle(base, rows, dynamics)
+    if driver in {"predictive", "full"}:
         return load_component("full_loop.py").run(
-            ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback, load_component("objectives.py")
+            ctx,
+            prompt,
+            entries,
+            cells,
+            memory,
+            resume,
+            decision,
+            invoke,
+            feedback,
+            load_component("objectives.py"),
+            prediction,
         )
     name = decision["cell"]
     event = invoke(ctx, name, entries, cells, cells, data)
@@ -207,12 +228,12 @@ def status(ctx, inputs):
 
 def tick(ctx, inputs):
     explicit = inputs.get("explicit_finish", False)
-    driver = inputs.get("driver", "model" if explicit else "full")
+    driver = inputs.get("driver", "model" if explicit else "predictive")
     if explicit and driver != "model":
         return Result.failed("driver", "Explicit finish is available only with the model driver.")
     if ctx.loop is None and ("continuation" in inputs or "cycle" in inputs):
         return Result.failed("start", "Only the native loop can supply a continuation.")
-    if driver == "full":
+    if driver in {"full", "predictive"}:
         store = load_component("objectives.py")
         if ctx.loop is None:
             return store.start(ctx, inputs)
@@ -220,6 +241,7 @@ def tick(ctx, inputs):
         if not restored:
             return Result.failed("objective", "Inactive or stale objective.")
         prompt, resume = restored
+        driver = resume.get("driver", "full")
     else:
         if "prompt" not in inputs:
             return Result.failed("driver", "Only the full loop supports objective resumption.")
@@ -237,7 +259,7 @@ def tick(ctx, inputs):
     }
     if "working_memory.apply" not in entries:
         cells = {}
-    if driver in {"field", "full"}:
+    if driver in {"field", "full", "predictive"}:
         return field_tick(ctx, prompt, entries, memory, cells, resume, driver)
 
     draft = resume.get("draft")

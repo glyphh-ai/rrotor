@@ -48,7 +48,7 @@ def bundle(folder):
         for filename in ("program.py", "glyphh.json"):
             (repo / filename).write_bytes((folder / filename).read_bytes())
         if folder.name == "induction":
-            for filename in ("full_loop.py", "objectives.py", "STARTUP.md"):
+            for filename in ("full_loop.py", "objectives.py", "prediction.py", "STARTUP.md"):
                 (repo / filename).write_bytes((folder / filename).read_bytes())
         if folder.name in {"cog_field", "induction"}:
             (repo / "field.py").write_bytes((ROOT / "src/rrotor_research/field.py").read_bytes())
@@ -260,11 +260,14 @@ def episode(
     explicit_finish=False,
     model_directed=False,
     field_only=False,
+    controller_only=False,
     detach=False,
     emit=None,
 ):
     # The client submits one input. Only the daemon advances the loop.
     inputs = {"prompt": prompt}
+    if controller_only:
+        inputs["driver"] = "full"
     if field_only:
         inputs["driver"] = "field"
     if model_directed or explicit_finish:
@@ -272,7 +275,7 @@ def episode(
     if explicit_finish:
         inputs["explicit_finish"] = True
     first = api("runs", {"program": entry, "function": "tick", "inputs": inputs})
-    if entry == "induction" and "driver" not in inputs:
+    if entry == "induction" and inputs.get("driver") in {None, "full"}:
         return watch_objective(api, first, detach=detach, emit=emit)
     loop = first["run_id"]
     print("Episode", loop, file=sys.stderr, flush=True)
@@ -343,6 +346,9 @@ def main():
     ask.add_argument("prompt", nargs="?")
     ask.add_argument("--expected-file", type=Path, help="Grade exact text after the episode and retain its path.")
     ask.add_argument("--entry", default="heartbeat", help="Program with a tick function (default: heartbeat).")
+    ask.add_argument(
+        "--controller-only", action="store_true", help="Use the v9 controller without predictive scheduling."
+    )
     ask.add_argument("--field-only", action="store_true", help="Use the earlier field-only driver.")
     ask.add_argument("--model-directed", action="store_true", help="Induction lets the model choose each step.")
     ask.add_argument("--explicit-finish", action="store_true", help="Induction keeps text as a draft until finish.")
@@ -377,8 +383,12 @@ def main():
     prompt = args.prompt if args.prompt is not None else sys.stdin.read()
     if args.expected_file and args.entry != "heartbeat":
         parser.error("The graded pilot is specific to heartbeat.")
-    if (args.model_directed or args.explicit_finish or args.field_only) and args.entry != "induction":
+    if (
+        args.model_directed or args.explicit_finish or args.field_only or args.controller_only
+    ) and args.entry != "induction":
         parser.error("Controller options require --entry induction")
+    if args.controller_only and (args.field_only or args.model_directed or args.explicit_finish):
+        parser.error("--controller-only cannot be combined with comparison drivers")
     if args.field_only and (args.model_directed or args.explicit_finish):
         parser.error("--field-only cannot be combined with model-directed controls")
     if args.detach and (args.entry != "induction" or args.model_directed or args.explicit_finish or args.field_only):
@@ -390,6 +400,7 @@ def main():
         explicit_finish=args.explicit_finish,
         model_directed=args.model_directed,
         field_only=args.field_only,
+        controller_only=args.controller_only,
         detach=args.detach,
         emit=None if args.json else publish,
     )

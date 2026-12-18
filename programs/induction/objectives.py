@@ -16,6 +16,9 @@ def store(ctx):
         prompt TEXT, snapshot TEXT, PRIMARY KEY(owner,id))""")
     db.execute("""CREATE TABLE IF NOT EXISTS speech (
         owner TEXT, id TEXT, turn INTEGER, message TEXT, PRIMARY KEY(owner,id,turn))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS forecasts (
+        owner TEXT, route TEXT, revisiting INTEGER, samples INTEGER, total INTEGER,
+        PRIMARY KEY(owner,route,revisiting))""")
     return db, owner
 
 
@@ -51,6 +54,7 @@ def status(ctx, inputs):
             "turn": n,
             "status": status,
             "reason": reason,
+            "driver": saved.get("driver", "full"),
             "assessment": saved.get("assessment"),
             "verified": False,
             "trace": saved.get("trace", []),
@@ -66,9 +70,11 @@ def start(ctx, inputs):
     if key is None:
         following = ctx.recur({"cycle": "start"})
         key = following["loop"]
+        initial = json.dumps({"driver": inputs.get("driver", "predictive")})
         with db:
             db.execute(
-                "INSERT INTO objectives VALUES (?,?,?,0,'active',NULL,?,?)", (owner, key, key, inputs["prompt"], "{}")
+                "INSERT INTO objectives VALUES (?,?,?,0,'active',NULL,?,?)",
+                (owner, key, key, inputs["prompt"], initial),
             )
     else:
         row = get(db, owner, key)
@@ -82,6 +88,9 @@ def start(ctx, inputs):
         saved = json.loads(raw)
         saved.update(recent=[], automatic=False)
         saved.pop("assessment", None)
+        # Never replay a queued side effect across a pause or an interruption.
+        if saved.pop("pending", None):
+            saved["discarded"] = True
         saved["wake"] = inputs.get("feedback", "Resuming this unresolved objective.")
         following = ctx.recur({"cycle": key})
         with db:
@@ -128,6 +137,14 @@ def save(ctx, prior, saved, step, decision, phase, reason, spoken):
         )
         if changed.rowcount != 1:
             return Result.failed("objective", "Stale objective revision.")
+        if "prediction" in step:
+            p = step["prediction"]
+            db.execute(
+                """INSERT INTO forecasts VALUES (?,?,?,1,?)
+                ON CONFLICT(owner,route,revisiting) DO UPDATE SET
+                samples=samples+1,total=total+excluded.total""",
+                (owner, p["route"], p["revisiting"], p["observed"]),
+            )
         if spoken is not None:
             db.execute("INSERT INTO speech VALUES (?,?,?,?)", (owner, key, turn, spoken))
     data = {
@@ -148,6 +165,7 @@ def save(ctx, prior, saved, step, decision, phase, reason, spoken):
             **data,
             "reason": reason,
             "verified": False,
+            "driver": saved.get("driver", "full"),
             "assessment": saved.get("assessment"),
             "answer": saved.get("last_speech"),
             "trace": saved["trace"],

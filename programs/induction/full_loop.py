@@ -37,7 +37,18 @@ def system_message(entries, cells, decision, turn, last_publication=None):
         live["decision"] = "The objective remains open. Check the latest publication, act, or assess it."
     elif decision["cell"] == "expression.fire":
         live["decision"] = "You may speak or keep working."
-    return STARTUP + "\n\nCurrent runtime state\n" + encode(live)
+    protocol = ""
+    if "without_feedback" in decision:
+        protocol = (
+            "\n\nThe field schedules every activation. Commands are proposals. A tool, cell, message or "
+            "assessment runs only on a later field selection. Another inference replaces unselected proposals. "
+            "Think and continue update private state directly. The field command yields your turn. "
+            "Predictions measure output change on a 0 to 100 scale. A change does not establish correctness. "
+            "For query, read or notes you may include an expect object predicting exact result fields "
+            "(rows for query, text for read, keys for notes). The field compares it with the actual result."
+        )
+        live.update(corrections=decision["impulses"], superseded=decision["requested"])
+    return STARTUP + protocol + "\n\nCurrent runtime state\n" + encode(live)
 
 
 def unique(pairs):
@@ -47,7 +58,7 @@ def unique(pairs):
     return obj
 
 
-def parse(reply):
+def parse(reply, *, predictive=False):
     text = reply.strip()
     if not text:
         raise ValueError("Empty reply.")
@@ -87,6 +98,19 @@ def parse(reply):
         "propose": {"manifest", "source"},
         "field": {"prompt"},
     }.get(name, {"prompt"} if name.endswith(".fire") else set())
+    if predictive and name in {"query", "read", "notes"} and "expect" in obj:
+        expected = obj["expect"]
+        field = {"query": "rows", "read": "text", "notes": "keys"}[name]
+        if not isinstance(expected, dict) or set(expected) != {field} or size(encode(expected)) > 2048:
+            raise ValueError(f"Predict {field} in a single expect object up to 2048 bytes.")
+        value = expected[field]
+        if name == "read":
+            if value is not None and not isinstance(value, str):
+                raise ValueError("Predict text or null.")
+        elif not isinstance(value, list):
+            raise ValueError(f"Predict {field} as a list.")
+        json.dumps(expected, allow_nan=False)
+        fields.add("expect")
     if obj.keys() - {"rrotor", "state"} - fields:
         raise ValueError("Unexpected argument for this operation.")
     # Keep the client's text result contract while preserving a structured
@@ -94,7 +118,7 @@ def parse(reply):
     if name in {"speak", "finish"} and "answer" in obj and not isinstance(obj["answer"], str):
         obj["answer"] = json.dumps(obj["answer"], ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     for key, value in obj.items():
-        if key != "manifest" and not isinstance(value, str):
+        if key not in {"manifest", "expect"} and not isinstance(value, str):
             raise ValueError(f"{key} must be text.")
     if size(obj.get("state", "")) > MAX_OBSERVATION:
         raise ValueError("State exceeds 8192 bytes.")
@@ -207,7 +231,7 @@ def compact_path(path):
     return [*reversed(older), *path[-64:]]
 
 
-def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback, store):
+def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback, store, prediction=None):
     """One controller turn or one field-dispatched operation. Recurrence stays in Rrotor."""
     turns = list(resume.get("history", []))
     if resume.get("wake"):
@@ -226,6 +250,17 @@ def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback,
     # model here so it retains its startup protocol and current observations.
     # Expression needs an intentional publish action. A high drive alone cannot approve a draft.
     controller = not automatic or choice in {"language.fire", "reflection.fire", "expression.fire"}
+    pending = resume.get("pending")
+    selected = None
+    if prediction:
+        forecast = prediction.forecast(ctx, store, resume, decision)
+        if decision["requested"] == choice:
+            selected, pending = pending, None
+        controller = choice in prediction.INFERENCE and selected is None
+        if controller:
+            pending = None
+        if resume.get("discarded"):
+            turns.append(("[field]", encode({"discarded_pending_operation": True})))
     step = {
         "turn": resume["turn"] + 1,
         "field": choice,
@@ -252,10 +287,21 @@ def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback,
         turns = dialogue(system, prompt, turns)
         reply = ctx.local_model(prompt, system=system, turns=turns, max_tokens=4096)
     try:
-        obj = parse(reply) if controller else {"rrotor": "field"}
-        if obj is None:
+        obj = parse(reply, predictive=prediction is not None) if controller else selected or {"rrotor": "field"}
+        if prediction and controller and obj is not None and obj["rrotor"] not in {"think", "continue", "field"}:
+            # A model response can create a bid but has no direct execution path.
+            target = prediction.target(obj["rrotor"], cells)
+            pending = obj
+            state = obj.get("state", state)
+            step.update(operation="intent", target=target)
+            result = {"proposed": obj["rrotor"], "executed": False}
+        elif prediction and controller and obj is not None and obj["rrotor"] == "field":
+            step.update(operation="yield")
+            state = obj.get("state", state)
+            result = {"yielded": True}
+        elif obj is None:
             # A controller draft supplies the same text signal as the language cell.
-            name = "reflection.fire" if automatic and choice == "reflection.fire" else "language.fire"
+            name = "reflection.fire" if (prediction or automatic) and choice == "reflection.fire" else "language.fire"
             step.update(operation="draft", signal=name)
             event = {"text": reply}
             updated_memory = ctx.call(
@@ -310,6 +356,7 @@ def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback,
                 step["operation"] = "speak"
                 if spoken == last_speech:
                     spoken = None
+                    step["duplicate"] = True
                     result = {"published": False, "duplicate": True, "objective": "open"}
                 else:
                     publication = step["turn"]
@@ -332,14 +379,32 @@ def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback,
             "fatigue": {k: v // 2 for k, v in dynamics["fatigue"].items() if v >= 2},
         }
     step["kind"] = kind
-    if kind == "speech":
+    if prediction and event is None:
+        fatigue = dynamics["fatigue"]
+        fatigue[choice] = fatigue.get(choice, 0) + 25
+    elif kind == "speech":
         # Consume expression activation without overwriting the private draft.
         fatigue = dynamics["fatigue"]
         fatigue["expression.fire"] = fatigue.get("expression.fire", 0) + 25
+    extra = {}
+    if prediction:
+        output = event if event is not None else result
+        if kind == "speech":
+            output = last_speech
+        elif step["operation"] in {"think", "continue", "intent"}:
+            output = obj
+        if selected and "expect" in selected:
+            step["expectation"] = prediction.compare(selected["expect"], result, kind)
+        extra = prediction.observe(resume, step, decision, forecast, output)
+        extra.update(pending=pending, driver="predictive")
     if reply is None:
-        # A field action follows a plain draft. Attach the result to that draft.
-        reply = turns[-1][0]
-        turns = turns[:-1]
+        if prediction:
+            # A selected cell can run before the first inference, or several
+            # may fire in succession. Keep each actual result in the history.
+            reply = "[field activation]"
+        else:
+            reply = turns[-1][0]
+            turns = turns[:-1]
     if not reply.strip():
         reply = "[empty model output]"
     # Detect cycles by operations and outcomes, not changing turn numbers or energy.
@@ -352,8 +417,11 @@ def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback,
     if digest in recent[:-1]:
         step["repeated"] = True
         result = {"repeated_action": True, "outcome": result}
+    if prediction:
+        result = {"activation": choice, "result": result, "prediction": step["prediction"]}
     observed = observation(result, state)
     saved = {
+        **extra,
         "memory": {**updated_memory, "path": compact_path(updated_memory["path"])},
         "dynamics": dynamics,
         "state": state,

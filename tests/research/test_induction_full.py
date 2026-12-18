@@ -124,7 +124,7 @@ def install_full(env, tmp_path: Path, extra_cell: str | None = None):
         if name in {"induction", "cog_field"}:
             (deployed.src / "field.py").write_bytes((ROOT / "src/rrotor_research/field.py").read_bytes())
         if name == "induction":
-            for filename in ("full_loop.py", "objectives.py", "STARTUP.md"):
+            for filename in ("full_loop.py", "objectives.py", "prediction.py", "STARTUP.md"):
                 (deployed.src / filename).write_bytes((folder / filename).read_bytes())
     env.runner.guard.access.set_plan(plan, "test")
     env.runner.inference = Inference(tmp_path)
@@ -150,7 +150,9 @@ async def exercise(env, replies: list[str], count: int, inputs=None):
         assert server.port
         runner = env.runner
         runner.local_model = LocalModel("test", port=server.port)
-        first = await runner.call(program="induction", function="tick", inputs=inputs or {"prompt": "a'b"})
+        first = await runner.call(
+            program="induction", function="tick", inputs=inputs or {"prompt": "a'b", "driver": "full"}
+        )
         assert first.status == "done", first.result
         runs = await test_loops.settled(env, first.id, count + 1)
     result = runs[-1].result
@@ -276,3 +278,142 @@ async def test_documented_custom_cell_is_discovered_after_its_input_arrives(env,
     memory = json.loads(seen[-1][-1]["content"])["observation"]
     assert memory["signals"]["draft_length.fire"] == {"characters": 5}
     assert memory["last_publication"] == {"turn": 4, "text": "five"}
+
+
+async def test_predictive_control_schedules_intent_then_actual_tool_speech_and_assessment(env, tmp_path):
+    install_full(env, tmp_path)
+    steps = ['{"rrotor":"query","sql":"select 3 as n","expect":{"rows":[{"n":4}]}}', "FINAL\nthree", MET]
+    result, seen = await exercise(env, steps, 6, {"prompt": "a'b"})
+    trace = result["trace"]
+    assert [step["operation"] for step in trace] == ["intent", "query", "intent", "speak", "intent", "assess"]
+    assert result["status"] == "satisfied" and result["verified"] is False
+    for proposal, executed in zip(trace[::2], trace[1::2], strict=True):
+        assert proposal["controller"] and not executed["controller"]
+        assert proposal["target"] == executed["field"] == executed["requested"]
+    actual = json.loads(seen[1][-1]["content"])["observation"]
+    assert actual["result"]["rows"] == [{"n": 3}]
+    assert actual["prediction"] == trace[1]["prediction"]
+    assert trace[1]["prediction"]["expected"] == 50
+    assert trace[1]["prediction"]["observed"] == 100
+    assert trace[1]["prediction"]["delta"] == 50
+    assert trace[1]["prediction"]["expectation"] == "missed"
+    assert trace[1]["prediction"]["impulse"] == -50
+
+    # An independent request starts with fresh output fingerprints and a
+    # forecast calibrated on the first observed query. SQL results stay private.
+    second, _ = await exercise(
+        env, ['{"rrotor":"query","sql":"select 4 as n","expect":{"rows":[{"n":4}]}}', BLOCKED], 4, {"prompt": "a'b"}
+    )
+    updated = second["trace"][1]["prediction"]
+    assert updated["samples"] == 1 and updated["expected"] == 75 and updated["delta"] == 25
+    assert updated["expectation"] == "matched" and updated["impulse"] == 12
+    assert second["objective"] != result["objective"]
+
+
+def test_prediction_error_changes_selection_with_fixed_weights_and_inputs():
+    program = load()
+    prediction = program.load_component("prediction.py")
+    a, b = "language.fire", "abstraction.fire"
+    base = {
+        "order": [a, b],
+        "cell": a,
+        "attention": {a: 10, b: 0},
+        "novelty": {a: 100, b: 100},
+        "support": {a: 0, b: 0},
+        "associations": 0,
+    }
+    dynamics = {"fatigue": {}, "activation": {}, "bias": 0}
+    step = {"kind": "thought", "movement": 0}
+    first = prediction.choose(program.settle, base, {}, dynamics, {}, None)
+    prior = {"route": a, "expected": 80}
+    effects = prediction.observe({}, step, first, prior, {"text": "unchanged"})
+    switched = prediction.choose(program.settle, base, {}, dynamics, effects, None)
+    assert switched["cell"] == b and switched["without_feedback"] == a
+    assert switched["drive"][a] == 70 and first["drive"][a] == 110
+    assert switched["final_energy"] <= switched["initial_energy"]
+    matched = prediction.observe({}, step, first, {"route": a, "expected": 0}, {"text": "unchanged"})
+    assert prediction.choose(program.settle, base, {}, dynamics, matched, None)["cell"] == a
+
+
+def test_predictive_reads_compare_complete_results_without_executing_expected_data():
+    model = full()
+    predictor = load().load_component("prediction.py")
+    request = '{"rrotor":"read","key":"k","expect":{"text":null}}'
+    expected = model.parse(request, predictive=True)["expect"]
+    assert predictor.compare(expected, {"text": None}, "action") == "matched"
+    assert predictor.compare(expected, {"text": "null"}, "action") == "missed"
+    assert predictor.compare(expected, {}, "error") == "unobserved"
+    assert predictor.compare({"rows": []}, {"rows": [], "truncated": True}, "action") == "unobserved"
+    for invalid in (
+        '{"rrotor":"read","expect":{"text":1}}',
+        '{"rrotor":"notes","expect":{}}',
+        '{"rrotor":"query","expect":{"rows":"42"}}',
+        '{"rrotor":"remember","expect":{"text":"x"}}',
+        '{"rrotor":"speak","expect":{"rows":[]}}',
+    ):
+        with pytest.raises(ValueError, match=r"Predict|Unexpected"):
+            model.parse(invalid, predictive=True)
+    with pytest.raises(ValueError, match="Unexpected"):
+        model.parse(request)
+
+
+def test_field_can_supersede_a_write_before_execution_and_no_cross_caller_learning(tmp_path):
+    module = load()
+    predictor = module.load_component("prediction.py")
+    store = module.load_component("objectives.py")
+    path = tmp_path / "experience.sqlite"
+    found = [
+        {"program": name, "function": fn, "version": 1, "description": name}
+        for name, fn in (
+            ("language", "fire"),
+            ("expression", "fire"),
+            ("cog_field", "choose"),
+            ("working_memory", "apply"),
+        )
+    ]
+
+    def base(inputs):
+        names = inputs["cells"]
+        assert "expression.fire" not in names
+        return {
+            "order": names,
+            "cell": "language.fire",
+            "attention": {n: 0 for n in names},
+            "novelty": {n: 100 if n == "language.fire" else 0 for n in names},
+            "support": {n: 0 for n in names},
+            "associations": 0,
+        }
+
+    def harness(who: str, reply: str, tick: int) -> Harness:
+        return Harness(
+            module,
+            tmp_path,
+            initiator={"type": "person", "id": who},
+            database=path,
+            found=found,
+            recurs=8,
+            loop={"id": "loop", "iteration": tick} if tick else None,
+            calls={"cog_field.choose": base},
+            local_model=lambda _: reply,
+        )
+
+    def inspect(ctx, inputs):
+        decision = {"cell": "language.fire", "requested": None}
+        return Result.done(
+            {"forecast": predictor.forecast(ctx, store, {}, decision), "notes": full().notebook(ctx, "notes", {})}
+        )
+
+    vars(module)["inspect"] = inspect
+    assert harness("a", "", 0).call("tick", {"prompt": "original"}).status == "done"
+    proposal = '{"rrotor":"remember","key":"secret","text":"value"}'
+    first = harness("a", proposal, 2).call("tick", {"cycle": "start"})
+    assert first.data["step"]["target"] == "induction_remember.fire"
+    second = harness("a", '{"rrotor":"think","state":"new"}', 3).call("tick", {"cycle": "loop"})
+    assert second.data["step"]["requested"] == "induction_remember.fire"
+    assert second.data["step"]["field"] == "language.fire"
+    assert second.data["step"]["operation"] == "think"
+    third = harness("a", '{"rrotor":"continue"}', 4).call("tick", {"cycle": "loop"})
+    assert third.data["step"]["requested"] is None
+    check = harness("a", "", 0).call("inspect", {}).data
+    assert check["notes"]["keys"] == [] and check["forecast"]["samples"] == 1
+    assert harness("b", "", 0).call("inspect", {}).data["forecast"]["samples"] == 0

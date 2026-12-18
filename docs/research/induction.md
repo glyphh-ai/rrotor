@@ -16,14 +16,64 @@ descriptions and unmet signal dependencies. The original request stays in the
 first user message. Later messages pair model output with runtime observations.
 The client submits the task once.
 
-Each tick settles the field before the controller acts. The model can call a
-cell, take the field choice, run a query, use a notebook, submit a program,
-update working state, speak or assess the objective. A cell call still passes the daemon's grants.
-An explicit language or reflection cell call uses its original narrow prompt.
-A controller draft fills the language or reflection signal directly. The
-field selects the next activation. When it picks language, reflection or
-expression after a draft, the controller sees the startup prompt and prior
-observations again. Expression asks for a decision and permits another action.
+### Prediction and field selection
+
+The default driver for new objectives is `predictive`. The field chooses an
+activation before each turn. Language and reflection can generate drafts,
+update private state or propose an operation. Other eligible cells can fire
+before the first inference or between inferences. The model receives their
+observations with the next selected inference. An explicit, field-selected
+language or reflection child call still uses its original narrow prompt.
+
+A proposed operation appears as an `intent` in the trace. On the next tick
+its target competes with the other candidates. Installed cells keep their
+own names. Local operations such as queries are represented by names like
+`induction_query.fire` inside the solver. These names grant no permissions.
+A bid adds 30 drive units, an experimental choice. Expression requires an
+explicit request to publish. If another cell fires, the proposal stays pending.
+If another controller inference wins, it supersedes the proposal. Resuming
+discards pending requests so a stale write cannot run after a pause.
+The original grants and proposal review still apply.
+
+[Prediction](../../programs/induction/prediction.py) uses the following steps.
+
+1. Before the activation, induction checkpoints a forecast of how much its
+   output will change. The forecast uses earlier observations for the same
+   caller and activation, separating first outputs from subsequent ones.
+   A first forecast starts at 50. With `n` observations the next forecast
+   is `floor((50 + sum(observations)) / (1 + n))`.
+2. After the activation, adjacent text drafts use the character-pair measure
+   described below. Other outputs score 100 for a new or changed value and
+   zero for a repeat. Errors and suppressed speech score zero. A proposal
+   and the eventual operation are separate observations. The signed error
+   is observed minus expected. Half that error, rounded toward zero, becomes
+   the firing candidate's next drive correction. Other corrections halve.
+3. Optionally the model can predict the actual result of a `query`, `read`
+   or `notes` request. It includes an `expect` object with exactly one key,
+   respectively `rows`, `text` or `keys`. The loop compares that value to the
+   returned data before preview truncation. A mismatch replaces the correction
+   with −50. A failed operation or an incomplete result is marked `unobserved`.
+   A match establishes only that the predicted value was returned.
+
+Each committed turn updates the per-caller totals and counts in the same
+SQLite transaction as the objective checkpoint. Only numeric aggregates
+carry over through the predictor. Private output fingerprints, working state
+and drive corrections stay within that objective. The model weights stay fixed.
+A large change can be noise. Predicting output change does not measure progress
+toward a correct solution.
+
+Inspect `trace[].prediction` for the forecast, sample count, observation,
+error (`delta`) and new correction (`impulse`). Compare `field` with
+`without_feedback` to identify when corrections changed the selected cell.
+The comparison reuses the same candidate set, initial activation, weights,
+bid, fatigue and draft bias for that tick. It cannot predict an entire run
+without feedback. Earlier choices have already influenced the current state.
+
+Use `--controller-only` to run the v9 full loop. In that control the
+controller can directly execute an operation. After a draft, a field choice
+of language, reflection or expression returns control to inference. Existing
+v9 objectives resume with those semantics.
+
 ### Cognitive program contract
 
 A cognitive program can implement one operation such as recall, comparison
@@ -120,9 +170,9 @@ recent 64 entries and the last occurrence of each earlier signal.
   appropriate call permissions are required before use. The controller cannot
   execute arbitrary Python, use a shell or invoke external agents.
 
-The full loop is the induction default. The prior field and model drivers
-remain available for comparison. Only the full loop exposes the notebook,
-query and proposal operations to its controller.
+Both the predictive driver and the v9 controller expose the notebook,
+query and proposal operations. The earlier field and model drivers remain
+available for comparison.
 
 ## Field driver
 
@@ -227,6 +277,7 @@ The previous heartbeat can remain inactive.
 python3 scripts/cognition.py install-induction
 python3 scripts/cognition.py ask --entry induction --json "Your request"
 python3 scripts/cognition.py ask --entry induction --json < request.txt
+python3 scripts/cognition.py ask --entry induction --controller-only --json < request.txt
 python3 scripts/cognition.py ask --entry induction --field-only --json < request.txt
 python3 scripts/cognition.py ask --entry induction --model-directed --json < request.txt
 python3 scripts/cognition.py ask --entry induction --explicit-finish --json < request.txt

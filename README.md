@@ -58,11 +58,18 @@ share a small interface. Each reads the task and memory and returns one signal
 or message. Speaking leaves the objective open for further actions or revisions.
 A separate assessment can pause or close it. Self-assessment is unverified.
 
+In the [predictive driver](docs/research/induction.md#prediction-and-field-selection),
+the field schedules every activation. A requested operation competes with
+other candidates. The loop predicts output change, observes what happened
+and feeds the difference into the next field settlement. It retains per-caller
+statistics across requests. The trace also shows which cell the same field
+would have chosen on that turn without this correction.
+
 On a configured instance, run
 `python3 scripts/cognition.py ask --entry induction --json "Your request"`.
 Use `--detach` for background work. The [client](docs/research/induction.md#run)
-can list, inspect, cancel and resume saved objectives. The `--field-only` and
-`--model-directed` options reproduce the earlier controls.
+can list, inspect, cancel and resume saved objectives. Use `--controller-only` for v9,
+or `--field-only` and `--model-directed` for the earlier controls.
 
 In the [full-loop trials](docs/research/induction.md#full-loop-observations),
 Llama requested four SQL queries in one run. One succeeded. Version 8
