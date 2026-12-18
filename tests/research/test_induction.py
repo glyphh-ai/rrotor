@@ -258,3 +258,27 @@ def test_client_catches_up_after_fast_turns_and_reconciles_cancellation():
     receipt = CLIENT["watch_objective"](api, first, after=2, emit=emitted.append)
     assert emitted == [str(t) for t in range(3, 54)]
     assert receipt["answer"] == "53"
+
+
+def test_interrupted_client_reports_durable_checkpoint_without_promoting_speech(capsys):
+    def api(path, data=None):
+        if path == "runs":
+            return {
+                "status": "done",
+                "data": {"status": "active", "turn": 24, "loop": "loop", "speech": [{"turn": 2, "text": "early"}]},
+            }
+        if path == "loops/loop":
+            return {"current": "last", "cancelled": False}
+        assert path == "runs/last"
+        return {"status": "failed", "result": {"data": {"code": "E_LOCAL_MODEL"}}}
+
+    first = {"status": "done", "run_id": "loop", "data": {"objective": "original"}}
+    result = CLIENT["watch_objective"](api, first)
+    assert result["status"] == "interrupted" and result["code"] == "E_LOCAL_MODEL"
+    assert result["answer"] is None and result["messages"] == [{"turn": 2, "text": "early"}]
+    with pytest.raises(SystemExit) as failure:
+        CLIENT["show"](result, True)
+    assert failure.value.code == 1
+    text = capsys.readouterr()
+    assert "resume original" in text.err
+    assert json.loads(text.out)["turn"] == 24

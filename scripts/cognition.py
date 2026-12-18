@@ -153,9 +153,12 @@ def objective_status(api, key=None, after=0):
         if item["status"] != "active":
             continue
         loop = api("loops/" + item["loop"])
-        state = "cancelled" if loop["cancelled"] else api("runs/" + loop["current"])["status"]
-        if state in {"failed", "cancelled", "expired"}:
-            item.update(status="interrupted", reason=state)
+        current = {"status": "cancelled"} if loop["cancelled"] else api("runs/" + loop["current"])
+        if current["status"] in {"failed", "cancelled", "expired"}:
+            item.update(status="interrupted", reason=current["status"])
+            failure = (current.get("result") or {}).get("data") or {}
+            if isinstance(failure, dict) and failure.get("code"):
+                item["code"] = failure["code"]
     return data
 
 
@@ -172,17 +175,16 @@ def watch_objective(api, first, *, after=0, detach=False, emit=None):
     try:
         while True:
             status = api("loops/" + loop)
-            if status["cancelled"]:
-                raise RuntimeError("Cancelled", loop)
             current = status["current"]
             run = api("runs/" + current)
-            if run["status"] in {"failed", "cancelled", "expired", "needs_input", "needs_approval"}:
+            interrupted = status["cancelled"] or run["status"] in {"failed", "cancelled", "expired"}
+            if run["status"] in {"needs_input", "needs_approval"}:
                 raise RuntimeError(current, run["status"], run["result"])
             receipt = run["result"]["data"] if run["status"] == "done" else None
             done = receipt is not None and "next" not in receipt
             # A fast cell can complete between polls. Catch up from the durable
             # speech log before returning or waiting on the next model call.
-            if done or current != last_run:
+            if done or interrupted or current != last_run:
                 while True:
                     live = objective_status(api, key, after)
                     if live["loop"] != loop:
@@ -194,6 +196,18 @@ def watch_objective(api, first, *, after=0, detach=False, emit=None):
                             emit(item["text"])
                     if len(live["speech"]) < 50:
                         break
+                if interrupted and not done:
+                    # This loop never emitted a terminal receipt. Report the last
+                    # checkpoint without promoting a prior publication to an answer.
+                    live.pop("speech")
+                    return {
+                        **live,
+                        "objective": key,
+                        "episode": loop,
+                        "last": current,
+                        "messages": messages,
+                        "answer": None,
+                    }
                 last_run = current
             if done:
                 return {"episode": loop, "last": current, **receipt, "messages": messages}
@@ -220,9 +234,18 @@ def show(result, as_json):
     if as_json or result.get("detached"):
         print(json.dumps(result))
     elif "objective" in result:
-        print("Objective", result["status"], result["reason"], file=sys.stderr)
+        print("Objective", result["status"], result.get("code", result["reason"]), file=sys.stderr)
     else:
         print(result["answer"])
+    if result.get("status") == "interrupted":
+        print(
+            "Resume from turn",
+            result["turn"],
+            "using python3 scripts/cognition.py resume",
+            result["objective"],
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
 
 
 def publish(text):

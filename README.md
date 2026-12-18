@@ -67,6 +67,9 @@ can list, inspect, cancel and resume saved objectives. The `--field-only` and
 In the [full-loop trials](docs/research/induction.md#full-loop-observations),
 Llama requested four SQL queries in one run. One succeeded. Version 8
 accepted a structured answer on the first turn. All four readings were wrong.
+[Version 9](docs/research/induction.md#resumable-loop-on-the-lamp-puzzle)
+saved 22 drafts and two field-dispatched cell calls before a model request
+failed. The objective is resumable at turn 24. No answer was published.
 
 In the field-only run on the [lamp puzzle](docs/research/induction.md#field-run-on-the-lamp-puzzle),
 the field ran abstraction, language, reflection and expression. After the

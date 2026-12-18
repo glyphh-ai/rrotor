@@ -236,6 +236,9 @@ The client defaults to loopback port 7780. In the full loop it prints
 the objective ID to stderr, streams publications to stdout and reports the
 stop reason. With `--json` it returns a receipt with the messages from this
 run, the most recent answer (possibly null), the trace and the assessment.
+If a worker fails, the client reports the last completed turn, the error
+code when available and a resume command. It exits with status 1. An
+interrupted JSON receipt keeps the messages and sets `answer` to null.
 Control-C requests cancellation. Use `--detach` to leave the daemon working.
 Copy the objective ID into `id` for the following commands.
 
@@ -349,3 +352,22 @@ No run used a CLI. The [full-loop tests](../../tests/research/test_induction_ful
 separately use scripted model replies to check error recovery, a query at
 expression time, program submission and note retention across requests.
 Those scripted steps do not count as behavior learned by Llama.
+
+### Resumable loop on the lamp puzzle
+
+In v9 the same local Llama received the original puzzle and the new startup
+protocol. Induction checkpointed 24 turns. Llama produced 22 private drafts.
+On turns 3 through 21 the field selected expression, but the controller
+continued drafting. Adjacent drafts changed by only 2–3% on turns 7 through
+20. The exact cycle check did not trigger. After an 82% change on turn 21,
+the field dispatched abstraction on turn 22. Another draft changed by 90%,
+then the field dispatched recall on turn 24. Both cell calls were automatic.
+Llama requested no tools and published no answer.
+
+Turn 25 began about 444 seconds into the loop. The model request failed
+after about 120 seconds with `E_LOCAL_MODEL`. The daemon checks its 480-second
+limit when scheduling a new turn. An in-flight call can run past it.
+The model endpoint responded afterward. The client recovered the interrupted
+status and turn 24 checkpoint without making another model call. There was
+no answer to score. The run demonstrates persistence and a change in field
+selection. It gives no evidence of improved accuracy or learning.
