@@ -1,0 +1,20 @@
+{
+  "name": "induction",
+  "description": "An experimental entry point. Each model turn can end, continue or invoke a granted cell.",
+  "local_model": true,
+  "functions": {
+    "tick": {
+      "calls": ["working_memory.apply", "abstraction.fire", "language.fire", "recall.fire", "reflection.fire", "expression.fire", "cog_field.choose"],
+      "recurs": {"max": 1000000, "seconds": 480},
+      "inputs": {
+        "type": "object",
+        "required": ["prompt"],
+        "properties": {
+          "prompt": {"type": "string", "minLength": 1},
+          "continuation": {"type": "object"}
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

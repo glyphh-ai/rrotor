@@ -48,6 +48,13 @@ of new compositions remain open work. See the [hypotheses](docs/research/README.
 
 ## CHN experiment runtime
 
+The [induction experiment](docs/research/induction.md) varies the entry
+program while holding the runtime, SDK and supporting programs fixed.
+On each tick, the local model can answer, request another turn with revised
+state, call an available cell or ask the field for a recommendation.
+Run it on a configured instance with
+`python3 scripts/cognition.py ask --entry induction --json "Your request"`.
+
 The [cognition experiment](docs/research/cognition.md) starts on an empty
 Rrotor volume. A native heartbeat advances one activation per run. Working
 memory carries the signals, path and visit counts between iterations. Twelve

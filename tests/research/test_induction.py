@@ -1,0 +1,153 @@
+"""Only the model chooses the next operation. Use simulated replies for control tests."""
+
+import importlib.util
+import json
+import runpy
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+
+from rrotor.testing import Harness
+from rrotord.inference import Inference
+from rrotord.local_model import LocalModel
+from rrotord.manifest import read
+from tests.daemon.runner import test_calls, test_loops
+from tests.fakes import install
+
+env = test_calls.env
+ROOT = Path(__file__).resolve().parents[2]
+ENTRY = ROOT / "programs/induction"
+CLIENT = runpy.run_path(str(ROOT / "scripts/cognition.py"))
+
+
+def load() -> ModuleType:
+    assert read(ENTRY).name == "induction"
+    spec = importlib.util.spec_from_file_location("induction", ENTRY / "program.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "done",
+        'Example: {"rrotor":"continue"}',
+        '{"rrotor":"continue","rrotor":"language.fire"}',
+        '{"rrotor":"continue","extra":1}',
+        '{"rrotor":"continue","state":false}',
+    ],
+)
+def test_plain_reply_has_no_follow_up(tmp_path, reply):
+    h = Harness(load(), tmp_path, local_model=lambda _: reply)
+    assert h.call("tick", {"prompt": "original"}).data == {"answer": reply, "path": []}
+    assert not h.call_calls and not h.recurred
+    assert len(h.local_model_requests) == 1
+    assert h.local_model_requests[0]["prompt"] == "original"
+
+
+def test_only_daemon_may_resume_and_unlisted_operations_never_run(tmp_path):
+    h = Harness(load(), tmp_path, local_model=lambda _: '{"rrotor":"reinforcement.record"}', recurs=4)
+    assert h.call("tick", {"prompt": "x", "continuation": {}}).status == "failed"
+    assert not h.local_model_requests
+    assert h.call("tick", {"prompt": "x"}).status == "done"
+    assert not h.call_calls
+    assert h.recurred[0]["continuation"]["previous"][1]["error"] == "unavailable"
+
+
+def test_advisory_field_and_model_selected_prompt(tmp_path):
+    found = [
+        {"program": name, "function": fn, "description": name, "version": 3}
+        for name, fn in (("working_memory", "apply"), ("cog_field", "choose"), ("language", "fire"))
+    ]
+    h = Harness(
+        load(),
+        tmp_path,
+        found=found,
+        calls={"cog_field.choose": {"cell": "language.fire"}},
+        local_model=lambda _: '{"rrotor":"cog_field.choose","prompt":"custom"}',
+        recurs=3,
+    )
+    assert h.call("tick", {"prompt": "original"}).status == "done"
+    assert [name for name, _ in h.call_calls] == ["cog_field.choose"]
+    assert h.call_calls[0][1]["prompt"] == "custom" and h.call_versions["cog_field.choose"] == 3
+    assert h.recurred[0]["prompt"] == "original"
+    assert h.recurred[0]["continuation"]["previous"][1] == {"result": {"cell": "language.fire"}}
+
+
+def test_install_is_additive():
+    base = CLIENT["access_plan"]()
+    plan = CLIENT["induction_plan"](base)
+    assert plan["grants"][: len(base["grants"])] == base["grants"]
+    assert CLIENT["induction_plan"](plan) == plan
+    assert all(
+        g["on"]["program"] not in {"evaluation", "reinforcement", "heartbeat"}
+        for g in plan["grants"]
+        if g["to"] == "program:induction"
+    )
+    plan["grants"][-1]["to"] = "program:other"
+    with pytest.raises(RuntimeError, match="Conflicting grant"):
+        CLIENT["induction_plan"](plan)
+
+
+async def test_native_model_initiated_recurrence_and_live_capabilities(env, tmp_path):
+    folders = [
+        ENTRY,
+        *(
+            ROOT / "programs/cognition" / name
+            for name in ("working_memory", "language", "expression", "abstraction", "recall", "reinforcement")
+        ),
+    ]
+    for folder in folders:
+        install(env.programs, json.loads((folder / "glyphh.json").read_text()), (folder / "program.py").read_text())
+    runner = env.runner
+    runner.guard.access.set_plan(CLIENT["induction_plan"](CLIENT["access_plan"]()), "test")
+    runner.inference = Inference(tmp_path)
+    seen = []
+    replies = iter(
+        [
+            '{"rrotor":"continue","state":"one"}',
+            '{"rrotor":"abstraction.fire"}',
+            '{"rrotor":"continue","state":"two"}',
+            '{"rrotor":"language.fire","prompt":"custom"}',
+            "response",
+            '{"rrotor":"expression.fire"}',
+        ]
+    )
+
+    async def echo(request):
+        seen.append((await request.json())["messages"])
+        return web.json_response(
+            {
+                "choices": [{"message": {"content": next(replies)}}],
+                "usage": {"prompt_tokens": 8, "completion_tokens": 1},
+            }
+        )
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", echo)
+    async with TestServer(app) as server:
+        assert server.port
+        runner.local_model = LocalModel("test", port=server.port)
+        first = await runner.call(program="induction", function="tick", inputs={"prompt": "original"})
+        assert first.status == "done", first.result
+        runs = await test_loops.settled(env, first.id, 5)
+    result = runs[-1].result
+    assert result is not None
+    assert result["data"] == {
+        "answer": "response",
+        "path": ["abstraction.fire", "language.fire", "expression.fire"],
+    }
+    assert len(seen) == 6
+    assert seen[4] == [{"role": "user", "content": "custom"}]
+    for i in (0, 1, 2, 3, 5):
+        assert seen[i][1] == {"role": "user", "content": "original"}
+        assert "reinforcement.record" not in seen[i][0]["content"]
+    assert "recall.fire" not in seen[0][0]["content"] and "recall.fire" in seen[2][0]["content"]
+    assert "expression.fire" not in seen[0][0]["content"] and "expression.fire" in seen[5][0]["content"]
+    assert json.loads(seen[2][-1]["content"])["state"] == "one"
+    assert json.loads(seen[5][-1]["content"]) == {"state": "two", "result": {"text": "response"}}

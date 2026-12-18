@@ -106,9 +106,43 @@ def install(api):
     api("access", access_plan(), "PUT")
 
 
-def episode(api, prompt):
+def induction_plan(original):
+    manifest = json.loads((ROOT / "programs/induction/glyphh.json").read_text())
+    grants = list(original["grants"])
+    existing = {grant["id"]: grant for grant in grants}
+    for target in manifest["functions"]["tick"]["calls"]:
+        name, function = target.split(".")
+        grant = {
+            "id": f"induction-{name}-{function}",
+            "to": "program:induction",
+            "action": "call",
+            "on": {"program": name, "function": function},
+        }
+        if grant["id"] in existing:
+            old = existing[grant["id"]]
+            if any(old.get(key) != value for key, value in grant.items()):
+                raise RuntimeError("Conflicting grant", grant["id"])
+        else:
+            grants.append(grant)
+    return {"grants": grants}
+
+
+def install_induction(api):
+    if not api("health")["sandbox"]["ready"]:
+        raise RuntimeError("The program sandbox is unavailable.")
+    original = api("access")
+    plan = induction_plan(original)
+    result = api("programs/deploy", bundle(ROOT / "programs/induction"))
+    print(result["program"], result["version"], flush=True)
+    if plan["grants"] != original["grants"]:
+        if original["version"] != api("access")["version"]:
+            raise RuntimeError("Access plan changed during deployment.")
+        api("access", plan, "PUT")
+
+
+def episode(api, prompt, entry="heartbeat"):
     # The client submits one input. Only the daemon advances the loop.
-    first = api("runs", {"program": "heartbeat", "function": "tick", "inputs": {"prompt": prompt}})
+    first = api("runs", {"program": entry, "function": "tick", "inputs": {"prompt": prompt}})
     loop = first["run_id"]
     print("Episode", loop, file=sys.stderr, flush=True)
     current = loop
@@ -161,22 +195,29 @@ def main():
     parser.add_argument("--token-file", type=Path, default=Path.home() / ".config/rrotor-llama/token")
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("install")
+    commands.add_parser("install-induction", help="Add only the induction entry point and its call grants.")
     commands.add_parser("pilot", help="Run the transfer comparison. This records four training outcomes.")
     ask = commands.add_parser("ask")
     ask.add_argument("prompt", nargs="?")
     ask.add_argument("--expected-file", type=Path, help="Grade exact text after the episode and retain its path.")
+    ask.add_argument("--entry", default="heartbeat", help="Program with a tick function (default: heartbeat).")
     ask.add_argument("--json", action="store_true")
     args = parser.parse_args()
     api = client(args.port, args.token_file)
     if args.action == "install":
         install(api)
         return
+    if args.action == "install-induction":
+        install_induction(api)
+        return
     if args.action == "pilot":
         for row in pilot(api):
             print(json.dumps(row), flush=True)
         return
     prompt = args.prompt if args.prompt is not None else sys.stdin.read()
-    result = episode(api, prompt)
+    if args.expected_file and args.entry != "heartbeat":
+        parser.error("The graded pilot is specific to heartbeat.")
+    result = episode(api, prompt, args.entry)
     if args.expected_file:
         result["grade"] = grade_episode(api, prompt, result, args.expected_file.read_text())
     print(json.dumps(result) if args.json else result["answer"])

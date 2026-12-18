@@ -82,6 +82,9 @@ checkpoint.
 
 ## Experiments
 
+[Induction](induction.md) tests which operations a model initiates when
+the entry program exposes the available cells and native recurrence.
+
 The [cognition experiment](cognition.md) separates the heartbeat from the
 programs that choose and perform work. It uses the runtime's native recurrence.
 
