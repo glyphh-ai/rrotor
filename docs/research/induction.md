@@ -18,28 +18,90 @@ The client submits the task once.
 
 Each tick settles the field before the controller acts. The model can call a
 cell, take the field choice, run a query, use a notebook, submit a program,
-carry forward state or finish. A cell call still passes the daemon's grants.
+update working state, speak or assess the objective. A cell call still passes the daemon's grants.
 An explicit language or reflection cell call uses its original narrow prompt.
 A controller draft fills the language or reflection signal directly. The
 field selects the next activation. When it picks language, reflection or
 expression after a draft, the controller sees the startup prompt and prior
 observations again. Expression asks for a decision and permits another action.
-The controller publishes with a finish command, a standalone first line
-`FINAL` followed by the answer, or an explicit operation that invokes expression.
-A field activation alone cannot publish a draft in the current full loop.
+### Cognitive program contract
 
-The controller accepts one complete JSON control object. For local models
-that prepend an introductory paragraph, a single separate final JSON
-paragraph can request a query, a read, a list of keys, working memory,
-continuation or finish. Saving notes, submitting code and invoking cells
-require the entire reply to be a control object. Invalid requests return an
-error observation. The trace flags consecutive identical replies. Structured
-finish values are serialized to JSON text. Nested data cannot invoke operations.
+A cognitive program can implement one operation such as recall, comparison
+or reflection. The entry program owns the objective, scheduling, checkpoint
+and decision to recur. The cells can follow different algorithms and run in
+different orders, including revisiting a cell as its inputs change.
 
-Use the returned `trace` to distinguish model requests from field actions.
-`controller` identifies turns with a controller call. A `draft` operation
-records which signal the entry program filled. A name in `path` can refer to
-such a signal even if that child program did not run.
+1. Expose `fire(ctx, inputs)`. Describe its purpose and declare `prompt` and
+   `memory` in the manifest, as in [reflection](../../programs/cognition/reflection/glyphh.json).
+   List prerequisite signal names in the schema at
+   `properties.memory.properties.signals.required`. Induction checks for
+   those names on every tick. The field can only select an eligible cell.
+2. Read the task and the current signals, path and visit counts. Return one
+   event. `{"signal": {...}}` updates working memory under the cell's name.
+   The optional `text` field is a string draft. A nonempty `{"answer": "..."}`
+   sends speech. Mixed or malformed events become errors in the full loop.
+3. Return control to induction. It applies signal changes through working
+   memory, updates the field dynamics and records the result. A cell cannot
+   declare the objective satisfied through either event.
+
+For example, a deterministic cell can measure a draft without generating
+another one. It would declare `language.fire` as a required signal.
+
+```python
+from rrotor import Result
+
+
+def fire(ctx, inputs):
+    draft = inputs["memory"]["signals"]["language.fire"]["text"]
+    return Result.done({"signal": {"characters": len(draft)}})
+```
+
+This example is illustrative. To add a cell, deploy it, include its function
+in induction's declared calls and grant that call. The standard experiment
+keeps the original cells fixed. Ordinary programs keep their own interfaces.
+A cell can adapt a custom program by calling it with appropriate grants and
+turning its result into a signal.
+
+### Life of an objective
+
+The first run registers an objective and schedules its first tick. The ID
+stays the same across native loops. Each turn records one of these outcomes.
+
+| Kind | Effect |
+|---|---|
+| Thought | A draft or a cell signal updates memory. `think` and `continue` can carry a summary. These operations publish nothing. |
+| Action | A query, notebook operation or proposal returns an observation to the next turn. |
+| Speech | `speak`, legacy `finish`, a leading line `FINAL` with an answer, or an expression result publishes a message. Work continues. Repeating the last message suppresses duplicate delivery. |
+| Assessment | `open` continues, `blocked` pauses and `met` closes a previously published answer. Each requires an evidence string. A model assessment is self-reported and always has `verified: false`. |
+| Error | An invalid control or rejected operation returns an error observation. |
+
+A field activation alone cannot publish a draft. The controller accepts a
+single JSON control object. A separate final JSON paragraph after prose is
+allowed for reads, queries, working state and speech. Writes, proposals, cell
+calls and assessments require the entire reply to be a control object.
+Structured answers are serialized to JSON text. Nested data cannot invoke operations.
+
+The [objective store](../../programs/induction/objectives.py) saves the
+checkpoint and any new message together in SQLite. Writes check the current
+loop and previous turn to reject stale work. Status exposes published messages,
+the current assessment and the last 64 steps of metadata. The checkpoint also
+retains private working state, recent dialogue, field dynamics and signals.
+Caller identity scopes objectives just like notes. Users sharing a token
+share access. Normal daemon run records still exist. A checkpoint does not
+roll back external effects of earlier calls.
+
+Three identical consecutive cycles of one to four operations pause the loop
+for repetition. The comparison includes requests, outcomes and working state
+and ignores the clock and field energy. Changing drafts can run until the
+480-second budget expires. A recurrence limit can pause at the last turn.
+If the daemon interrupts a run, the client reports the interruption and
+can resume from the last committed checkpoint. Paused objectives wait for
+an explicit resume. A satisfied objective requires new feedback to reopen.
+
+The trace distinguishes controller calls from field actions. A `draft` step
+names the signal filled directly by induction. A name in `path` can refer to
+such a signal even if that child program did not run. The path keeps the most
+recent 64 entries and the last occurrence of each earlier signal.
 
 ### Computation and memory
 
@@ -170,12 +232,27 @@ python3 scripts/cognition.py ask --entry induction --model-directed --json < req
 python3 scripts/cognition.py ask --entry induction --explicit-finish --json < request.txt
 ```
 
-The client defaults to loopback port 7780. It submits the request once and
-polls for completion. Control-C requests cancellation. The manifest keeps the
-previous 480-second loop budget. The JSON receipt lists signal and cell names in `path`.
-A continuation or an advisory field call is visible in an intermediate run's
-`operation` and does not add a fired cell. Compare the first and last run IDs
-to distinguish a one-turn reply from a longer episode.
+The client defaults to loopback port 7780. In the full loop it prints
+the objective ID to stderr, streams publications to stdout and reports the
+stop reason. With `--json` it returns a receipt with the messages from this
+run, the most recent answer (possibly null), the trace and the assessment.
+Control-C requests cancellation. Use `--detach` to leave the daemon working.
+Copy the objective ID into `id` for the following commands.
+
+```sh
+python3 scripts/cognition.py ask --entry induction --detach < request.txt
+python3 scripts/cognition.py status
+id=OBJECTIVE_ID
+python3 scripts/cognition.py status "$id" --after 0
+python3 scripts/cognition.py cancel "$id"
+python3 scripts/cognition.py resume "$id" --json
+python3 scripts/cognition.py resume "$id" --feedback "New information" --detach
+```
+
+Status lists the 100 most recent objectives. For one objective it returns up
+to 50 messages after the specified turn. Use the last message's turn as the
+next cursor. Cancel applies to an active loop. Resume starts a fresh native
+loop on the same objective, retaining its original task and turn numbering.
 
 The original `pilot` and default `ask` target `heartbeat.tick` for reproduction.
 They require the original heartbeat to be active. The induction experiment uses
@@ -266,7 +343,7 @@ values were wrong. We compared them offline after the run.
 | 7 | 10 | Structured finish rejected | Cancelled after further drafts |
 | 8 | 1 | Structured finish accepted | 0/4 correct |
 
-A model can finish immediately. We observed independent tool selection in
+Through v8 a model could finish immediately. We observed independent tool selection in
 v6, but no consistent strategy or gain in accuracy across these runs.
 No run used a CLI. The [full-loop tests](../../tests/research/test_induction_full.py)
 separately use scripted model replies to check error recovery, a query at

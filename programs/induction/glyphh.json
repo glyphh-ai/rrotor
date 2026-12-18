@@ -1,22 +1,101 @@
 {
   "name": "induction",
-  "description": "A recurrent local model with field activation, a notebook, read-only queries and reviewed drafts.",
+  "description": "Recurrent cognition with durable objectives, separate speech events and resumable working memory.",
   "local_model": true,
-  "databases": ["sqlite"],
+  "databases": [
+    "sqlite"
+  ],
   "duck": "read",
   "propose": true,
   "functions": {
     "tick": {
-      "calls": ["working_memory.apply", "abstraction.fire", "language.fire", "recall.fire", "reflection.fire", "expression.fire", "cog_field.choose"],
-      "recurs": {"max": 1000000, "seconds": 480},
+      "calls": [
+        "working_memory.apply",
+        "abstraction.fire",
+        "language.fire",
+        "recall.fire",
+        "reflection.fire",
+        "expression.fire",
+        "cog_field.choose"
+      ],
+      "recurs": {
+        "max": 1000000,
+        "seconds": 480
+      },
       "inputs": {
         "type": "object",
-        "required": ["prompt"],
         "properties": {
-          "prompt": {"type": "string", "minLength": 1},
-          "driver": {"enum": ["full", "field", "model"]},
-          "explicit_finish": {"type": "boolean"},
-          "continuation": {"type": "object"}
+          "prompt": {
+            "type": "string",
+            "minLength": 1
+          },
+          "driver": {
+            "enum": [
+              "full",
+              "field",
+              "model"
+            ]
+          },
+          "explicit_finish": {
+            "type": "boolean"
+          },
+          "continuation": {
+            "type": "object"
+          },
+          "resume": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "interrupted": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "feedback": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8192
+          },
+          "cycle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "prompt"
+            ]
+          },
+          {
+            "required": [
+              "resume"
+            ]
+          },
+          {
+            "required": [
+              "cycle"
+            ]
+          }
+        ]
+      }
+    },
+    "status": {
+      "description": "List my recent objectives or read one objective and its published messages.",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "after": {
+            "type": "integer",
+            "minimum": 0
+          }
         },
         "additionalProperties": false
       }

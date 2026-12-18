@@ -76,8 +76,14 @@ def invoke(ctx, name, entries, available, cells, data):
     if name == "cog_field.choose":
         return {"result": call(name, {**data, "cells": sorted(cells), "purposes": cells})}
     event = call(name, data)
-    if "answer" in event:
+    if not isinstance(event, dict):
+        raise ValueError("A cognitive cell must return an event object.")
+    if set(event) == {"answer"} and isinstance(event["answer"], str) and event["answer"].strip():
         return {"answer": event["answer"]}
+    if set(event) != {"signal"} or not isinstance(event["signal"], dict):
+        raise ValueError("Expected one signal object or one speech string.")
+    if "text" in event["signal"] and not isinstance(event["signal"]["text"], str):
+        raise ValueError("Text signals must contain strings.")
     memory = call("working_memory.apply", {"memory": data["memory"], "cell": name, "event": event})
     return {"result": event["signal"], "memory": memory}
 
@@ -178,7 +184,7 @@ def field_tick(ctx, prompt, entries, memory, cells, resume, driver):
     decision = settle(base, rows, dynamics)
     if driver == "full":
         return load_component("full_loop.py").run(
-            ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback
+            ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback, load_component("objectives.py")
         )
     name = decision["cell"]
     event = invoke(ctx, name, entries, cells, cells, data)
@@ -195,20 +201,31 @@ def field_tick(ctx, prompt, entries, memory, cells, resume, driver):
     return Result.done({**receipt, "movement": movement, "path": event["memory"]["path"], "next": following})
 
 
+def status(ctx, inputs):
+    return load_component("objectives.py").status(ctx, inputs)
+
+
 def tick(ctx, inputs):
-    prompt = inputs["prompt"]
     explicit = inputs.get("explicit_finish", False)
     driver = inputs.get("driver", "model" if explicit else "full")
     if explicit and driver != "model":
         return Result.failed("driver", "Explicit finish is available only with the model driver.")
-    if ctx.loop is None:
-        if "continuation" in inputs:
-            return Result.failed("start", "Only the native loop can supply a continuation.")
-        memory = {"signals": {}, "path": [], "visits": {}}
-        resume = {}
+    if ctx.loop is None and ("continuation" in inputs or "cycle" in inputs):
+        return Result.failed("start", "Only the native loop can supply a continuation.")
+    if driver == "full":
+        store = load_component("objectives.py")
+        if ctx.loop is None:
+            return store.start(ctx, inputs)
+        restored = store.restore(ctx, inputs["cycle"])
+        if not restored:
+            return Result.failed("objective", "Inactive or stale objective.")
+        prompt, resume = restored
     else:
-        resume = inputs["continuation"]
-        memory = resume["memory"]
+        if "prompt" not in inputs:
+            return Result.failed("driver", "Only the full loop supports objective resumption.")
+        prompt = inputs["prompt"]
+        resume = inputs.get("continuation", {})
+    memory = resume.get("memory", {"signals": {}, "path": [], "visits": {}})
 
     # Checkpoint discovery across worker replays, then refresh on the next iteration.
     entries = ctx.checkpoint("catalog", lambda: catalog(ctx))

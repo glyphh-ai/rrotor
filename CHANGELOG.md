@@ -10,6 +10,10 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+- Separate speech from completion in [induction](docs/research/induction.md#life-of-an-objective).
+  Validate cognitive events, checkpoint each turn, suppress duplicate messages
+  and support detached execution, inspection, cancellation and resumption.
+
 - Give the [full induction loop](docs/research/induction.md#full-loop) a
   startup prompt, live field feedback, read-only computation, persistent
   notes and reviewed program proposals.

@@ -20,7 +20,11 @@ env = test_calls.env
 def test_no_model_fallback_or_injected_loop_state(tmp_path):
     h = Harness(load(), tmp_path, local_model=lambda _: "unexpected")
     extra: dict[str, Any]
-    for extra in ({}, {"driver": "field", "explicit_finish": True}, {"continuation": {"dynamics": {}}}):
+    for extra in (
+        {"driver": "field"},
+        {"driver": "field", "explicit_finish": True},
+        {"continuation": {"dynamics": {}}},
+    ):
         assert h.call("tick", {"prompt": "x", **extra}).status == "failed"
     assert not h.call_calls and not h.local_model_requests and not h.recurred
 

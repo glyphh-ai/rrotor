@@ -1,10 +1,11 @@
 """Field and model share a native loop. Only a complete control message requests an operation."""
 
+import hashlib
 import json
 import re
 from pathlib import Path
 
-from rrotor import LocalModelError, ProgramError, Result
+from rrotor import LocalModelError, ProgramError
 
 STARTUP = Path(__file__).with_name("STARTUP.md").read_text().strip()
 MAX_BYTES = 65536
@@ -19,9 +20,11 @@ def size(text):
     return len(text.encode())
 
 
-def system_message(entries, cells, decision, turn):
+def system_message(entries, cells, decision, turn, last_publication=None):
     live = {
         "turn": turn,
+        "objective": "open",
+        "last_publication": last_publication,
         "field": decision["cell"],
         "drive": decision["drive"],
         "energy": decision["final_energy"],
@@ -30,8 +33,10 @@ def system_message(entries, cells, decision, turn):
             key: row["requires"] for key, row in entries.items() if key.endswith(".fire") and key not in cells
         },
     }
-    if decision["cell"] == "expression.fire":
-        live["decision"] = 'Send {"rrotor":"finish"} to publish the draft, a new final answer, or another operation.'
+    if last_publication is not None:
+        live["decision"] = "The objective remains open. Check the latest publication, act, or assess it."
+    elif decision["cell"] == "expression.fire":
+        live["decision"] = "You may speak or keep working."
     return STARTUP + "\n\nCurrent runtime state\n" + encode(live)
 
 
@@ -70,10 +75,12 @@ def parse(reply):
         raise ValueError("An operation needs a name.")
     # Some local chat models add a separate introductory paragraph. Never
     # infer a persistent write, a proposal, or a child call from mixed text.
-    if preamble and name not in {"query", "continue", "memory", "read", "notes", "finish"}:
+    if preamble and name not in {"query", "continue", "memory", "read", "notes", "finish", "speak", "think"}:
         raise ValueError("This control object must be the entire reply.")
     fields = {
         "finish": {"answer"},
+        "speak": {"answer"},
+        "assess": {"verdict", "evidence"},
         "query": {"sql"},
         "read": {"key"},
         "remember": {"key", "text"},
@@ -84,7 +91,7 @@ def parse(reply):
         raise ValueError("Unexpected argument for this operation.")
     # Keep the client's text result contract while preserving a structured
     # answer as data. Never dispatch anything found inside an answer.
-    if name == "finish" and "answer" in obj and not isinstance(obj["answer"], str):
+    if name in {"speak", "finish"} and "answer" in obj and not isinstance(obj["answer"], str):
         obj["answer"] = json.dumps(obj["answer"], ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     for key, value in obj.items():
         if key != "manifest" and not isinstance(value, str):
@@ -137,7 +144,7 @@ def propose(ctx, obj):
 
 def tool(ctx, obj, prompt, state, draft, memory):
     name = obj["rrotor"]
-    if name == "continue":
+    if name in {"think", "continue"}:
         return {"continued": True}
     if name == "memory":
         return {"visits": memory["visits"], "signals": memory["signals"]}
@@ -184,9 +191,32 @@ def latest(memory):
     return None
 
 
-def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback):
+def repeated_cycle(recent):
+    """Three consecutive identical cycles of length one to four, ignoring clock and field ticks."""
+    return any(len(recent) >= 3 * n and recent[-3 * n :] == recent[-n:] * 3 for n in range(1, 5))
+
+
+def signature(operation, request, outcome, state):
+    raw = json.dumps([operation, request, outcome, state], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def compact_path(path):
+    # Preserve the last occurrence of each older signal so it remains addressable.
+    older = dict.fromkeys(reversed(path[:-64]))
+    return [*reversed(older), *path[-64:]]
+
+
+def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback, store):
     """One controller turn or one field-dispatched operation. Recurrence stays in Rrotor."""
-    turns = resume.get("history", [])
+    turns = list(resume.get("history", []))
+    if resume.get("wake"):
+        # Attach external feedback as data, never as a system instruction.
+        if turns:
+            prior, obs = turns[-1]
+            turns[-1] = (prior, encode({**json.loads(obs), "resume_feedback": resume["wake"]}))
+        else:
+            turns = [("[resumed]", encode({"resume_feedback": resume["wake"]}))]
     state = resume.get("state", "")
     trace = resume.get("trace", [])
     dynamics = resume.get("dynamics", {"fatigue": {}, "bias": 0})
@@ -197,7 +227,7 @@ def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback)
     # Expression needs an intentional publish action. A high drive alone cannot approve a draft.
     controller = not automatic or choice in {"language.fire", "reflection.fire", "expression.fire"}
     step = {
-        "turn": len(trace) + 1,
+        "turn": resume["turn"] + 1,
         "field": choice,
         "energy": decision["final_energy"],
         "controller": controller,
@@ -209,11 +239,16 @@ def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback)
     event = None
     updated_memory = memory
 
-    def finish(answer, path):
-        return Result.done({"answer": answer, "path": path, "trace": [*trace, step]})
+    phase, reason = "active", None
+    publication = resume.get("publication")
+    last_speech = resume.get("last_speech")
+    spoken = None
+    assessment = resume.get("assessment")
+    obj = None
+    kind = "thought"
 
     if controller:
-        system = system_message(entries, cells, decision, step["turn"])
+        system = system_message(entries, cells, decision, step["turn"], publication)
         turns = dialogue(system, prompt, turns)
         reply = ctx.local_model(prompt, system=system, turns=turns, max_tokens=4096)
     try:
@@ -235,25 +270,55 @@ def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback)
             name = obj["rrotor"]
             state = obj.get("state", state)
             step["operation"] = name
-            if name == "finish":
-                answer = required(obj, "answer") if "answer" in obj else draft
-                if not answer:
+            if name in {"speak", "finish"}:
+                spoken = required(obj, "answer") if "answer" in obj else draft
+                if not spoken or not spoken.strip():
                     raise ValueError("There is no draft. Supply answer text.")
-                return finish(answer, memory["path"])
-            if name == "field" or name in cells:
+            elif name == "assess":
+                verdict = required(obj, "verdict")
+                evidence = required(obj, "evidence")
+                if verdict not in {"met", "open", "blocked"} or size(evidence) > 2048:
+                    raise ValueError("Use met, open or blocked with up to 2048 bytes of evidence.")
+                if verdict == "met" and publication is None:
+                    raise ValueError("A met assessment requires an earlier publication.")
+                kind = "assessment"
+                assessment = {"verdict": verdict, "evidence": evidence, "publication": publication, "source": "model"}
+                if verdict == "met":
+                    phase, reason = "satisfied", "self_assessment"
+                elif verdict == "blocked":
+                    phase, reason = "paused", "blocked"
+                result = {"assessment": assessment}
+            elif name == "field" or name in cells:
                 name = choice if name == "field" else name
                 step["operation"] = name
                 data = {"prompt": obj.get("prompt", prompt), "memory": memory}
                 output = invoke(ctx, name, entries, cells, cells, data)
                 if "answer" in output:
-                    return finish(output["answer"], [*memory["path"], name])
-                event = output["result"]
-                updated_memory = output["memory"]
-                result = {"cell": name, "result": event}
+                    spoken = output["answer"]
+                else:
+                    event = output["result"]
+                    updated_memory = output["memory"]
+                    result = {"cell": name, "result": event}
             else:
+                if name not in {"think", "continue", "memory"}:
+                    kind = "action"
                 result = tool(ctx, obj, prompt, state, draft, memory)
+                if name == "memory" and publication is not None:
+                    result = {"last_publication": {"turn": publication, "text": last_speech}, **result}
+            if spoken is not None:
+                kind = "speech"
+                step["operation"] = "speak"
+                if spoken == last_speech:
+                    spoken = None
+                    result = {"published": False, "duplicate": True, "objective": "open"}
+                else:
+                    publication = step["turn"]
+                    last_speech = spoken
+                    assessment = None
+                    result = {"published": True, "objective": "open"}
     except (ValueError, ProgramError) as exc:
         event = None
+        kind = "error"
         step["error"] = getattr(exc, "code", "invalid_request")
         result = {"error": step["error"], "reason": str(exc)}
     if event is not None:
@@ -266,32 +331,38 @@ def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback)
             "bias": int(dynamics["bias"] / 2),
             "fatigue": {k: v // 2 for k, v in dynamics["fatigue"].items() if v >= 2},
         }
+    step["kind"] = kind
+    if kind == "speech":
+        # Consume expression activation without overwriting the private draft.
+        fatigue = dynamics["fatigue"]
+        fatigue["expression.fire"] = fatigue.get("expression.fire", 0) + 25
     if reply is None:
         # A field action follows a plain draft. Attach the result to that draft.
         reply = turns[-1][0]
         turns = turns[:-1]
     if not reply.strip():
         reply = "[empty model output]"
-    observed = observation(result, state)
-    if turns and turns[-1][0] == reply:
+    # Detect cycles by operations and outcomes, not changing turn numbers or energy.
+    request = last_speech if kind == "speech" else obj if obj is not None else reply
+    outcome = "spoken" if kind == "speech" else result
+    digest = signature(step["operation"], request, outcome, state)
+    recent = [*resume.get("recent", [])[-11:], digest]
+    if phase == "active" and repeated_cycle(recent):
+        phase, reason = "paused", "repetition"
+    if digest in recent[:-1]:
         step["repeated"] = True
-        observed = observation({"repeated_action": True, "outcome": result}, state)
-    history = [*turns[-31:], (reply, observed)]
-    continuation = {
-        "memory": updated_memory,
+        result = {"repeated_action": True, "outcome": result}
+    observed = observation(result, state)
+    saved = {
+        "memory": {**updated_memory, "path": compact_path(updated_memory["path"])},
         "dynamics": dynamics,
         "state": state,
-        "history": history,
+        "history": [*turns[-31:], (reply, observed)],
         "automatic": use_field,
-        "trace": [*trace, step],
+        "trace": [*trace[-63:], step],
+        "recent": recent,
+        "last_speech": last_speech,
+        "publication": publication,
+        "assessment": assessment,
     }
-    following = ctx.recur({"prompt": prompt, "driver": "full", "continuation": continuation})
-    return Result.done(
-        {
-            "operation": step["operation"],
-            "step": step,
-            "decision": decision,
-            "path": updated_memory["path"],
-            "next": following,
-        }
-    )
+    return store.save(ctx, resume, saved, step, decision, phase, reason, spoken)

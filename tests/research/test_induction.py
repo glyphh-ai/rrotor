@@ -180,3 +180,81 @@ def test_explicit_finish_retains_only_model_draft_and_has_no_review_prompt(tmp_p
             inputs = h.recurred[0]
             assert inputs["explicit_finish"]
             loop = {"id": "test", "iteration": n + 2}
+
+
+@pytest.mark.parametrize("bad", [None, {"answer": " "}, {"signal": {}, "answer": "x"}, {"signal": {"text": 3}}])
+def test_invalid_cognitive_events_cannot_reach_working_memory(bad):
+    module = load()
+
+    class Context:
+        def call(self, program, function, data, version):
+            assert (program, function, version) == ("custom", "fire", 2)
+            return bad
+
+    entries = {"custom.fire": {"version": 2}, "working_memory.apply": {"version": 1}}
+    with pytest.raises(ValueError, match=r"cognitive cell|one signal|Text signals"):
+        module.invoke(Context(), "custom.fire", entries, entries, entries, {"memory": {}})
+
+
+def test_objective_owner_native_continuation_and_last_checkpoint(tmp_path):
+    module = load()
+    store = module.load_component("objectives.py")
+
+    def boundary(ctx, inputs):
+        return store.save(
+            ctx,
+            {"id": "loop", "turn": 0},
+            {"memory": {"path": []}, "trace": []},
+            {"turn": 1, "operation": "think"},
+            {},
+            "active",
+            None,
+            None,
+        )
+
+    vars(module)["boundary"] = boundary
+
+    def harness(actor: str, loop: dict[str, object] | None = None) -> Harness:
+        return Harness(
+            module,
+            tmp_path,
+            database=tmp_path / "db.sqlite3",
+            initiator={"type": "user", "id": actor},
+            recurs=2,
+            loop=loop,
+        )
+
+    h = harness("owner")
+    assert h.call("tick", {"prompt": "test"}).data["objective"] == "loop"
+    assert h.call("tick", {"cycle": "loop"}).status == "failed"
+    assert h.call("tick", {"resume": "loop"}).status == "failed"
+    other = harness("other")
+    assert other.call("status", {}).data["objectives"] == []
+    assert other.call("status", {"id": "loop"}).status == "failed"
+    assert other.call("tick", {"resume": "loop", "interrupted": "loop"}).status == "failed"
+    worker = harness("owner", {"id": "loop", "iteration": 2})
+    assert worker.call("boundary", {}).data["reason"] == "budget"
+    assert worker.call("boundary", {}).status == "failed"
+    assert h.call("status", {"id": "loop"}).data["status"] == "paused"
+
+
+def test_client_catches_up_after_fast_turns_and_reconciles_cancellation():
+    def api(path, data=None):
+        if path == "runs":
+            if "id" not in data["inputs"]:
+                return {"status": "done", "data": {"objectives": [{"status": "active", "loop": "old"}]}}
+            cursor = data["inputs"]["after"]
+            speech = [{"turn": t, "text": str(t)} for t in range(cursor + 1, min(cursor + 51, 54))]
+            return {"status": "done", "data": {"loop": "new", "status": "satisfied", "speech": speech}}
+        return {
+            "loops/old": {"cancelled": True},
+            "loops/new": {"cancelled": False, "current": "last"},
+            "runs/last": {"status": "done", "result": {"data": {"answer": "53"}}},
+        }[path]
+
+    assert CLIENT["objective_status"](api)["objectives"][0]["status"] == "interrupted"
+    first = {"status": "done", "data": {"objective": "old"}, "run_id": "new"}
+    emitted: list[str] = []
+    receipt = CLIENT["watch_objective"](api, first, after=2, emit=emitted.append)
+    assert emitted == [str(t) for t in range(3, 54)]
+    assert receipt["answer"] == "53"

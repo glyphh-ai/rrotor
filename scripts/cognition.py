@@ -48,7 +48,7 @@ def bundle(folder):
         for filename in ("program.py", "glyphh.json"):
             (repo / filename).write_bytes((folder / filename).read_bytes())
         if folder.name == "induction":
-            for filename in ("full_loop.py", "STARTUP.md"):
+            for filename in ("full_loop.py", "objectives.py", "STARTUP.md"):
                 (repo / filename).write_bytes((folder / filename).read_bytes())
         if folder.name in {"cog_field", "induction"}:
             (repo / "field.py").write_bytes((ROOT / "src/rrotor_research/field.py").read_bytes())
@@ -143,7 +143,103 @@ def install_induction(api):
         api("access", plan, "PUT")
 
 
-def episode(api, prompt, entry="heartbeat", *, explicit_finish=False, model_directed=False, field_only=False):
+def objective_status(api, key=None, after=0):
+    inputs = {"id": key, "after": after} if key else {}
+    response = api("runs", {"program": "induction", "function": "status", "inputs": inputs})
+    if response["status"] != "done":
+        raise RuntimeError("Cannot read objective", response.get("data"))
+    data = response["data"]
+    for item in [data] if key else data["objectives"]:
+        if item["status"] != "active":
+            continue
+        loop = api("loops/" + item["loop"])
+        state = "cancelled" if loop["cancelled"] else api("runs/" + loop["current"])["status"]
+        if state in {"failed", "cancelled", "expired"}:
+            item.update(status="interrupted", reason=state)
+    return data
+
+
+def watch_objective(api, first, *, after=0, detach=False, emit=None):
+    if first["status"] != "done":
+        raise RuntimeError("Objective was not started", first.get("data"))
+    key = first["data"]["objective"]
+    loop = first["run_id"]
+    print("Objective", key, "loop", loop, file=sys.stderr, flush=True)
+    if detach:
+        return {"objective": key, "episode": loop, "detached": True}
+    messages = []
+    last_run = None
+    try:
+        while True:
+            status = api("loops/" + loop)
+            if status["cancelled"]:
+                raise RuntimeError("Cancelled", loop)
+            current = status["current"]
+            run = api("runs/" + current)
+            if run["status"] in {"failed", "cancelled", "expired", "needs_input", "needs_approval"}:
+                raise RuntimeError(current, run["status"], run["result"])
+            receipt = run["result"]["data"] if run["status"] == "done" else None
+            done = receipt is not None and "next" not in receipt
+            # A fast cell can complete between polls. Catch up from the durable
+            # speech log before returning or waiting on the next model call.
+            if done or current != last_run:
+                while True:
+                    live = objective_status(api, key, after)
+                    if live["loop"] != loop:
+                        raise RuntimeError("Objective resumed by another loop", live["loop"])
+                    for item in live["speech"]:
+                        after = item["turn"]
+                        messages.append(item)
+                        if emit is not None:
+                            emit(item["text"])
+                    if len(live["speech"]) < 50:
+                        break
+                last_run = current
+            if done:
+                return {"episode": loop, "last": current, **receipt, "messages": messages}
+            time.sleep(0.25)
+    except KeyboardInterrupt:
+        api(f"loops/{loop}/cancel", {})
+        raise
+
+
+def resume_objective(api, key, feedback=None, **options):
+    old = objective_status(api, key)
+    data = {"resume": key}
+    if old["status"] == "active":
+        raise RuntimeError("Already active", old["loop"])
+    if old["status"] == "interrupted":
+        data["interrupted"] = old["loop"]
+    if feedback:
+        data["feedback"] = feedback
+    first = api("runs", {"program": "induction", "function": "tick", "inputs": data})
+    return watch_objective(api, first, after=old["turn"], **options)
+
+
+def show(result, as_json):
+    if as_json or result.get("detached"):
+        print(json.dumps(result))
+    elif "objective" in result:
+        print("Objective", result["status"], result["reason"], file=sys.stderr)
+    else:
+        print(result["answer"])
+
+
+def publish(text):
+    print(text, flush=True)
+
+
+def episode(
+    api,
+    prompt,
+    entry="heartbeat",
+    *,
+    explicit_finish=False,
+    model_directed=False,
+    field_only=False,
+    detach=False,
+    emit=None,
+):
     # The client submits one input. Only the daemon advances the loop.
     inputs = {"prompt": prompt}
     if field_only:
@@ -153,6 +249,8 @@ def episode(api, prompt, entry="heartbeat", *, explicit_finish=False, model_dire
     if explicit_finish:
         inputs["explicit_finish"] = True
     first = api("runs", {"program": entry, "function": "tick", "inputs": inputs})
+    if entry == "induction" and "driver" not in inputs:
+        return watch_objective(api, first, detach=detach, emit=emit)
     loop = first["run_id"]
     print("Episode", loop, file=sys.stderr, flush=True)
     current = loop
@@ -207,7 +305,18 @@ def main():
     commands.add_parser("install")
     commands.add_parser("install-induction", help="Add only the induction entry point and its call grants.")
     commands.add_parser("pilot", help="Run the transfer comparison. This records four training outcomes.")
+    status = commands.add_parser("status", help="Read my induction objectives and published messages.")
+    status.add_argument("objective", nargs="?")
+    status.add_argument("--after", type=int, default=0)
+    resume = commands.add_parser("resume", help="Continue an interrupted or paused objective.")
+    resume.add_argument("objective")
+    resume.add_argument("--feedback")
+    resume.add_argument("--detach", action="store_true")
+    resume.add_argument("--json", action="store_true")
+    cancel = commands.add_parser("cancel", help="Stop the current loop and keep its last checkpoint.")
+    cancel.add_argument("objective")
     ask = commands.add_parser("ask")
+    ask.add_argument("--detach", action="store_true", help="Return the objective ID and let induction keep working.")
     ask.add_argument("prompt", nargs="?")
     ask.add_argument("--expected-file", type=Path, help="Grade exact text after the episode and retain its path.")
     ask.add_argument("--entry", default="heartbeat", help="Program with a tick function (default: heartbeat).")
@@ -217,6 +326,21 @@ def main():
     ask.add_argument("--json", action="store_true")
     args = parser.parse_args()
     api = client(args.port, args.token_file)
+    if args.action == "status":
+        print(json.dumps(objective_status(api, args.objective, args.after), indent=2))
+        return
+    if args.action == "cancel":
+        old = objective_status(api, args.objective)
+        if old["status"] != "active":
+            parser.error("Only active objectives can be cancelled.")
+        print(json.dumps(api("loops/" + old["loop"] + "/cancel", {})))
+        return
+    if args.action == "resume":
+        result = resume_objective(
+            api, args.objective, args.feedback, detach=args.detach, emit=None if args.json else publish
+        )
+        show(result, args.json)
+        return
     if args.action == "install":
         install(api)
         return
@@ -234,6 +358,8 @@ def main():
         parser.error("Controller options require --entry induction")
     if args.field_only and (args.model_directed or args.explicit_finish):
         parser.error("--field-only cannot be combined with model-directed controls")
+    if args.detach and (args.entry != "induction" or args.model_directed or args.explicit_finish or args.field_only):
+        parser.error("--detach requires the full induction driver.")
     result = episode(
         api,
         prompt,
@@ -241,10 +367,12 @@ def main():
         explicit_finish=args.explicit_finish,
         model_directed=args.model_directed,
         field_only=args.field_only,
+        detach=args.detach,
+        emit=None if args.json else publish,
     )
     if args.expected_file:
         result["grade"] = grade_episode(api, prompt, result, args.expected_file.read_text())
-    print(json.dumps(result) if args.json else result["answer"])
+    show(result, args.json)
 
 
 if __name__ == "__main__":

@@ -53,12 +53,19 @@ program while holding the runtime, SDK and supporting programs fixed.
 The [full loop](docs/research/induction.md#full-loop) gives the local model a
 [startup prompt](programs/induction/STARTUP.md), the current field state,
 working memory, read-only DuckDB queries, a persistent notebook and reviewed
-program proposals. On a configured instance, run
+program proposals. [Cognitive programs](docs/research/induction.md#cognitive-program-contract)
+share a small interface. Each reads the task and memory and returns one signal
+or message. Speaking leaves the objective open for further actions or revisions.
+A separate assessment can pause or close it. Self-assessment is unverified.
+
+On a configured instance, run
 `python3 scripts/cognition.py ask --entry induction --json "Your request"`.
-The `--field-only` and `--model-directed` options reproduce the earlier controls.
+Use `--detach` for background work. The [client](docs/research/induction.md#run)
+can list, inspect, cancel and resume saved objectives. The `--field-only` and
+`--model-directed` options reproduce the earlier controls.
 
 In the [full-loop trials](docs/research/induction.md#full-loop-observations),
-Llama requested four SQL queries in one run. One succeeded. The final version
+Llama requested four SQL queries in one run. One succeeded. Version 8
 accepted a structured answer on the first turn. All four readings were wrong.
 
 In the field-only run on the [lamp puzzle](docs/research/induction.md#field-run-on-the-lamp-puzzle),
