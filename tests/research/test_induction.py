@@ -151,3 +151,30 @@ async def test_native_model_initiated_recurrence_and_live_capabilities(env, tmp_
     assert "expression.fire" not in seen[0][0]["content"] and "expression.fire" in seen[5][0]["content"]
     assert json.loads(seen[2][-1]["content"])["state"] == "one"
     assert json.loads(seen[5][-1]["content"]) == {"state": "two", "result": {"text": "response"}}
+
+
+def test_explicit_finish_retains_only_model_draft_and_has_no_review_prompt(tmp_path):
+    inputs = {"prompt": "original", "explicit_finish": True}
+    loop = None
+    finish = '{"rrotor":"finish"}'
+    for n, reply in enumerate((finish, "first", "second", '{"rrotor":"continue","state":"s"}', finish)):
+
+        def respond(_: str, text: str = reply) -> str:
+            return text
+
+        h = Harness(load(), tmp_path, local_model=respond, loop=loop, recurs=10)
+        result = h.call("tick", inputs)
+        message = h.local_model_requests[0]
+        assert message["prompt"] == "original"
+        assert "reconsider" not in message["system"].lower()
+        if n == 1:
+            assert json.loads(message["turns"][0][1]) == {"error": "no_draft"}
+        if n == 2:
+            assert message["turns"] == [("first", '{"draft":true}')]
+        if n == 4:
+            assert result.data == {"answer": "second", "path": []}
+            assert not h.recurred
+        else:
+            inputs = h.recurred[0]
+            assert inputs["explicit_finish"]
+            loop = {"id": "test", "iteration": n + 2}

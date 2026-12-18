@@ -140,9 +140,12 @@ def install_induction(api):
         api("access", plan, "PUT")
 
 
-def episode(api, prompt, entry="heartbeat"):
+def episode(api, prompt, entry="heartbeat", *, explicit_finish=False):
     # The client submits one input. Only the daemon advances the loop.
-    first = api("runs", {"program": entry, "function": "tick", "inputs": {"prompt": prompt}})
+    inputs = {"prompt": prompt}
+    if explicit_finish:
+        inputs["explicit_finish"] = True
+    first = api("runs", {"program": entry, "function": "tick", "inputs": inputs})
     loop = first["run_id"]
     print("Episode", loop, file=sys.stderr, flush=True)
     current = loop
@@ -201,6 +204,7 @@ def main():
     ask.add_argument("prompt", nargs="?")
     ask.add_argument("--expected-file", type=Path, help="Grade exact text after the episode and retain its path.")
     ask.add_argument("--entry", default="heartbeat", help="Program with a tick function (default: heartbeat).")
+    ask.add_argument("--explicit-finish", action="store_true", help="Induction keeps text as a draft until finish.")
     ask.add_argument("--json", action="store_true")
     args = parser.parse_args()
     api = client(args.port, args.token_file)
@@ -217,7 +221,9 @@ def main():
     prompt = args.prompt if args.prompt is not None else sys.stdin.read()
     if args.expected_file and args.entry != "heartbeat":
         parser.error("The graded pilot is specific to heartbeat.")
-    result = episode(api, prompt, args.entry)
+    if args.explicit_finish and args.entry != "induction":
+        parser.error("--explicit-finish requires --entry induction")
+    result = episode(api, prompt, args.entry, explicit_finish=args.explicit_finish)
     if args.expected_file:
         result["grade"] = grade_episode(api, prompt, result, args.expected_file.read_text())
     print(json.dumps(result) if args.json else result["answer"])

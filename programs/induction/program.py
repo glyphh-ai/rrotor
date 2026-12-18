@@ -4,8 +4,10 @@ import json
 
 from rrotor import ProgramError, Result
 
+FINAL = "A text reply is final. "
+DRAFT = 'A text reply replaces the draft. Reply with exactly {"rrotor":"finish"} to return the latest draft. '
 INTERFACE = (
-    "Rrotor interface. A text reply is final. For another turn reply with exactly one JSON object: "
+    "For another turn reply with exactly one JSON object: "
     '{"rrotor":"continue","state":"..."} or {"rrotor":"NAME"}. '
     'Any operation can include "state" (text retained until replaced in this request). '
     'Cells receive the original request and working memory. An optional "prompt" replaces the request '
@@ -46,8 +48,9 @@ def action(reply):
     return value
 
 
-def model_turn(ctx, prompt, available, previous):
-    system = INTERFACE + "\n".join(f"{name} — {description}" for name, description in sorted(available.items()))
+def model_turn(ctx, prompt, available, previous, explicit):
+    protocol = "Rrotor interface. " + (DRAFT if explicit else FINAL) + INTERFACE
+    system = protocol + "\n".join(f"{name} — {description}" for name, description in sorted(available.items()))
     turns = []
     if previous:
         reply, observation = previous
@@ -55,24 +58,41 @@ def model_turn(ctx, prompt, available, previous):
     return ctx.local_model(prompt, system=system, turns=turns, max_tokens=4096)
 
 
+def invoke(ctx, name, entries, available, cells, data):
+    def call(name, data):
+        program, function = name.split(".")
+        return ctx.call(program, function, data, version=entries[name]["version"])
+
+    if name == "continue":
+        return {"continued": True}
+    if name not in available:
+        return {"error": "unavailable", "name": name}
+    if name == "cog_field.choose":
+        return {"result": call(name, {**data, "cells": sorted(cells), "purposes": cells})}
+    event = call(name, data)
+    if "answer" in event:
+        return {"answer": event["answer"]}
+    memory = call("working_memory.apply", {"memory": data["memory"], "cell": name, "event": event})
+    return {"result": event["signal"], "memory": memory}
+
+
 def tick(ctx, inputs):
     prompt = inputs["prompt"]
+    explicit = inputs.get("explicit_finish", False)
     if ctx.loop is None:
         if "continuation" in inputs:
             return Result.failed("start", "Only the native loop can supply a continuation.")
         memory = {"signals": {}, "path": [], "visits": {}}
         previous = None
         state = ""
+        draft = None
     else:
         resume = inputs["continuation"]
+        draft = resume.get("draft")
         memory, previous, state = resume["memory"], resume["previous"], resume["state"]
 
     # Checkpoint discovery across worker replays, then refresh on the next iteration.
     entries = ctx.checkpoint("catalog", lambda: catalog(ctx))
-
-    def call(name, data):
-        program, function = name.split(".")
-        return ctx.call(program, function, data, version=entries[name]["version"])
 
     cells = {
         name: entry["description"]
@@ -84,33 +104,36 @@ def tick(ctx, inputs):
     available = dict(cells)
     if cells and "cog_field.choose" in entries:
         available["cog_field.choose"] = "Return a recommended cell without executing it."
-    reply = model_turn(ctx, prompt, available, previous)
+    reply = model_turn(ctx, prompt, available, previous, explicit)
     request = action(reply)
     if request is None:
-        return Result.done({"answer": reply, "path": memory["path"]})
-
-    name = request["rrotor"]
-    state = request.get("state", state)
-    data = {"prompt": request.get("prompt", prompt), "memory": memory}
-    if name == "continue":
-        observation = {"continued": True}
-    elif name not in available:
-        observation = {"error": "unavailable", "name": name}
+        if not explicit:
+            return Result.done({"answer": reply, "path": memory["path"]})
+        draft = reply
+        name = "draft"
+        observation = {"draft": True}
     else:
-        try:
-            if name == "cog_field.choose":
-                observation = {"result": call(name, {**data, "cells": sorted(cells), "purposes": cells})}
-            else:
-                event = call(name, data)
-                if "answer" in event:
-                    return Result.done({"answer": event["answer"], "path": [*memory["path"], name]})
-                memory = call("working_memory.apply", {"memory": memory, "cell": name, "event": event})
-                observation = {"result": event["signal"]}
-        except ProgramError as exc:
-            observation = {"error": exc.code, "reason": exc.message}
+        name = request["rrotor"]
+        state = request.get("state", state)
+        if explicit and request == {"rrotor": "finish"}:
+            if draft is not None:
+                return Result.done({"answer": draft, "path": memory["path"]})
+            observation = {"error": "no_draft"}
+        else:
+            data = {"prompt": request.get("prompt", prompt), "memory": memory}
+            try:
+                event = invoke(ctx, name, entries, available, cells, data)
+            except ProgramError as exc:
+                event = {"error": exc.code, "reason": exc.message}
+            if "answer" in event:
+                return Result.done({"answer": event["answer"], "path": [*memory["path"], name]})
+            memory = event.pop("memory", memory)
+            observation = event
     # The latest action already carries any freshly written state.
-    if state and "state" not in request:
+    if state and "state" not in (request or {}):
         observation["state"] = state
     continuation = {"memory": memory, "previous": [reply, observation], "state": state}
-    following = ctx.recur({"prompt": prompt, "continuation": continuation})
+    if draft is not None:
+        continuation["draft"] = draft
+    following = ctx.recur({"prompt": prompt, "continuation": continuation, "explicit_finish": explicit})
     return Result.done({"operation": name, "path": memory["path"], "next": following})

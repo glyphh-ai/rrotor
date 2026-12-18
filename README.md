@@ -55,6 +55,11 @@ state, call an available cell or ask the field for a recommendation.
 Run it on a configured instance with
 `python3 scripts/cognition.py ask --entry induction --json "Your request"`.
 
+In the [first lamp comparison](docs/research/induction.md#first-comparison-on-the-lamp-puzzle),
+Llama answered immediately and missed all four readings. With
+`--explicit-finish` it repeated a draft until we cancelled. Neither run
+invoked a cell.
+
 The [cognition experiment](docs/research/cognition.md) starts on an empty
 Rrotor volume. A native heartbeat advances one activation per run. Working
 memory carries the signals, path and visit counts between iterations. Twelve
@@ -64,7 +69,7 @@ credit from four scored examples. Across four held-out prompts the network
 used five model calls before and four after, with 4/4 correct both times.
 The lamp puzzle remained at 0/4.
 
-On an installed instance, run an episode with
+With the original heartbeat active, reproduce the earlier experiment with
 `python3 scripts/cognition.py ask --json "Your request"`. See the
 [setup and pilot](docs/research/cognition.md#reproduce-the-pilot) for the
 dedicated local configuration.
