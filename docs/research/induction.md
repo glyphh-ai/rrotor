@@ -4,12 +4,55 @@ The experimental variable is [induction.tick](../../programs/induction/program.p
 The daemon, SDK and [supporting programs](cognition.md#programs-and-the-field)
 stay fixed. A request starts one run. Each iteration refreshes discovery,
 checks the signal requirements of the available cells and uses the discovered
-versions for that tick. Both drivers keep their state inside the episode.
-Neither can grade a result, update the credit table or modify a program.
+versions for that tick. No driver can grade a result, update the credit table
+or deploy a replacement program directly.
+
+## Full loop
+
+The [controller](../../programs/induction/full_loop.py) runs inside induction.
+Each controller call receives the [startup prompt](../../programs/induction/STARTUP.md)
+and the current tick number, field choice, drives, energy, available cell
+descriptions and unmet signal dependencies. The original request stays in the
+first user message. Later messages pair model output with runtime observations.
+The client submits the task once.
+
+Each tick settles the field before the controller acts. The model can call a
+cell, take the field choice, run a query, use a notebook, submit a program,
+carry forward state or finish. A cell call still passes the daemon's grants.
+An explicit language or reflection cell call uses its original narrow prompt.
+A controller draft fills the language or reflection signal directly. The
+field selects the next activation. When it picks language or reflection after
+a draft, the controller sees the startup prompt and prior observations again.
+
+Use the returned `trace` to distinguish model requests from field actions.
+`controller` identifies turns with a controller call. A `draft` operation
+records which signal the entry program filled. A name in `path` can refer to
+such a signal even if that child program did not run.
+
+### Computation and memory
+
+- `query` uses Rrotor's read-only DuckDB interface for one SELECT. The driver
+  binds `$prompt`, `$draft` and `$state` as strings. It passes no files, external
+  datasets or agent credentials. A refused operation returns an error.
+- The dialogue keeps at most 32 complete exchanges within the daemon's 65,536
+  byte input limit. State is limited to 8,192 bytes. Large observations return
+  a marked preview. A new request starts with empty working memory.
+- The model can explicitly save or replace SQLite notes of up to 7,680 bytes
+  under keys of up to 128 bytes. The namespace is the initiating identity's
+  type and ID. People sharing a local Rrotor token share its notebook. Only
+  explicit reads return saved text. Nothing is inserted into the startup prompt.
+- A Python proposal uses the `draft_` namespace and goes through
+  [Rrotor review](../concepts/reviews.md#proposals-by-programs). Approval and
+  appropriate call permissions are required before use. The controller cannot
+  execute arbitrary Python, use a shell or invoke external agents.
+
+The full loop is the induction default. The prior field and model drivers
+remain available for comparison. Only the full loop exposes the notebook,
+query and proposal operations to its controller.
 
 ## Field driver
 
-Induction v3 defaults to the field driver. Each tick calls
+Use `--field-only` to reproduce the v3 field driver. Each tick calls
 `cog_field.choose` for its attention, novelty, recalled support and baseline
 choice. The entry program adds transient cues and settles the
 [same bipolar field](../../src/rrotor_research/field.py) a second time with
@@ -101,7 +144,8 @@ A model-selected cell returning a terminal answer ends either mode.
 Use a dedicated daemon with [local inference](../concepts/local-model.md#setup)
 and the cognition programs installed. On an empty daemon, `python3 scripts/cognition.py install`
 installs the original experiment first. Skip that command on an existing instance.
-The following installer deploys only induction, bundling the unchanged field solver.
+The installer deploys only induction, including its prompt and the unchanged field solver.
+The manifest declares local inference, SQLite, read-only DuckDB and proposals.
 It adds the seven specific call grants only if missing.
 The previous heartbeat can remain inactive.
 
@@ -109,13 +153,14 @@ The previous heartbeat can remain inactive.
 python3 scripts/cognition.py install-induction
 python3 scripts/cognition.py ask --entry induction --json "Your request"
 python3 scripts/cognition.py ask --entry induction --json < request.txt
+python3 scripts/cognition.py ask --entry induction --field-only --json < request.txt
 python3 scripts/cognition.py ask --entry induction --model-directed --json < request.txt
 python3 scripts/cognition.py ask --entry induction --explicit-finish --json < request.txt
 ```
 
 The client defaults to loopback port 7780. It submits the request once and
 polls for completion. Control-C requests cancellation. The manifest keeps the
-previous 480-second loop budget. The JSON receipt lists fired cells in `path`.
+previous 480-second loop budget. The JSON receipt lists signal and cell names in `path`.
 A continuation or an advisory field call is visible in an intermediate run's
 `operation` and does not add a fired cell. Compare the first and last run IDs
 to distinguish a one-turn reply from a longer episode.
@@ -174,3 +219,11 @@ The model returned `011`, `110`, `101`, `111`. All four were wrong, matching
 the [earlier field-only pilot](cognition.md#first-local-run). The revised
 field changed which cell ran at the last tick. This one run gives no
 evidence of a gain in puzzle accuracy or new persistent learning.
+
+## First full-loop run
+
+On the unmodified lamp puzzle v4 ran five iterations. Llama supplied three
+plain drafts. The field dispatched abstraction and then published a draft
+through expression. The draft asked for another observation and contained
+none of the four requested readings. No query, note or program proposal was
+requested. This exposed a premature completion in the entry program.

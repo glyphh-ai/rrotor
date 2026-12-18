@@ -1,7 +1,10 @@
 {
   "name": "induction",
-  "description": "Experimental entry point for field-driven or model-directed activation.",
+  "description": "A recurrent local model with field activation, a notebook, read-only queries and reviewed drafts.",
   "local_model": true,
+  "databases": ["sqlite"],
+  "duck": "read",
+  "propose": true,
   "functions": {
     "tick": {
       "calls": ["working_memory.apply", "abstraction.fire", "language.fire", "recall.fire", "reflection.fire", "expression.fire", "cog_field.choose"],
@@ -11,7 +14,7 @@
         "required": ["prompt"],
         "properties": {
           "prompt": {"type": "string", "minLength": 1},
-          "driver": {"enum": ["field", "model"]},
+          "driver": {"enum": ["full", "field", "model"]},
           "explicit_finish": {"type": "boolean"},
           "continuation": {"type": "object"}
         },

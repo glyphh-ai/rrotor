@@ -82,8 +82,8 @@ checkpoint.
 
 ## Experiments
 
-[Induction](induction.md) compares model-directed calls with an evolving field
-that selects the active cell at each iteration.
+[Induction](induction.md) compares a controller with access to current field state,
+local tools and memory against field-only and model-directed runs.
 
 The [cognition experiment](cognition.md) separates the heartbeat from the
 programs that choose and perform work. It uses the runtime's native recurrence.

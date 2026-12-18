@@ -50,14 +50,14 @@ of new compositions remain open work. See the [hypotheses](docs/research/README.
 
 The [induction experiment](docs/research/induction.md) varies the entry
 program while holding the runtime, SDK and supporting programs fixed.
-The [field driver](docs/research/induction.md#field-driver) selects a cell
-on every tick. Recent firings reduce its activation temporarily. Draft
-changes shift the balance between further inference and returning an answer.
-Use `--model-directed` to run the earlier comparison.
-Run it on a configured instance with
+The [full loop](docs/research/induction.md#full-loop) gives the local model a
+[startup prompt](programs/induction/STARTUP.md), the current field state,
+working memory, read-only DuckDB queries, a persistent notebook and reviewed
+program proposals. On a configured instance, run
 `python3 scripts/cognition.py ask --entry induction --json "Your request"`.
+The `--field-only` and `--model-directed` options reproduce the earlier controls.
 
-On the [lamp puzzle](docs/research/induction.md#field-run-on-the-lamp-puzzle),
+In the field-only run on the [lamp puzzle](docs/research/induction.md#field-run-on-the-lamp-puzzle),
 the field ran abstraction, language, reflection and expression. After the
 draft changed by 13%, the field chose expression over recall. Rrotor called
 Llama twice. All four readings were wrong. In the earlier model-directed

@@ -47,6 +47,9 @@ def bundle(folder):
         repo.mkdir()
         for filename in ("program.py", "glyphh.json"):
             (repo / filename).write_bytes((folder / filename).read_bytes())
+        if folder.name == "induction":
+            for filename in ("full_loop.py", "STARTUP.md"):
+                (repo / filename).write_bytes((folder / filename).read_bytes())
         if folder.name in {"cog_field", "induction"}:
             (repo / "field.py").write_bytes((ROOT / "src/rrotor_research/field.py").read_bytes())
 
@@ -140,9 +143,11 @@ def install_induction(api):
         api("access", plan, "PUT")
 
 
-def episode(api, prompt, entry="heartbeat", *, explicit_finish=False, model_directed=False):
+def episode(api, prompt, entry="heartbeat", *, explicit_finish=False, model_directed=False, field_only=False):
     # The client submits one input. Only the daemon advances the loop.
     inputs = {"prompt": prompt}
+    if field_only:
+        inputs["driver"] = "field"
     if model_directed or explicit_finish:
         inputs["driver"] = "model"
     if explicit_finish:
@@ -206,6 +211,7 @@ def main():
     ask.add_argument("prompt", nargs="?")
     ask.add_argument("--expected-file", type=Path, help="Grade exact text after the episode and retain its path.")
     ask.add_argument("--entry", default="heartbeat", help="Program with a tick function (default: heartbeat).")
+    ask.add_argument("--field-only", action="store_true", help="Use the earlier field-only driver.")
     ask.add_argument("--model-directed", action="store_true", help="Induction lets the model choose each step.")
     ask.add_argument("--explicit-finish", action="store_true", help="Induction keeps text as a draft until finish.")
     ask.add_argument("--json", action="store_true")
@@ -224,9 +230,18 @@ def main():
     prompt = args.prompt if args.prompt is not None else sys.stdin.read()
     if args.expected_file and args.entry != "heartbeat":
         parser.error("The graded pilot is specific to heartbeat.")
-    if (args.model_directed or args.explicit_finish) and args.entry != "induction":
-        parser.error("--model-directed and --explicit-finish require --entry induction")
-    result = episode(api, prompt, args.entry, explicit_finish=args.explicit_finish, model_directed=args.model_directed)
+    if (args.model_directed or args.explicit_finish or args.field_only) and args.entry != "induction":
+        parser.error("Controller options require --entry induction")
+    if args.field_only and (args.model_directed or args.explicit_finish):
+        parser.error("--field-only cannot be combined with model-directed controls")
+    result = episode(
+        api,
+        prompt,
+        args.entry,
+        explicit_finish=args.explicit_finish,
+        model_directed=args.model_directed,
+        field_only=args.field_only,
+    )
     if args.expected_file:
         result["grade"] = grade_episode(api, prompt, result, args.expected_file.read_text())
     print(json.dumps(result) if args.json else result["answer"])

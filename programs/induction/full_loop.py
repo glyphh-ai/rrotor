@@ -1,0 +1,278 @@
+"""Field and model share a native loop. Only a complete control message requests an operation."""
+
+import json
+import re
+from pathlib import Path
+
+from rrotor import LocalModelError, ProgramError, Result
+
+STARTUP = Path(__file__).with_name("STARTUP.md").read_text().strip()
+MAX_BYTES = 65536
+MAX_OBSERVATION = 8192
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def size(text):
+    return len(text.encode())
+
+
+def system_message(entries, cells, decision, turn):
+    live = {
+        "turn": turn,
+        "field": decision["cell"],
+        "drive": decision["drive"],
+        "energy": decision["final_energy"],
+        "available": cells,
+        "waiting_for_signals": {
+            key: row["requires"] for key, row in entries.items() if key.endswith(".fire") and key not in cells
+        },
+    }
+    return STARTUP + "\n\nCurrent runtime state\n" + encode(live)
+
+
+def unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate JSON key.")
+    return obj
+
+
+def parse(reply):
+    text = reply.strip()
+    if not text:
+        raise ValueError("Empty reply.")
+    if not text.startswith("{"):
+        if '"rrotor"' in text:
+            raise ValueError("Put one control object alone in the reply.")
+        return None
+    try:
+        obj = json.loads(text, object_pairs_hook=unique)
+    except (ValueError, RecursionError):
+        if '"rrotor"' not in text:
+            return None
+        raise ValueError("Malformed control object. Send one valid JSON object with unique keys.") from None
+    if "rrotor" not in obj:
+        return None
+    name = obj["rrotor"]
+    if not isinstance(name, str) or not name:
+        raise ValueError("An operation needs a name.")
+    fields = {
+        "finish": {"answer"},
+        "query": {"sql"},
+        "read": {"key"},
+        "remember": {"key", "text"},
+        "propose": {"manifest", "source"},
+        "field": {"prompt"},
+    }.get(name, {"prompt"} if name.endswith(".fire") else set())
+    if obj.keys() - {"rrotor", "state"} - fields:
+        raise ValueError("Unexpected argument for this operation.")
+    for key, value in obj.items():
+        if key != "manifest" and not isinstance(value, str):
+            raise ValueError(f"{key} must be text.")
+    if size(obj.get("state", "")) > MAX_OBSERVATION:
+        raise ValueError("State exceeds 8192 bytes.")
+    return obj
+
+
+def required(obj, key):
+    if not obj.get(key, "").strip():
+        raise ValueError(f"Missing {key}.")
+    return obj[key]
+
+
+def notebook(ctx, name, obj):
+    # Use Rrotor's authenticated root identity, never a model-supplied namespace.
+    actor = ctx.initiator or {}
+    if not actor.get("type") or not actor.get("id"):
+        raise ValueError("Notebook unavailable without a caller identity.")
+    owner = encode([actor["type"], actor["id"]])
+    db = ctx.db
+    with db:
+        db.execute("CREATE TABLE IF NOT EXISTS notes(owner TEXT, key TEXT, body TEXT, PRIMARY KEY(owner,key))")
+        if name == "notes":
+            return {"keys": [r[0] for r in db.execute("SELECT key FROM notes WHERE owner=? ORDER BY key", (owner,))]}
+        key = required(obj, "key")
+        if size(key) > 128:
+            raise ValueError("Key exceeds 128 bytes.")
+        if name == "read":
+            row = db.execute("SELECT body FROM notes WHERE owner=? AND key=?", (owner, key)).fetchone()
+            return {"key": key, "text": row[0] if row else None}
+        body = required(obj, "text")
+        if size(body) > MAX_OBSERVATION - 512:
+            raise ValueError("Note exceeds 7680 bytes.")
+        db.execute("INSERT OR REPLACE INTO notes VALUES (?,?,?)", (owner, key, body))
+        return {"saved": key}
+
+
+def propose(ctx, obj):
+    manifest = obj.get("manifest")
+    if not isinstance(manifest, dict) or manifest.get("kind", "program") != "program":
+        raise ValueError("Expected a Python program manifest.")
+    name = manifest.get("name")
+    if not isinstance(name, str) or not re.fullmatch(r"draft_[a-z0-9_]{1,57}", name):
+        raise ValueError("A draft program needs a draft_ name.")
+    files = {"glyphh.json": encode(manifest), "program.py": required(obj, "source")}
+    return ctx.propose(name, files, note="Model-authored induction proposal")
+
+
+def tool(ctx, obj, prompt, state, draft, memory):
+    name = obj["rrotor"]
+    if name == "continue":
+        return {"continued": True}
+    if name == "memory":
+        return {"visits": memory["visits"], "signals": memory["signals"]}
+    if name in {"read", "remember", "notes"}:
+        return notebook(ctx, name, obj)
+    if name == "propose":
+        return propose(ctx, obj)
+    if name == "query":
+        sql = required(obj, "sql")
+        values = {"prompt": prompt, "draft": draft or "", "state": state}
+        params = {key: value for key, value in values.items() if "$" + key in sql}
+        rows = ctx.duck.query(sql, params or None)
+        return {"rows": list(rows), "truncated": rows.truncated}
+    raise ValueError("Unknown or unavailable operation.")
+
+
+def dialogue(system, prompt, history):
+    room = MAX_BYTES - size(system) - size(prompt)
+    if room < 0:
+        raise LocalModelError("The task and startup message exceed the local context limit.", "E_MODEL_INPUT")
+    kept = []
+    for reply, observation in reversed(history[-32:]):
+        room -= size(reply) + size(observation)
+        if room < 0:
+            if not kept:
+                raise LocalModelError("The latest exchange and task exceed the local context limit.", "E_MODEL_INPUT")
+            break
+        kept.append((reply, observation))
+    return kept[::-1]
+
+
+def observation(event, state):
+    raw = encode(event)
+    if size(raw) > MAX_OBSERVATION:
+        event = {"truncated": True, "preview": raw.encode()[: MAX_OBSERVATION - 128].decode(errors="ignore")}
+    return encode({"observation": event, "state": state})
+
+
+def latest(memory):
+    for key in reversed(memory["path"]):
+        signal = memory["signals"][key]
+        if "text" in signal:
+            return signal["text"]
+    return None
+
+
+def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback):
+    """One controller turn or one field-dispatched operation. Recurrence stays in Rrotor."""
+    turns = resume.get("history", [])
+    state = resume.get("state", "")
+    trace = resume.get("trace", [])
+    dynamics = resume.get("dynamics", {"fatigue": {}, "bias": 0})
+    choice = decision["cell"]
+    automatic = resume.get("automatic", False)
+    # When the field activates language or reflection after a draft, run the
+    # model here so it retains its startup protocol and current observations.
+    controller = not automatic or choice in {"language.fire", "reflection.fire"}
+    step = {
+        "turn": len(trace) + 1,
+        "field": choice,
+        "energy": decision["final_energy"],
+        "controller": controller,
+        "operation": "invalid",
+    }
+    reply = None
+    use_field = False
+    draft = latest(memory)
+    event = None
+    updated_memory = memory
+
+    def finish(answer, path):
+        return Result.done({"answer": answer, "path": path, "trace": [*trace, step]})
+
+    if controller:
+        system = system_message(entries, cells, decision, step["turn"])
+        turns = dialogue(system, prompt, turns)
+        reply = ctx.local_model(prompt, system=system, turns=turns, max_tokens=4096)
+    try:
+        obj = parse(reply) if controller else {"rrotor": "field"}
+        if obj is None:
+            # A controller draft supplies the same text signal as the language cell.
+            name = choice if automatic else "language.fire"
+            step.update(operation="draft", signal=name)
+            event = {"text": reply}
+            updated_memory = ctx.call(
+                "working_memory",
+                "apply",
+                {"memory": memory, "cell": name, "event": {"signal": event}},
+                version=entries["working_memory.apply"]["version"],
+            )
+            result = {"draft": True}
+            use_field = True
+        else:
+            name = obj["rrotor"]
+            state = obj.get("state", state)
+            step["operation"] = name
+            if name == "finish":
+                answer = required(obj, "answer") if "answer" in obj else draft
+                if not answer:
+                    raise ValueError("There is no draft. Supply answer text.")
+                return finish(answer, memory["path"])
+            if name == "field" or name in cells:
+                name = choice if name == "field" else name
+                step["operation"] = name
+                data = {"prompt": obj.get("prompt", prompt), "memory": memory}
+                output = invoke(ctx, name, entries, cells, cells, data)
+                if "answer" in output:
+                    return finish(output["answer"], [*memory["path"], name])
+                event = output["result"]
+                updated_memory = output["memory"]
+                result = {"cell": name, "result": event}
+            else:
+                result = tool(ctx, obj, prompt, state, draft, memory)
+    except (ValueError, ProgramError) as exc:
+        step["error"] = getattr(exc, "code", "invalid_request")
+        result = {"error": step["error"], "reason": str(exc)}
+    if event is not None:
+        dynamics, movement = feedback(memory, name, event, dynamics, decision["activation"])
+        step["movement"] = movement
+    else:
+        # Non-cell actions also advance time. Keep memory and let fatigue decay.
+        dynamics = {
+            "activation": decision["activation"],
+            "bias": int(dynamics["bias"] / 2),
+            "fatigue": {k: v // 2 for k, v in dynamics["fatigue"].items() if v >= 2},
+        }
+    if reply is None:
+        # A field action follows a plain draft. Attach the result to that draft.
+        reply = turns[-1][0]
+        turns = turns[:-1]
+    if not reply.strip():
+        reply = "[empty model output]"
+    observed = observation(result, state)
+    if turns and turns[-1][0] == reply:
+        step["repeated"] = True
+        observed = observation({"repeated_action": True, "outcome": result}, state)
+    history = [*turns[-31:], (reply, observed)]
+    continuation = {
+        "memory": updated_memory,
+        "dynamics": dynamics,
+        "state": state,
+        "history": history,
+        "automatic": use_field,
+        "trace": [*trace, step],
+    }
+    following = ctx.recur({"prompt": prompt, "driver": "full", "continuation": continuation})
+    return Result.done(
+        {
+            "operation": step["operation"],
+            "step": step,
+            "decision": decision,
+            "path": updated_memory["path"],
+            "next": following,
+        }
+    )

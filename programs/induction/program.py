@@ -1,4 +1,4 @@
-"""One field activation or one model-directed decision per native iteration."""
+"""Induction entry program with a full controller and two earlier comparison modes."""
 
 import importlib.util
 import json
@@ -83,12 +83,12 @@ def invoke(ctx, name, entries, available, cells, data):
 
 
 @cache
-def load_field():
+def load_component(filename):
     # Use the frozen solver bundled beside this program, also used by cog_field.
-    path = Path(__file__).with_name("field.py")
-    if not path.exists():
+    path = Path(__file__).with_name(filename)
+    if not path.exists() and filename == "field.py":
         path = Path(__file__).resolve().parents[2] / "src/rrotor_research/field.py"
-    spec = importlib.util.spec_from_file_location("induction_field", path)
+    spec = importlib.util.spec_from_file_location("induction_" + path.stem, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -142,7 +142,7 @@ def settle(base, rows, dynamics):
     mean = sum(drive.values()) // len(drive)
     cue = tuple(drive[name] - mean for name in names)
     start = tuple(dynamics["activation"].get(n, 1 if x >= 0 else -1) for n, x in zip(names, cue, strict=True))
-    field = load_field()
+    field = load_component("field.py")
     result = field.settle(field.Weights(rows), names, cue, start=start, sweeps=12)
     if not result.fixed:
         raise ValueError("The induction field did not settle.")
@@ -160,7 +160,8 @@ def settle(base, rows, dynamics):
     }
 
 
-def energy_tick(ctx, prompt, entries, memory, cells, dynamics):
+def field_tick(ctx, prompt, entries, memory, cells, resume, driver):
+    dynamics = resume.get("dynamics", {"fatigue": {}, "activation": {}, "bias": 0})
     required = {"cog_field.choose", "working_memory.apply", "expression.fire", "language.fire"}
     if not cells or not required <= entries.keys():
         return Result.failed("catalog", "Energy mode needs the field, working memory, language and expression.")
@@ -175,6 +176,10 @@ def energy_tick(ctx, prompt, entries, memory, cells, dynamics):
         return Result.failed("field", "The field returned a different set of candidates.")
     rows = memory["signals"].get("recall.fire", {}).get("rows", {})
     decision = settle(base, rows, dynamics)
+    if driver == "full":
+        return load_component("full_loop.py").run(
+            ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback
+        )
     name = decision["cell"]
     event = invoke(ctx, name, entries, cells, cells, data)
     step = {k: decision[k] for k in ("cell", "base_cell", "bias", "initial_energy", "final_energy")}
@@ -193,8 +198,8 @@ def energy_tick(ctx, prompt, entries, memory, cells, dynamics):
 def tick(ctx, inputs):
     prompt = inputs["prompt"]
     explicit = inputs.get("explicit_finish", False)
-    driver = inputs.get("driver", "model" if explicit else "field")
-    if explicit and driver == "field":
+    driver = inputs.get("driver", "model" if explicit else "full")
+    if explicit and driver != "model":
         return Result.failed("driver", "Explicit finish is available only with the model driver.")
     if ctx.loop is None:
         if "continuation" in inputs:
@@ -215,9 +220,8 @@ def tick(ctx, inputs):
     }
     if "working_memory.apply" not in entries:
         cells = {}
-    if driver == "field":
-        initial = {"fatigue": {}, "activation": {}, "bias": 0}
-        return energy_tick(ctx, prompt, entries, memory, cells, resume.get("dynamics", initial))
+    if driver in {"field", "full"}:
+        return field_tick(ctx, prompt, entries, memory, cells, resume, driver)
 
     draft = resume.get("draft")
     previous = resume.get("previous")

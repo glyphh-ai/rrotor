@@ -101,7 +101,7 @@ async def test_draft_change_controls_native_reactivation(env, tmp_path, revision
     async with TestServer(app) as server:
         assert server.port
         runner.local_model = LocalModel("test", port=server.port)
-        first = await runner.call(program="induction", function="tick", inputs={"prompt": prompt})
+        first = await runner.call(program="induction", function="tick", inputs={"prompt": prompt, "driver": "field"})
         assert first.status == "done", first.result
         runs = await test_loops.settled(env, first.id, len(expected))
     result = runs[-1].result

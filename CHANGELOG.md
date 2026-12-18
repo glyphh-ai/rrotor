@@ -10,6 +10,10 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+- Give the [full induction loop](docs/research/induction.md#full-loop) a
+  startup prompt, live field feedback, read-only computation, persistent
+  notes and reviewed program proposals.
+
 - Add [induction](docs/research/induction.md), an experimental entry program
   for field-driven and model-directed recurrence over the existing cognition
   cells. Record the baseline choice and actual activation on each field tick.
