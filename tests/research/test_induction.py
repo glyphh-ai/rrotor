@@ -282,3 +282,36 @@ def test_interrupted_client_reports_durable_checkpoint_without_promoting_speech(
     text = capsys.readouterr()
     assert "resume original" in text.err
     assert json.loads(text.out)["turn"] == 24
+
+
+def test_report_scores_logged_predictions_against_fixed_baseline_for_same_turns():
+    report = CLIENT["prediction_report"]
+    record: dict[str, object] = dict(id="test", driver="predictive", status="active", reason=None, turn=0, trace=[])
+    assert report(record)["mean_squared_error"] is None
+    trace = [
+        {
+            "turn": 3,
+            "field": "a",
+            "without_feedback": "a",
+            "prediction": {"samples": 0, "expected": 50, "observed": 100, "expectation": "matched"},
+        },
+        {
+            "turn": 4,
+            "field": "b",
+            "without_feedback": "a",
+            "prediction": {"samples": 1, "expected": 75, "observed": 100, "expectation": "missed"},
+        },
+        {
+            "turn": 5,
+            "field": "a",
+            "without_feedback": "a",
+            "prediction": {"samples": 2, "expected": 80, "observed": 50},
+        },
+    ]
+    result = report({**record, "turn": 5, "trace": trace})
+    assert result["turns_completed"] == 5 and result["turns_retained"] == 3
+    assert result["forecasts_with_history"] == 2
+    assert result["mean_squared_error"] == (25**2 + 30**2) / 2
+    assert result["constant_50_mean_squared_error"] == (50**2 + 0**2) / 2
+    assert result["selection_changes"] == [4]
+    assert result["result_predictions"] == {"matched": 1, "missed": 1, "unobserved": 0}

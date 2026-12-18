@@ -162,6 +162,39 @@ def objective_status(api, key=None, after=0):
     return data
 
 
+def prediction_report(record):
+    """Score the recorded forecasts in time order, using only the retained trace."""
+    if record.get("driver") != "predictive":
+        raise ValueError("Prediction measurements require a predictive objective.")
+    trace = record["trace"]
+    errors = []
+    neutral = []
+    switched = []
+    checks = {"matched": 0, "missed": 0, "unobserved": 0}
+    for step in trace:
+        p = step["prediction"]
+        # Exclude a cold route equally from both sides. Its first forecast is 50.
+        if p["samples"]:
+            errors.append((p["expected"] - p["observed"]) ** 2)
+            neutral.append((50 - p["observed"]) ** 2)
+        if step["field"] != step["without_feedback"]:
+            switched.append(step["turn"])
+        if "expectation" in p:
+            checks[p["expectation"]] += 1
+    return {
+        "id": record["id"],
+        "status": record["status"],
+        "reason": record["reason"],
+        "turns_completed": record["turn"],
+        "turns_retained": len(trace),
+        "selection_changes": switched,
+        "forecasts_with_history": len(errors),
+        "mean_squared_error": sum(errors) / len(errors) if errors else None,
+        "constant_50_mean_squared_error": sum(neutral) / len(neutral) if neutral else None,
+        "result_predictions": checks,
+    }
+
+
 def watch_objective(api, first, *, after=0, detach=False, emit=None):
     if first["status"] != "done":
         raise RuntimeError("Objective was not started", first.get("data"))
@@ -334,6 +367,7 @@ def main():
     status = commands.add_parser("status", help="Read my induction objectives and published messages.")
     status.add_argument("objective", nargs="?")
     status.add_argument("--after", type=int, default=0)
+    status.add_argument("--metrics", action="store_true", help="Score the retained predictions for one objective.")
     resume = commands.add_parser("resume", help="Continue an interrupted or paused objective.")
     resume.add_argument("objective")
     resume.add_argument("--feedback")
@@ -356,7 +390,14 @@ def main():
     args = parser.parse_args()
     api = client(args.port, args.token_file)
     if args.action == "status":
-        print(json.dumps(objective_status(api, args.objective, args.after), indent=2))
+        if args.metrics and (not args.objective or args.after):
+            parser.error("--metrics requires an objective ID and uses the entire retained trace")
+        record = objective_status(api, args.objective, args.after)
+        if args.metrics:
+            if record["driver"] != "predictive":
+                parser.error("--metrics requires a predictive objective")
+            record = prediction_report(record)
+        print(json.dumps(record, indent=2))
         return
     if args.action == "cancel":
         old = objective_status(api, args.objective)

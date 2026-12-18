@@ -298,10 +298,19 @@ python3 scripts/cognition.py ask --entry induction --detach < request.txt
 python3 scripts/cognition.py status
 id=OBJECTIVE_ID
 python3 scripts/cognition.py status "$id" --after 0
+python3 scripts/cognition.py status "$id" --metrics
 python3 scripts/cognition.py cancel "$id"
 python3 scripts/cognition.py resume "$id" --json
 python3 scripts/cognition.py resume "$id" --feedback "New information" --detach
 ```
+
+For a predictive objective, `--metrics` reports the turns where the correction
+changed the winner, and counts exact result predictions by outcome. It compares
+the mean squared error of forecasts made before each activation against a
+constant forecast of 50 on the same turns. Lower is better. Both scores omit
+turns with no previous samples for that route. Those start with the same
+forecast. Scores are null until a route has history. Metrics cover only the
+last 64 retained steps. The report gives both the retained and completed counts.
 
 Status lists the 100 most recent objectives. For one objective it returns up
 to 50 messages after the specified turn. Use the last message's turn as the
@@ -422,3 +431,30 @@ The model endpoint responded afterward. The client recovered the interrupted
 status and turn 24 checkpoint without making another model call. There was
 no answer to score. The run demonstrates persistence and a change in field
 selection. It gives no evidence of improved accuracy or learning.
+
+### Prediction trial on the lamp puzzle
+
+Version 10 ran the unchanged puzzle for 22 turns before the 480-second
+recurrence budget paused the objective. The trace records 13 private drafts,
+one invalid response, four abstraction calls and four recall calls. There
+were no explicit result predictions, queries or publications. No answer
+could be scored.
+
+On turn 6 the field selected language where the same settlement without
+the prediction corrections selected abstraction. On turn 16 it selected
+reflection where the comparison selected language. The two differences
+measure the effect of the current correction on those individual turns.
+
+The following mean squared errors compare output change forecasts, using
+only turns with prior samples. Lower values indicate better predictions.
+
+| Activation | Scored turns | Learned forecast | Constant 50 |
+|---|---:|---:|---:|
+| Language and reflection | 10 | 1776.9 | 1236.3 |
+| Abstraction and recall | 4 | 440.5 | 2500.0 |
+| All | 14 | 1395.1 | 1597.4 |
+
+The overall reduction came from predicting repeated outputs of the two
+deterministic cells. Forecasts on model turns got worse relative to the
+constant baseline. This single run shows that feedback changed selection.
+It does not establish an improvement in problem solving.

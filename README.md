@@ -65,6 +65,12 @@ and feeds the difference into the next field settlement. It retains per-caller
 statistics across requests. The trace also shows which cell the same field
 would have chosen on that turn without this correction.
 
+In the [v10 lamp trial](docs/research/induction.md#prediction-trial-on-the-lamp-puzzle),
+feedback changed two selections in 22 turns. Forecasts improved overall
+because abstraction and recall repeated. They were worse on model turns.
+The run paused at its time budget without publishing an answer.
+Use `python3 scripts/cognition.py status ID --metrics` to inspect a run.
+
 On a configured instance, run
 `python3 scripts/cognition.py ask --entry induction --json "Your request"`.
 Use `--detach` for background work. The [client](docs/research/induction.md#run)
