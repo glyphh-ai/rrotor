@@ -30,6 +30,8 @@ def system_message(entries, cells, decision, turn):
             key: row["requires"] for key, row in entries.items() if key.endswith(".fire") and key not in cells
         },
     }
+    if decision["cell"] == "expression.fire":
+        live["decision"] = 'Send {"rrotor":"finish"} to publish the draft, a new final answer, or another operation.'
     return STARTUP + "\n\nCurrent runtime state\n" + encode(live)
 
 
@@ -44,10 +46,17 @@ def parse(reply):
     text = reply.strip()
     if not text:
         raise ValueError("Empty reply.")
-    if not text.startswith("{"):
-        if '"rrotor"' in text:
+    first, _, answer = text.partition("\n")
+    if first.rstrip() == "FINAL" and answer.strip():
+        return {"rrotor": "finish", "answer": answer}
+    preamble = not text.startswith("{")
+    if preamble:
+        if '"rrotor"' not in text:
+            return None
+        prefix, separator, tail = text.replace("\r\n", "\n").rpartition("\n\n")
+        if not separator or any(token in prefix for token in ('"rrotor"', "{", "}", "```")) or not tail.startswith("{"):
             raise ValueError("Put one control object alone in the reply.")
-        return None
+        text = tail
     try:
         obj = json.loads(text, object_pairs_hook=unique)
     except (ValueError, RecursionError):
@@ -59,6 +68,10 @@ def parse(reply):
     name = obj["rrotor"]
     if not isinstance(name, str) or not name:
         raise ValueError("An operation needs a name.")
+    # Some local chat models add a separate introductory paragraph. Never
+    # infer a persistent write, a proposal, or a child call from mixed text.
+    if preamble and name not in {"query", "continue", "memory", "read", "notes", "finish"}:
+        raise ValueError("This control object must be the entire reply.")
     fields = {
         "finish": {"answer"},
         "query": {"sql"},
@@ -69,6 +82,10 @@ def parse(reply):
     }.get(name, {"prompt"} if name.endswith(".fire") else set())
     if obj.keys() - {"rrotor", "state"} - fields:
         raise ValueError("Unexpected argument for this operation.")
+    # Keep the client's text result contract while preserving a structured
+    # answer as data. Never dispatch anything found inside an answer.
+    if name == "finish" and "answer" in obj and not isinstance(obj["answer"], str):
+        obj["answer"] = json.dumps(obj["answer"], ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     for key, value in obj.items():
         if key != "manifest" and not isinstance(value, str):
             raise ValueError(f"{key} must be text.")
@@ -177,7 +194,8 @@ def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback)
     automatic = resume.get("automatic", False)
     # When the field activates language or reflection after a draft, run the
     # model here so it retains its startup protocol and current observations.
-    controller = not automatic or choice in {"language.fire", "reflection.fire"}
+    # Expression needs an intentional publish action. A high drive alone cannot approve a draft.
+    controller = not automatic or choice in {"language.fire", "reflection.fire", "expression.fire"}
     step = {
         "turn": len(trace) + 1,
         "field": choice,
@@ -202,7 +220,7 @@ def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback)
         obj = parse(reply) if controller else {"rrotor": "field"}
         if obj is None:
             # A controller draft supplies the same text signal as the language cell.
-            name = choice if automatic else "language.fire"
+            name = "reflection.fire" if automatic and choice == "reflection.fire" else "language.fire"
             step.update(operation="draft", signal=name)
             event = {"text": reply}
             updated_memory = ctx.call(
@@ -211,7 +229,7 @@ def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback)
                 {"memory": memory, "cell": name, "event": {"signal": event}},
                 version=entries["working_memory.apply"]["version"],
             )
-            result = {"draft": True}
+            result = {"draft": True, "published": False}
             use_field = True
         else:
             name = obj["rrotor"]
@@ -235,6 +253,7 @@ def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback)
             else:
                 result = tool(ctx, obj, prompt, state, draft, memory)
     except (ValueError, ProgramError) as exc:
+        event = None
         step["error"] = getattr(exc, "code", "invalid_request")
         result = {"error": step["error"], "reason": str(exc)}
     if event is not None:

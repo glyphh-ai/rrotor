@@ -57,6 +57,10 @@ program proposals. On a configured instance, run
 `python3 scripts/cognition.py ask --entry induction --json "Your request"`.
 The `--field-only` and `--model-directed` options reproduce the earlier controls.
 
+In the [full-loop trials](docs/research/induction.md#full-loop-observations),
+Llama requested four SQL queries in one run. One succeeded. The final version
+accepted a structured answer on the first turn. All four readings were wrong.
+
 In the field-only run on the [lamp puzzle](docs/research/induction.md#field-run-on-the-lamp-puzzle),
 the field ran abstraction, language, reflection and expression. After the
 draft changed by 13%, the field chose expression over recall. Rrotor called

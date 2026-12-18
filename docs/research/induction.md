@@ -21,8 +21,20 @@ cell, take the field choice, run a query, use a notebook, submit a program,
 carry forward state or finish. A cell call still passes the daemon's grants.
 An explicit language or reflection cell call uses its original narrow prompt.
 A controller draft fills the language or reflection signal directly. The
-field selects the next activation. When it picks language or reflection after
-a draft, the controller sees the startup prompt and prior observations again.
+field selects the next activation. When it picks language, reflection or
+expression after a draft, the controller sees the startup prompt and prior
+observations again. Expression asks for a decision and permits another action.
+The controller publishes with a finish command, a standalone first line
+`FINAL` followed by the answer, or an explicit operation that invokes expression.
+A field activation alone cannot publish a draft in the current full loop.
+
+The controller accepts one complete JSON control object. For local models
+that prepend an introductory paragraph, a single separate final JSON
+paragraph can request a query, a read, a list of keys, working memory,
+continuation or finish. Saving notes, submitting code and invoking cells
+require the entire reply to be a control object. Invalid requests return an
+error observation. The trace flags consecutive identical replies. Structured
+finish values are serialized to JSON text. Nested data cannot invoke operations.
 
 Use the returned `trace` to distinguish model requests from field actions.
 `controller` identifies turns with a controller call. A `draft` operation
@@ -220,10 +232,43 @@ the [earlier field-only pilot](cognition.md#first-local-run). The revised
 field changed which cell ran at the last tick. This one run gives no
 evidence of a gain in puzzle accuracy or new persistent learning.
 
-## First full-loop run
+## Full-loop observations
 
 On the unmodified lamp puzzle v4 ran five iterations. Llama supplied three
 plain drafts. The field dispatched abstraction and then published a draft
 through expression. The draft asked for another observation and contained
 none of the four requested readings. No query, note or program proposal was
 requested. This exposed a premature completion in the entry program.
+
+In v5, expression returned control to the model. Llama tried to use DuckDB
+but put an introduction before its operation. We cancelled in iteration 13
+after the adapter repeatedly rejected such replies.
+
+With the final-paragraph parser in v6, the same model chose four SQL queries.
+One ran successfully. It listed the four input strings in a VALUES clause.
+The other three failed, including a query against a nonexistent table.
+The model finished on tick seven with a single unlabeled `110`. That is
+incomplete and cannot be attributed to a particular blank. The startup
+prompt in v7 explains that DuckDB starts without user tables and shows
+how to bind the original request. The client never supplied solution data.
+
+In v7 the first finish request supplied an object with four labeled values.
+The parser expected a string and rejected it. We cancelled that trial during
+iteration ten. With v8, the same startup prompt and puzzle produced the same
+object, which was accepted and serialized in one controller turn. All four
+values were wrong. We compared them offline after the run.
+
+| Deployed version | Iterations started | Controller behavior | Outcome |
+|---|---:|---|---|
+| 4 | 5 | Three drafts and field dispatch | Published too early |
+| 5 | 13 | Requested queries with introductory prose | Cancelled after repeated adapter errors |
+| 6 | 7 | Four queries, one successful | One unlabeled value |
+| 7 | 10 | Structured finish rejected | Cancelled after further drafts |
+| 8 | 1 | Structured finish accepted | 0/4 correct |
+
+A model can finish immediately. We observed independent tool selection in
+v6, but no consistent strategy or gain in accuracy across these runs.
+No run used a CLI. The [full-loop tests](../../tests/research/test_induction_full.py)
+separately use scripted model replies to check error recovery, a query at
+expression time, program submission and note retention across requests.
+Those scripted steps do not count as behavior learned by Llama.

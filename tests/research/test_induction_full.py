@@ -38,13 +38,30 @@ def test_control_boundary_and_context_limits():
             mod.parse(text)
     assert mod.parse('{"color":"green"}') is None
     assert mod.parse("text") is None
+    assert mod.parse("FINAL\nline 1\nline 2") == {"rrotor": "finish", "answer": "line 1\nline 2"}
     assert mod.parse('{"rrotor":"notes"}') == {"rrotor": "notes"}
+    assert mod.parse('Checking.\n\n{"rrotor":"query","sql":"select 1"}') == {"rrotor": "query", "sql": "select 1"}
+    for op in ("remember", "propose", "field", "language.fire"):
+        with pytest.raises(ValueError, match="entire reply"):
+            mod.parse("Example.\n\n" + json.dumps({"rrotor": op}))
+    with pytest.raises(ValueError, match="control"):
+        mod.parse('{"rrotor":"notes"}\n\n{"rrotor":"read","key":"sample"}')
     turns = [(str(i), "a") for i in range(40)]
     assert mod.dialogue("system", "task", turns) == turns[-32:]
     assert mod.dialogue("system", "x" * (65536 - 9), turns) == [turns[-1]]
     with pytest.raises(LocalModelError):
         mod.dialogue("system", "x" * 65530, turns)
     assert json.loads(mod.observation({"body": "λ" * 5000}, "state"))["observation"]["truncated"]
+
+
+@pytest.mark.parametrize(
+    "answer", [{"a": 1, "b": 2}, ["one", "two"], 42, False, {"rrotor": "remember", "key": "nested"}]
+)
+def test_structured_finish_is_inert_json(answer):
+    text = "Ready.\n\n" + json.dumps({"rrotor": "finish", "answer": answer})
+    parsed = full().parse(text)
+    assert parsed["rrotor"] == "finish"
+    assert json.loads(parsed["answer"]) == answer
 
 
 def test_proposal_never_executes_or_replaces_induction(tmp_path):
@@ -140,7 +157,7 @@ async def test_native_queries_recovery_notes_and_finish(env, tmp_path):
     install_full(env, tmp_path)
     steps = [
         '{"rrotor":"query","sql":"create table not_allowed as select 1"}',
-        '{"rrotor":"query","sql":"select length($prompt) as n","state":"test"}',
+        'Checking with SQL.\n\n{"rrotor":"query","sql":"select length($prompt) as n","state":"test"}',
         '{"rrotor":"remember","key":"sample","text":"value"}',
         '{"rrotor":"finish","answer":"done"}',
     ]
@@ -156,14 +173,18 @@ async def test_native_queries_recovery_notes_and_finish(env, tmp_path):
     assert json.loads(seen[1][-1]["content"]) == {"observation": {"key": "sample", "text": "value"}, "state": ""}
 
 
-async def test_field_receives_plain_drafts_without_forcing_text_review(env, tmp_path):
+async def test_expression_waits_for_model_and_allows_further_work(env, tmp_path):
     install_full(env, tmp_path)
-    result, seen = await exercise(env, ["first", "first"], 3)
-    assert result["answer"] == "first"
-    assert [t["operation"] for t in result["trace"]] == ["draft", "draft", "expression.fire"]
-    assert not result["trace"][-1]["controller"]
+    result, seen = await exercise(
+        env, ["first", "first", '{"rrotor":"query","sql":"select 21 * 2 as n"}', "FINAL\n42"], 4
+    )
+    assert result["answer"] == "42"
+    assert [t["operation"] for t in result["trace"]] == ["draft", "draft", "query", "finish"]
+    assert result["trace"][2]["field"] == "expression.fire"
+    assert result["trace"][2]["controller"]
     assert seen[1][-2] == {"role": "assistant", "content": "first"}
-    assert json.loads(seen[1][-1]["content"])["observation"] == {"draft": True}
+    assert json.loads(seen[1][-1]["content"])["observation"] == {"draft": True, "published": False}
+    assert json.loads(seen[-1][-1]["content"])["observation"]["rows"] == [{"n": 42}]
 
 
 async def test_explicit_granted_call_and_recovery_from_invalid_action(env, tmp_path):
