@@ -49,7 +49,12 @@ of new compositions remain open work. See the [hypotheses](docs/research/README.
 ## CHN experiment runtime
 
 The [induction experiment](docs/research/induction.md) varies the entry
-program while holding the runtime, SDK and supporting programs fixed.
+program. Through v10 the runtime and supporting programs stayed fixed during
+the induction trials. In v11 an operator can [delegate cell replacement](docs/concepts/reviews.md#delegated-cell-replacement).
+The controller and participating cells can replace a cell's Python source
+without a manual approval step. A failed call or malformed event restores
+the previous version for subsequent calls. This detects execution failures.
+It cannot tell whether a valid answer is better.
 The [full loop](docs/research/induction.md#full-loop) gives the local model a
 [startup prompt](programs/induction/STARTUP.md), the current field state,
 working memory, read-only DuckDB queries, a persistent notebook and reviewed
@@ -226,7 +231,8 @@ The architecture has five elements:
   many cells. A cell can run without a model. *Built as `ctx.agent`, `ctx.cli` and `ctx.local_model`. The opt-in
   [research switch](docs/research/phase1-isolation.md) blocks model access across a run and its descendants.*
 - **A recursive learning and verification mechanism**: what reasoning produces is kept only after independent
-  verification. *Partly built: a program can propose a program, and a person approves it.*
+  verification. *Partly built. Delegated replacements can run autonomously. Independent
+  evaluation of their problem-solving ability remains open.*
 
 Each cell may:
 
@@ -608,8 +614,9 @@ curl -X PUT http://127.0.0.1:7777/v1/rules/default -H "Authorization: Bearer $TO
 
 ## Governance
 
-A network that grows is a network people will try to get into. What a contributor can do is a proposal; only the
-admin turns one into something that runs ([reviews](docs/concepts/reviews.md)).
+A network that grows is a network people will try to get into. The operator controls
+[review](docs/concepts/reviews.md). [Delegated cell replacement](docs/concepts/reviews.md#delegated-cell-replacement)
+is a separate, opt-in path for source edits with automatic rollback. The following rules cover ordinary deployments.
 
 - **Proposals, not power.** A contributor's deploy, publish or removal is placed, never active, until the admin
   approves where the rrotor reviews it; a change to another's program, a program with keys, or anything that widens

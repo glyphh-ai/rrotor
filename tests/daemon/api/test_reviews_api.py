@@ -795,3 +795,105 @@ async def test_the_admin_sees_all_the_inference_and_a_member_their_own(team: Tea
     assert "people" not in mine["days"][0] and mine["budgets"]["daily"] == 1000
     everything = await by_mcp(team, team.admin, "inference_usage")
     assert everything["days"][0]["total"] == 17 and set(everything["days"][0]["people"]) == {member_of(team), "dana"}
+
+
+async def test_delegated_cell_replaces_itself_and_peer_with_rollback(team: Team):
+    import hashlib
+    import json
+
+    from rrotord import replacements
+    from rrotord.store import write_json
+
+    s = team.api.services
+    await s.deployer.builtin(PROGRAMS / "review_guard")
+    source = """from rrotor import Result
+def fire(ctx, inputs):
+    if "source" in inputs:
+        return Result.done({"signal":ctx.propose(inputs["name"], {"program.py":inputs["source"]})})
+    return Result.done({"signal":{"value":1}})
+"""
+    digests = {}
+    for name in ("cell", "peer"):
+        data = manifest(name, functions={"fire": {}})
+        version = install(s.programs, data, source)
+        raw = json.dumps(data).encode()
+        (version.src / "glyphh.json").write_bytes(raw)
+        digests[name] = hashlib.sha256(raw).hexdigest()
+
+    async def fire(cell_name: str, **inputs: str) -> dict[str, Any]:
+        status, ran = await team.send(
+            team.admin, "POST", "/v1/runs", json={"program": cell_name, "function": "fire", "inputs": inputs}
+        )
+        assert status == 200, ran
+        return dict(ran)
+
+    run = Run("r1", "cell", 1, "a" * 40, "fire", {}, "claude", "api")
+    ask: dict[str, Any] = {"program": "peer", "files": {"program.py": source}}
+    assert (await s.runner.program_propose(run, ask))["data"]["code"] == "E_REPLACE"
+    write_json(s.config.data / "cognitive-replacements.json", {"cells": digests})
+    assert (await s.runner.program_propose(run, {**ask, "program": "review_guard"}))["data"]["code"] == "E_REPLACE"
+    assert (await s.runner.program_propose(run, {**ask, "files": {**ask["files"], "glyphh.json": "{}"}}))["data"][
+        "code"
+    ] == "E_PROPOSE_UNDECLARED"
+    second = source.replace('"value":1', '"value":2')
+    made = await fire("cell", name="peer", source=second)
+    assert made["data"]["signal"]["state"] == "active", made
+    assert made["data"]["signal"]["request"] is None
+    assert (await fire("peer"))["data"]["signal"]["value"] == 2
+    new = s.programs.get("peer")
+    assert new.version == 2 and replacements.performance(new)["calls"] == 1
+    broken = 'from rrotor import Result\ndef fire(ctx, inputs): return Result.failed("oops","failed")'
+    made = await fire("peer", name="peer", source=broken)
+    assert made["data"]["signal"]["version"] == 3, made
+    assert (await fire("peer"))["status"] == "failed"
+    assert s.programs.get("peer").version == 2
+    assert replacements.performance(s.programs.get("peer", 3))["rolled_back"]
+    assert (await fire("peer"))["data"]["signal"]["value"] == 2
+    assert len(s.programs.versions("peer")) == 3
+    # Screening refusal leaves no version a later activation would make callable.
+    refused = await s.runner.program_propose(
+        run, {"program": "peer", "files": {"program.py": STEERING.replace("def start(", "def fire(")}}
+    )
+    assert refused["data"]["code"] == "E_REPLACE"
+    assert len(s.programs.versions("peer")) == 3
+    invalid = 'from rrotor import Result\ndef fire(ctx, inputs): return Result.done({"signal":1})'
+    assert (await fire("cell", name="peer", source=invalid))["data"]["signal"]["state"] == "active"
+    await fire("peer")
+    assert s.programs.get("peer").version == 2
+    assert not ops.reviews(s).requests
+
+
+async def test_induction_selects_replacement_and_sees_new_active_version(team: Team, tmp_path: Path):
+    import hashlib
+    import json
+    from types import SimpleNamespace
+
+    from rrotord.store import write_json
+    from tests.research.test_induction import ROOT
+    from tests.research.test_induction_full import BLOCKED, exercise, install_full
+
+    s = team.api.services
+    await s.deployer.builtin(PROGRAMS / "review_guard")
+    env = SimpleNamespace(programs=s.programs, runner=s.runner, records=s.runner.records)
+    install_full(env, tmp_path)
+    old = s.programs.get("language")
+    raw = (ROOT / "programs/cognition/language/glyphh.json").read_bytes()
+    (old.src / "glyphh.json").write_bytes(raw)
+    write_json(
+        s.config.data / "cognitive-replacements.json",
+        {
+            "controller": s.programs.get("induction").commit_sha,
+            "cells": {"language": hashlib.sha256(raw).hexdigest()},
+        },
+    )
+    request = {
+        "rrotor": "replace",
+        "cell": "language.fire",
+        "source": 'from rrotor import Result\ndef fire(ctx,inputs): return Result.done({"signal":{"text":"new"}})',
+    }
+    receipt, seen = await exercise(env, [json.dumps(request), BLOCKED], 4, {"prompt": "a'b"})
+    assert receipt["trace"][0]["target"] == "induction_replace.fire"
+    assert receipt["trace"][1]["activation"] == "active"
+    assert s.programs.get("language").version == 2
+    assert '"previous":1' in seen[1][0]["content"]
+    assert not ops.reviews(s).requests

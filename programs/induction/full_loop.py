@@ -48,6 +48,20 @@ def system_message(entries, cells, decision, turn, last_publication=None):
             "(rows for query, text for read, keys for notes). The field compares it with the actual result."
         )
         live.update(corrections=decision["impulses"], superseded=decision["requested"])
+    replaceable = {
+        key: {"version": row["version"], "performance": row.get("performance")}
+        for key, row in entries.items()
+        if row.get("replaceable")
+    }
+    if replaceable and "without_feedback" in decision:
+        live["replaceable"] = replaceable
+        protocol += (
+            '\n{"rrotor":"replace","cell":"NAME.fire","source":"..."} requests replacement of a listed cell. '
+            'Supply complete Python program.py defining fire(ctx, inputs). Read inputs["prompt"] and inputs["memory"]. '
+            'from rrotor import Result. Return Result.done({"signal": {...}}) or Result.done({"answer": "..."}). '
+            "A selected replacement keeps its manifest and activates without manual approval. "
+            "Failures or invalid events restore the prior version. Metrics include calls, failures and seconds."
+        )
     return STARTUP + protocol + "\n\nCurrent runtime state\n" + encode(live)
 
 
@@ -98,6 +112,8 @@ def parse(reply, *, predictive=False):
         "propose": {"manifest", "source"},
         "field": {"prompt"},
     }.get(name, {"prompt"} if name.endswith(".fire") else set())
+    if predictive and name == "replace":
+        fields = {"cell", "source"}
     if predictive and name in {"query", "read", "notes"} and "expect" in obj:
         expected = obj["expect"]
         field = {"query": "rows", "read": "text", "notes": "keys"}[name]
@@ -174,6 +190,9 @@ def tool(ctx, obj, prompt, state, draft, memory):
         return {"visits": memory["visits"], "signals": memory["signals"]}
     if name in {"read", "remember", "notes"}:
         return notebook(ctx, name, obj)
+    if name == "replace":
+        cell = required(obj, "cell")
+        return ctx.propose(cell.removesuffix(".fire"), {"program.py": required(obj, "source")})
     if name == "propose":
         return propose(ctx, obj)
     if name == "query":
@@ -290,6 +309,12 @@ def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback,
         obj = parse(reply, predictive=prediction is not None) if controller else selected or {"rrotor": "field"}
         if prediction and controller and obj is not None and obj["rrotor"] not in {"think", "continue", "field"}:
             # A model response can create a bid but has no direct execution path.
+            if obj["rrotor"] == "replace":
+                entry = entries.get(required(obj, "cell"), {})
+                if not entry.get("replaceable"):
+                    raise ValueError("Select a replaceable cell.")
+                step.update(replacing=obj["cell"], previous=entry["version"])
+                obj["previous"] = entry["version"]
             target = prediction.target(obj["rrotor"], cells)
             pending = obj
             state = obj.get("state", state)
@@ -348,7 +373,14 @@ def run(ctx, prompt, entries, cells, memory, resume, decision, invoke, feedback,
             else:
                 if name not in {"think", "continue", "memory"}:
                     kind = "action"
+                if name == "replace":
+                    cell = required(obj, "cell")
+                    entry = entries.get(cell, {})
+                    if not entry.get("replaceable") or entry["version"] != obj.get("previous"):
+                        raise ValueError("The proposed target changed or is no longer replaceable.")
                 result = tool(ctx, obj, prompt, state, draft, memory)
+                if name == "replace":
+                    step.update(replaced=cell, version=result["version"], activation=result["state"])
                 if name == "memory" and publication is not None:
                     result = {"last_publication": {"turn": publication, "text": last_speech}, **result}
             if spoken is not None:

@@ -1,11 +1,30 @@
 # Induction as the entry program
 
 The experimental variable is [induction.tick](../../programs/induction/program.py).
-The daemon, SDK and [supporting programs](cognition.md#programs-and-the-field)
-stay fixed. A request starts one run. Each iteration refreshes discovery,
+Through v10 the daemon, SDK and [supporting programs](cognition.md#programs-and-the-field)
+stayed fixed during these comparisons. A request starts one run. Each iteration refreshes discovery,
 checks the signal requirements of the available cells and uses the discovered
-versions for that tick. No driver can grade a result, update the credit table
-or deploy a replacement program directly.
+versions for that tick. No driver can grade a result or update the credit table directly.
+
+## Autonomous cell replacement
+
+Version 11 uses [delegated replacement](../concepts/reviews.md#delegated-cell-replacement)
+on the local Llama instance. Induction, language, reflection, abstraction,
+recall and expression can update the last five programs. The field,
+evaluation, reinforcement, working memory, controller and daemon remain
+outside the target set. The controller receives replaceable cell names,
+active versions and available execution metrics at discovery. A model can
+submit `{"rrotor":"replace","cell":"language.fire","source":"..."}`.
+This operation must occupy the whole reply. Its intent competes in the
+field under `induction_replace.fire`. A changed target invalidates the
+intent. Activation affects subsequent discoveries. Ordinary `draft_`
+proposals retain their existing review path.
+
+The [integration tests](../../tests/daemon/api/test_reviews_api.py) exercise
+a scripted controller request, automatic peer and self replacement, rejection
+of a flagged update, rollback on execution failure and rollback on a malformed
+event. No live puzzle result has demonstrated a learned improvement from
+rewriting a cell.
 
 ## Full loop
 
@@ -107,8 +126,8 @@ def fire(ctx, inputs):
 ```
 
 This example is illustrative. To add a cell, deploy it, include its function
-in induction's declared calls and grant that call. The standard experiment
-keeps the original cells fixed. Ordinary programs keep their own interfaces.
+in induction's declared calls and grant that call. The earlier comparison trials
+kept the original cells fixed. Ordinary programs keep their own interfaces.
 A cell can adapt a custom program by calling it with appropriate grants and
 turning its result into a signal.
 

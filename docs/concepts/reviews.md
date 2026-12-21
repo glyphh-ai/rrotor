@@ -102,6 +102,57 @@ code}], calls: [{from, to}], tokens}`. `passed`: the entry ended as `expect.stat
 data meets `expect.outputs`, and no run broke a contract or missed a fixture. A run still waiting at the end is
 cancelled. An audit event `network.test`; each run says `network`.
 
+## Delegated cell replacement
+
+A local operator can delegate source edits for a group of single-function
+Python cells. This is disabled by default. Configure it in the daemon's data
+volume at `/data/cognitive-replacements.json`. Keep this file outside program
+storage. For example, substitute the active induction commit and the SHA-256
+of each installed cell's exact `glyphh.json` bytes in this template.
+
+```json
+{
+  "controller": "<active induction commit_sha>",
+  "cells": {
+    "abstraction": "<manifest digest>",
+    "reflection": "<manifest digest>"
+  }
+}
+```
+
+Every participating cell can edit itself and every other member. The pinned
+induction version can edit the members. Keep this group within one trust
+boundary. Replacement code inherits the **target's** privileges, including
+its existing model access and allowed calls. A member can influence its
+peers through code even where direct calls would be unavailable. Use a
+dedicated local instance. Remove the file to stop new replacements. This
+leaves existing versions in place. A controller upgrade requires updating
+its pinned commit before it can replace cells again.
+
+A writer calls `ctx.propose("abstraction", {"program.py": source})` with
+the entire new module. This separate grant permits only this single file.
+The daemon copies the active manifest byte for byte. Each target must have
+only `program.py` and `glyphh.json`, declare only `fire`, match the pinned
+digest, have no stored keys and be active. Built-ins and trial runs are
+excluded. The daemon checks the current writer and target again after
+screening. Blocked writers, changed targets, unresolved rules, failed
+screening or a high finding cannot activate the edit. A new accepted
+version activates immediately and returns `state: active` and `request: null`.
+There is no human review queue for these edits. A full manifest proposal
+still follows the ordinary review process below.
+
+`GET /v1/programs` includes version-specific `performance` for delegated
+replacements. It records the previous version, writer, call and failure counts,
+elapsed seconds and rollback status. The daemon also records
+`program.replaced` and `program.rolled_back` audit events. A failed real
+`fire` or a success without exactly one signal object or nonempty answer
+string restores the previous version if the failed version is still active
+and the parent is still installed. A signal's optional text must be a string.
+A failed call stays failed. Rollback changes the active version for future
+calls and does not undo effects on storage, retry the call or detect a
+semantically wrong output. A dependency outage can also cause rollback.
+Retain previous versions if you want automatic recovery.
+
 ## Proposals by programs
 
 A program whose manifest says `"propose": true` may propose a version of a program itself, with

@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from rrotor_research import models as model_policy
 from rrotord import ada as adas
-from rrotord import apps, clis, federation, screening, tail
+from rrotord import apps, clis, federation, replacements, screening, tail
 from rrotord import bundle as bundles
 from rrotord import graph as graphs
 from rrotord import licence as licences
@@ -926,13 +926,63 @@ async def network_test(s: Services, data: dict[str, Any], caller: str = "claude"
     return await s.runner.network_test(data, caller)
 
 
+async def replace_cell(s: Services, run: Run, name: str, source: str) -> dict[str, Any]:
+    """A delegated edit inherits the installed manifest verbatim, including call and resource limits."""
+    name = named(name)
+    unblocked(s)
+    old = replacements.authorized(s.programs, run, name)
+    if s.runner.vault is not None and s.runner.vault.names(name):
+        raise Forbidden("Cells with secrets cannot be replaced.", code="E_REPLACE")
+    files = {"glyphh.json": (old.src / "glyphh.json").read_bytes(), "program.py": source.encode()}
+    candidate, fresh = await s.deployer.from_files(files, activate=False)
+    if candidate.commit_sha == old.commit_sha:
+        return {"state": "active", "version": old.version, "request": None, "screening": {}}
+    if not fresh:
+        raise Forbidden("That source already exists in the version history.", code="E_REPLACE")
+    try:
+        screened = await screening.screen(s.runner, candidate, {})
+        unsure = proposal(s, "update", True, candidate, {}, screened, False)
+        unblocked(s)
+        if (
+            unsure
+            or not screened["screened"]
+            or screened["counts"].get("high")
+            or name in reviews(s).revoked
+            or (s.runner.vault is not None and s.runner.vault.names(name))
+            or replacements.authorized(s.programs, run, name) != old
+            or not replacements.eligible(replacements.policy(s.programs), candidate)
+            or candidate.manifest != old.manifest
+            or s.programs.by_sha(name, candidate.commit_sha) != candidate
+            or any(
+                v.version > old.version and v != candidate and not replacements.performance(v).get("rolled_back")
+                for v in s.programs.versions(name)
+            )
+        ):
+            raise Forbidden("Cell changed during replacement or failed screening.", code="E_REPLACE")
+        replacements.activate(s.programs, run.program, old, candidate)
+    finally:
+        if s.programs.active(name) != candidate and s.programs.by_sha(name, candidate.commit_sha) == candidate:
+            s.programs.remove(candidate)
+    noted(s, "program.replaced", program=name, version=candidate.version, previous=old.version, by=run.id)
+    return {
+        "request": None,
+        "state": "active",
+        "previous": old.version,
+        "version": candidate.version,
+        "screening": screened["counts"],
+    }
+
+
 async def propose(s: Services, run: Run, name: str, files: dict[str, str], note: str | None) -> dict[str, Any]:
-    """A program's proposal (ctx.propose; docs/concepts/reviews.md, proposals by programs): its files placed as a
+    """A source-only edit needs explicit cell delegation. Otherwise a program's full proposal has its files placed as a
     version of `name` (`Deployer.from_files`, the tree's rules too), then settled as the program, `program:<its
     name>`, never the admin: refused when blocked, claimed, screened by review_guard and held to the rules over
     proposals as any contributor's change is, and waiting for the admin whatever this rrotor reviews. Answers
     `{request, version, state, screening}` (the screening's counts); `request` None, `state: active`, when the files
     are the version already active. An audit event `program.proposed`."""
+    if set(files) == {"program.py"}:
+        with acting(Who({"type": "program", "sub": f"program:{run.program}"}, None, "program")):
+            return await replace_cell(s, run, name, files["program.py"])
     try:
         said = json.loads(files["glyphh.json"]).get("name")
     except (KeyError, ValueError, AttributeError):

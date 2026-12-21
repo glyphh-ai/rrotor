@@ -31,6 +31,8 @@ def catalog(ctx):
             "version": row["version"],
             "requires": signals.get("required", []),
             "description": row["description"],
+            "replaceable": row.get("replaceable", False),
+            "performance": row.get("performance"),
         }
     return entries
 

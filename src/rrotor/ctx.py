@@ -498,7 +498,8 @@ class Ctx:
         raise CallError(f"{connection}: {program}.{function}: {why}", str(failed.get("code") or "E_CALL"))
 
     def propose(self, name: str, files: Mapping[str, str], *, note: str | None = None) -> dict[str, Any]:
-        """A version of a program proposed to this rrotor's admin (docs/concepts/reviews.md, proposals by programs):
+        """A delegated cell edit sends only program.py and activates on successful screening.
+        Otherwise propose a complete version to this rrotor's admin (docs/concepts/reviews.md):
         `files` (each path in the version, to its text; glyphh.json naming `name`) placed as its next version, never
         made active by this: screened, held to the admin's rules over proposals, and waiting for the admin whatever
         the rrotor reviews. Needs `"propose": true` in glyphh.json. Answers `{request, version, state, screening}`

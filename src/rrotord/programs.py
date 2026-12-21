@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from rrotord import clis
+from rrotord import clis, replacements
 from rrotord import manifest as manifests
 from rrotord.errors import NotFound
 from rrotord.store import read_json, write_json
@@ -329,7 +329,10 @@ class Programs:
                     "active": active.version if active else None,
                     "functions": {k: f.model_dump() for k, f in shown.manifest.functions.items()} if shown else {},
                     "contract": shown.contract() if shown else None,
-                    "versions": [v.to_json() for v in versions],
+                    "versions": [
+                        v.to_json() | ({"performance": stats} if (stats := replacements.performance(v)) else {})
+                        for v in versions
+                    ],
                 }
             )
         return out

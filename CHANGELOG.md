@@ -10,6 +10,10 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+- Support [source-only cell replacement](docs/concepts/reviews.md#delegated-cell-replacement)
+  with per-instance delegation, screening, version metrics and automatic rollback.
+  Induction can propose a replacement for field selection.
+
 - Give [induction](docs/research/induction.md#prediction-and-field-selection)
   field-selected operations, per-caller output forecasts and exact comparisons
   for predicted reads. Keep the previous driver under `--controller-only`.

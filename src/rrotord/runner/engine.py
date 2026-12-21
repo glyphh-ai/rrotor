@@ -74,7 +74,7 @@ from rrotor_research import models as model_policy
 from rrotor_research.cells import Admissions
 from rrotor_research.trajectories import Trajectories
 from rrotord import ada as adas
-from rrotord import clis, contracts, federation
+from rrotord import clis, contracts, federation, replacements
 from rrotord import duck as ducks
 from rrotord import history as histories
 from rrotord import log as logs
@@ -1987,13 +1987,15 @@ class Runner:
     async def program_propose(self, run: Run, ask: dict[str, Any]) -> dict[str, Any]:
         """A program's ctx.propose: a version of a program, its files given as text, placed and settled as the
         program's own proposal (`proposer`), never the admin's: screened, held to the rules over proposals, and
-        waiting for the admin. Its manifest must say `"propose": true` (E_PROPOSE_UNDECLARED); at most
+        waiting for the admin. A source-only edit uses explicit cell delegation instead. Full proposals require
+        `"propose": true` (E_PROPOSE_UNDECLARED); at most
         PROPOSAL_FILES files and PROPOSAL_BYTES bytes. Answers `{request, version, state, screening}`. Each is an
         audit event `program.proposed`, a refusal too."""
         name, files, note = ask.get("program"), ask.get("files"), ask.get("note")
         self._count(run, "proposals")
         try:
-            if not self.programs.get(run.program, run.version).manifest.propose:
+            delegated = isinstance(files, dict) and set(files) == {"program.py"}
+            if not delegated and not self.programs.get(run.program, run.version).manifest.propose:
                 raise Forbidden(
                     f'{run.program} does not say "propose": true in glyphh.json.', code="E_PROPOSE_UNDECLARED"
                 )
@@ -2010,6 +2012,8 @@ class Runner:
                 raise BadRequest(
                     f"A proposal holds at most {PROPOSAL_FILES} files and {PROPOSAL_BYTES >> 20} MB.", code="E_PROPOSE"
                 )
+            if delegated:
+                replacements.authorized(self.programs, run, name)
             self._on_head(run, "A proposal")
             said = await self.proposer(run, name, files, note)
         except RrotorError as err:
@@ -2083,6 +2087,12 @@ class Runner:
                         "program": name,
                         "function": function,
                         "version": version.version,
+                        **(
+                            {"replaceable": True}
+                            if function == "fire" and replacements.allowed(self.programs, run, name)
+                            else {}
+                        ),
+                        **({"performance": stats} if (stats := replacements.performance(version)) else {}),
                         "description": fn.description,
                         "inputs": fn.inputs,
                         "outputs": fn.outputs,
@@ -2605,6 +2615,8 @@ class Runner:
         if run.model_access:
             run.outcome.update(model_policy.facts(asked))
         self.records.save(run)
+        if rollback := replacements.record(self.programs, run):
+            self._audit("program.rolled_back", **rollback)
         await self._kept(run)
         self.records.log(run.id, {"event": "ended", "status": run.status, "seconds": round(run.seconds, 3)})
         for child in RunState.from_json(run.state).calls.values():

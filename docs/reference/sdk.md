@@ -33,7 +33,7 @@ ctx.agent(name, approve=False) -> Agent        # a session with a CLI that is an
 ctx.call(program, function, inputs=None, *, key=None, version=None)   # another program's function, a child run: its data (calls)
 ctx.find(classification=, consumes=, produces=, feeds=)   # the functions this run may call that match (calls)
 ctx.history                   # every program's runs, read ("history": "read"): runs(program=None, function=None, limit=50), counts(since=None) (history)
-ctx.propose(name, files, *, note=None)         # a version of a program proposed to the admin ("propose": true): {request, version, state, screening}
+ctx.propose(name, files, *, note=None)         # complete proposal or delegated cell source edit
 ctx.recur(inputs)             # the next iteration of the loop this function declares ("recurs"): {loop, iteration} (loops)
 ctx.once(key, fn)             # fn() at most once in this run's lineage (its loop, else its chain): its kept answer after (loops)
 ctx.contract_check(a, b)      # whether a's outputs are b's inputs, each its own function or one it may call (manifest, contract)
@@ -96,7 +96,11 @@ Ada with `ctx.ada`, not with the SDK: the sandbox has no route to a local rrotor
   alone), and `counts(since=None)`, `{programs: {program: {function: {status: n}}}, calls: [{from, to, via,
   runs}]}`. Never a run's inputs, Result or state. It rides the `cli` request (with `history`). A refusal raises
   `HistoryError`: `E_HISTORY_UNDECLARED`, `E_HISTORY`.
-- **`ctx.propose`** ([proposals by programs](../concepts/reviews.md#proposals-by-programs)) proposes a version of a
+- **`ctx.propose(name, {"program.py": source})`** requests a
+  [delegated cell edit](../concepts/reviews.md#delegated-cell-replacement).
+  This requires explicit local delegation. It can return an active replacement
+  immediately or raise `ProposeError` including `E_REPLACE`.
+- **`ctx.propose` with a manifest** ([proposals by programs](../concepts/reviews.md#proposals-by-programs)) proposes a version of a
   program: `files` maps each path in the version to its text, and its `glyphh.json` names `name`. rrotor places it
   as the program's next version, never active, and settles it as this program's own proposal (`program:<its
   name>`), never the admin's: screened, held to the rules over proposals, and waiting for the admin whatever the

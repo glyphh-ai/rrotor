@@ -4,7 +4,7 @@ import hashlib
 import json
 
 INFERENCE = {"language.fire", "reflection.fire"}
-LOCAL = {"query", "memory", "notes", "read", "remember", "propose", "assess"}
+LOCAL = {"query", "memory", "notes", "read", "remember", "propose", "replace", "assess"}
 SPEECH = {"finish", "speak"}
 
 
