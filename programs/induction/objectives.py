@@ -70,7 +70,7 @@ def start(ctx, inputs):
     if key is None:
         following = ctx.recur({"cycle": "start"})
         key = following["loop"]
-        initial = json.dumps({"driver": inputs.get("driver", "predictive")})
+        initial = json.dumps({"driver": inputs.get("driver", "network")})
         with db:
             db.execute(
                 "INSERT INTO objectives VALUES (?,?,?,0,'active',NULL,?,?)",

@@ -35,9 +35,49 @@ descriptions and unmet signal dependencies. The original request stays in the
 first user message. Later messages pair model output with runtime observations.
 The client submits the task once.
 
+### Objective valuation
+
+New objectives use the `network` driver. The [valuation module](../../programs/induction/valuation.py)
+derives needs from the current objective, publication, unresolved result predictions
+and recent activity. It adds drive to cells with missing signals, to a pending
+observation and to matching source retrieval after a draft. A new activation
+still requires field settlement. These are subgoals of the existing request.
+They cannot create unrelated tasks, publish a draft or grant new permissions.
+
+- Each language or reflection activation adds one unit of unresolved inference
+  cost. Each turn adds one unit of elapsed work. Inference drive falls as cost
+  rises. Previously visited cells lose drive as work accumulates. Draft movement
+  still affects prediction and fatigue. Rewording alone clears neither cost.
+- A first publication resolves the need to communicate and opens a need for
+  assessment. A new exact result match also clears accumulated effort. A missed
+  or unobserved prediction leaves a discrepancy until the same operation and
+  SQL or notebook key produces a match. Induction retains up to 32 check keys
+  and 32 outstanding discrepancies. SQL identity uses the statement text,
+  so the same parameterized statement can refer to different bound values.
+- A first match adds 12 drive units to the inference cell that proposed the
+  check. A miss subtracts 12. This preference is bounded at ±36 and remains
+  within the objective across resumes. It reflects predictions of tool output.
+  Neither a publication nor a match establishes that the task was solved.
+- The internal `network_context.fire` candidate ranks lines of the original
+  input by the rarity of words shared with the draft. It returns at most three
+  excerpts to working memory as unverified data. It never calls the model.
+- The internal `network_rest.fire` candidate competes when cost is nonzero and
+  no proposed operation is waiting. Its pressure rises with cost and elapsed
+  work. If it wins, the objective pauses with reason `unresolved`. Resuming
+  resets effort while retaining evidence, discrepancies and preferences.
+
+These cues and coefficients are experimental choices. The two internal
+candidates use the existing solver and need no new daemon grants.
+`--metrics` reports `value_changes` by comparing each winning activation with
+a settlement on the same candidates and starting signs without the valuation
+cues. It also reports new matching checks and model activations over the retained
+trace. The model count assumes the original language and reflection cells.
+A rewritten cell can change how many underlying requests an activation makes.
+Use `--predictive-only` for v11 scheduling. Earlier objectives retain their driver.
+
 ### Prediction and field selection
 
-The default driver for new objectives is `predictive`. The field chooses an
+The `network` and `predictive` drivers share this mechanism. The field chooses an
 activation before each turn. Language and reflection can generate drafts,
 update private state or propose an operation. Other eligible cells can fire
 before the first inference or between inferences. The model receives their
@@ -189,7 +229,7 @@ recent 64 entries and the last occurrence of each earlier signal.
   appropriate call permissions are required before use. The controller cannot
   execute arbitrary Python, use a shell or invoke external agents.
 
-Both the predictive driver and the v9 controller expose the notebook,
+The network and predictive drivers and the v9 controller expose the notebook,
 query and proposal operations. The earlier field and model drivers remain
 available for comparison.
 
@@ -296,6 +336,7 @@ The previous heartbeat can remain inactive.
 python3 scripts/cognition.py install-induction
 python3 scripts/cognition.py ask --entry induction --json "Your request"
 python3 scripts/cognition.py ask --entry induction --json < request.txt
+python3 scripts/cognition.py ask --entry induction --predictive-only --json < request.txt
 python3 scripts/cognition.py ask --entry induction --controller-only --json < request.txt
 python3 scripts/cognition.py ask --entry induction --field-only --json < request.txt
 python3 scripts/cognition.py ask --entry induction --model-directed --json < request.txt
@@ -323,7 +364,7 @@ python3 scripts/cognition.py resume "$id" --json
 python3 scripts/cognition.py resume "$id" --feedback "New information" --detach
 ```
 
-For a predictive objective, `--metrics` reports the turns where the correction
+For a network or predictive objective, `--metrics` reports the turns where the correction
 changed the winner, and counts exact result predictions by outcome. It compares
 the mean squared error of forecasts made before each activation against a
 constant forecast of 50 on the same turns. Lower is better. Both scores omit
@@ -518,3 +559,31 @@ Prior observations reduced overall mean squared error by 5.8%. The entire
 gain came from the deterministic cells. Error on drafts more than doubled.
 Neither version published a scorable answer. This trial shows no improvement
 in puzzle solving and leaves the effect of a model-authored replacement untested.
+
+### First v12 valuation trial
+
+We submitted the same lamp puzzle as a fresh objective, retaining the caller's
+forecast history. No follow-up instructions, solution data or scoring were
+provided to Llama. The five cognitive cells remained at version 1.
+
+| Observation | v11 | v12 |
+|---|---:|---:|
+| Turns | 21 | 9 |
+| Model calls | 11 | 4 |
+| Metered tokens | 64,587 | 16,190 |
+| Publications | 0 | 2 |
+| Requested readings supplied | 0 of 4 | 0 of 4 |
+| Program replacements | 0 | 0 |
+| Pause reason | Repetition | Unresolved |
+
+Valuation changed the winner on turns 2 and 9. Recall won over language
+before the first inference. At the end, rest won over another language call.
+Llama published a hypothesis inconsistent with the supplied examples, then
+echoed a formatting error as a message. It proposed no checks. There were no
+private draft events, so source retrieval never became eligible. The first
+publication cleared communication pressure even though it did not answer
+the question. This is a limitation of the current valuation signal.
+
+This run used 64% fewer model calls and 75% fewer tokens. One comparison
+with accumulated history cannot establish a general efficiency gain.
+Neither run supplied an answer that could be scored.

@@ -63,6 +63,12 @@ share a small interface. Each reads the task and memory and returns one signal
 or message. Speaking leaves the objective open for further actions or revisions.
 A separate assessment can pause or close it. Self-assessment is unverified.
 
+The [v12 network driver](docs/research/induction.md#objective-valuation) tracks
+unresolved needs and the cost of additional inference. The field can retrieve
+source context or pause without calling Llama. In the [first v12 trial](docs/research/induction.md#first-v12-valuation-trial)
+model calls fell from 11 to 4 and tokens from 64,587 to 16,190. Neither
+run supplied any of the four requested readings.
+
 In the [predictive driver](docs/research/induction.md#prediction-and-field-selection),
 the field schedules every activation. A requested operation competes with
 other candidates. The loop predicts output change, observes what happened
@@ -83,7 +89,7 @@ Use `python3 scripts/cognition.py status ID --metrics` to inspect a run.
 On a configured instance, run
 `python3 scripts/cognition.py ask --entry induction --json "Your request"`.
 Use `--detach` for background work. The [client](docs/research/induction.md#run)
-can list, inspect, cancel and resume saved objectives. Use `--controller-only` for v9,
+can list, inspect, cancel and resume saved objectives. Use `--predictive-only` for v11, `--controller-only` for v9,
 or `--field-only` and `--model-directed` for the earlier controls.
 
 In the [full-loop trials](docs/research/induction.md#full-loop-observations),

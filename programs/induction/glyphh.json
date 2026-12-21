@@ -31,6 +31,7 @@
           },
           "driver": {
             "enum": [
+              "network",
               "predictive",
               "full",
               "field",

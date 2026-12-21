@@ -34,20 +34,29 @@ def candidates(cells, pending):
     return names, None
 
 
-def choose(settle, base, rows, dynamics, resume, requested):
+def choose(settle, base, rows, dynamics, resume, requested, value=None):
     # A proposal competes with the available cells. Use the same initial
     # activation, weights, fatigue and bid for the local comparison.
     bid = {requested: 30} if requested else {}
+    if value:
+        bid.update(value["neutral"])
     baseline = settle(base, rows, dynamics, bid)
     impulses = resume.get("impulses", {})
     cue = {k: bid.get(k, 0) + impulses.get(k, 0) for k in base["order"]}
-    if impulses:
+    if impulses or value:
         # A newly eligible cell must start at the same sign in both settlements.
         mean = sum(baseline["drive"].values()) // len(base["order"])
         start = {k: dynamics["activation"].get(k, 1 if v >= mean else -1) for k, v in baseline["drive"].items()}
         selected = settle(base, rows, {**dynamics, "activation": start}, cue)
     else:
         selected = baseline
+    if value:
+        # Measure each correction on the same state, including the same starting signs.
+        without_value = selected["cell"]
+        fixed = {**dynamics, "activation": start}
+        baseline = settle(base, rows, fixed, {k: bid.get(k, 0) + v for k, v in value["cues"].items()})
+        selected = settle(base, rows, fixed, {k: cue[k] + v for k, v in value["cues"].items()})
+        selected.update(value=value, without_value=without_value)
     selected.update(without_feedback=baseline["cell"], requested=requested, impulses=impulses)
     return selected
 

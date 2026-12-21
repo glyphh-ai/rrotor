@@ -10,6 +10,10 @@ is named under **Migration** in its version, and the [release notes](docs/releas
 
 ## [Unreleased]
 
+- Add [objective valuation](docs/research/induction.md#objective-valuation)
+  to induction with field-selected context retrieval, resumable rest and
+  preferences informed by tool observations.
+
 - Support [source-only cell replacement](docs/concepts/reviews.md#delegated-cell-replacement)
   with per-instance delegation, screening, version metrics and automatic rollback.
   Induction can propose a replacement for field selection.

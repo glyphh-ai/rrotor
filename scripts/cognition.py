@@ -48,7 +48,7 @@ def bundle(folder):
         for filename in ("program.py", "glyphh.json"):
             (repo / filename).write_bytes((folder / filename).read_bytes())
         if folder.name == "induction":
-            for filename in ("full_loop.py", "objectives.py", "prediction.py", "STARTUP.md"):
+            for filename in ("full_loop.py", "objectives.py", "prediction.py", "valuation.py", "STARTUP.md"):
                 (repo / filename).write_bytes((folder / filename).read_bytes())
         if folder.name in {"cog_field", "induction"}:
             (repo / "field.py").write_bytes((ROOT / "src/rrotor_research/field.py").read_bytes())
@@ -164,7 +164,7 @@ def objective_status(api, key=None, after=0):
 
 def prediction_report(record):
     """Score the recorded forecasts in time order, using only the retained trace."""
-    if record.get("driver") != "predictive":
+    if record.get("driver") not in {"predictive", "network"}:
         raise ValueError("Prediction measurements require a predictive objective.")
     trace = record["trace"]
     errors = []
@@ -188,6 +188,15 @@ def prediction_report(record):
         "turns_completed": record["turn"],
         "turns_retained": len(trace),
         "selection_changes": switched,
+        **(
+            {
+                "value_changes": [t["turn"] for t in trace if t["field"] != t["without_value"]],
+                "model_calls": sum(t["model_call"] for t in trace),
+                "independent_checks": sum(t["consequence"] == "new_check" for t in trace),
+            }
+            if record["driver"] == "network"
+            else {}
+        ),
         "forecasts_with_history": len(errors),
         "mean_squared_error": sum(errors) / len(errors) if errors else None,
         "constant_50_mean_squared_error": sum(neutral) / len(neutral) if neutral else None,
@@ -294,11 +303,14 @@ def episode(
     model_directed=False,
     field_only=False,
     controller_only=False,
+    predictive_only=False,
     detach=False,
     emit=None,
 ):
     # The client submits one input. Only the daemon advances the loop.
     inputs = {"prompt": prompt}
+    if predictive_only:
+        inputs["driver"] = "predictive"
     if controller_only:
         inputs["driver"] = "full"
     if field_only:
@@ -308,7 +320,7 @@ def episode(
     if explicit_finish:
         inputs["explicit_finish"] = True
     first = api("runs", {"program": entry, "function": "tick", "inputs": inputs})
-    if entry == "induction" and inputs.get("driver") in {None, "full"}:
+    if entry == "induction" and inputs.get("driver") in {None, "full", "predictive"}:
         return watch_objective(api, first, detach=detach, emit=emit)
     loop = first["run_id"]
     print("Episode", loop, file=sys.stderr, flush=True)
@@ -383,6 +395,7 @@ def main():
     ask.add_argument(
         "--controller-only", action="store_true", help="Use the v9 controller without predictive scheduling."
     )
+    ask.add_argument("--predictive-only", action="store_true", help="Use the v11 predictive field without valuation.")
     ask.add_argument("--field-only", action="store_true", help="Use the earlier field-only driver.")
     ask.add_argument("--model-directed", action="store_true", help="Induction lets the model choose each step.")
     ask.add_argument("--explicit-finish", action="store_true", help="Induction keeps text as a draft until finish.")
@@ -394,7 +407,7 @@ def main():
             parser.error("--metrics requires an objective ID and uses the entire retained trace")
         record = objective_status(api, args.objective, args.after)
         if args.metrics:
-            if record["driver"] != "predictive":
+            if record["driver"] not in {"predictive", "network"}:
                 parser.error("--metrics requires a predictive objective")
             record = prediction_report(record)
         print(json.dumps(record, indent=2))
@@ -428,6 +441,14 @@ def main():
         args.model_directed or args.explicit_finish or args.field_only or args.controller_only
     ) and args.entry != "induction":
         parser.error("Controller options require --entry induction")
+    if args.predictive_only and (
+        args.entry != "induction"
+        or args.controller_only
+        or args.model_directed
+        or args.explicit_finish
+        or args.field_only
+    ):
+        parser.error("--predictive-only requires induction without another driver")
     if args.controller_only and (args.field_only or args.model_directed or args.explicit_finish):
         parser.error("--controller-only cannot be combined with comparison drivers")
     if args.field_only and (args.model_directed or args.explicit_finish):
@@ -442,6 +463,7 @@ def main():
         model_directed=args.model_directed,
         field_only=args.field_only,
         controller_only=args.controller_only,
+        predictive_only=args.predictive_only,
         detach=args.detach,
         emit=None if args.json else publish,
     )

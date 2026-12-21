@@ -174,13 +174,16 @@ def field_tick(ctx, prompt, entries, memory, cells, resume, driver):
     required = {"cog_field.choose", "working_memory.apply", "expression.fire", "language.fire"}
     if not cells or not required <= entries.keys():
         return Result.failed("catalog", "Energy mode needs the field, working memory, language and expression.")
-    prediction = load_component("prediction.py") if driver == "predictive" else None
+    prediction = load_component("prediction.py") if driver in {"network", "predictive"} else None
+    valuation = load_component("valuation.py") if driver == "network" else None
     candidates = cells
     if prediction:
         pending = resume.get("pending")
         if pending and pending["rrotor"].endswith(".fire") and pending["rrotor"] not in cells:
             resume.update(pending=None, discarded=True)
         candidates, requested = prediction.candidates(cells, resume.get("pending"))
+        if valuation:
+            candidates = valuation.options(candidates, resume, requested)
     data = {"prompt": prompt, "memory": memory}
     base = ctx.call(
         "cog_field",
@@ -192,10 +195,11 @@ def field_tick(ctx, prompt, entries, memory, cells, resume, driver):
         return Result.failed("field", "The field returned a different set of candidates.")
     rows = memory["signals"].get("recall.fire", {}).get("rows", {})
     if prediction:
-        decision = prediction.choose(settle, base, rows, dynamics, resume, requested)
+        value = valuation.values(base, resume, requested) if valuation else None
+        decision = prediction.choose(settle, base, rows, dynamics, resume, requested, value)
     else:
         decision = settle(base, rows, dynamics)
-    if driver in {"predictive", "full"}:
+    if driver in {"predictive", "full", "network"}:
         return load_component("full_loop.py").run(
             ctx,
             prompt,
@@ -208,6 +212,7 @@ def field_tick(ctx, prompt, entries, memory, cells, resume, driver):
             feedback,
             load_component("objectives.py"),
             prediction,
+            valuation,
         )
     name = decision["cell"]
     event = invoke(ctx, name, entries, cells, cells, data)
@@ -230,12 +235,12 @@ def status(ctx, inputs):
 
 def tick(ctx, inputs):
     explicit = inputs.get("explicit_finish", False)
-    driver = inputs.get("driver", "model" if explicit else "predictive")
+    driver = inputs.get("driver", "model" if explicit else "network")
     if explicit and driver != "model":
         return Result.failed("driver", "Explicit finish is available only with the model driver.")
     if ctx.loop is None and ("continuation" in inputs or "cycle" in inputs):
         return Result.failed("start", "Only the native loop can supply a continuation.")
-    if driver in {"full", "predictive"}:
+    if driver in {"full", "predictive", "network"}:
         store = load_component("objectives.py")
         if ctx.loop is None:
             return store.start(ctx, inputs)
@@ -261,7 +266,7 @@ def tick(ctx, inputs):
     }
     if "working_memory.apply" not in entries:
         cells = {}
-    if driver in {"field", "full", "predictive"}:
+    if driver in {"field", "full", "predictive", "network"}:
         return field_tick(ctx, prompt, entries, memory, cells, resume, driver)
 
     draft = resume.get("draft")

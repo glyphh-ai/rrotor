@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 from aiohttp import web
@@ -124,7 +125,7 @@ def install_full(env, tmp_path: Path, extra_cell: str | None = None):
         if name in {"induction", "cog_field"}:
             (deployed.src / "field.py").write_bytes((ROOT / "src/rrotor_research/field.py").read_bytes())
         if name == "induction":
-            for filename in ("full_loop.py", "objectives.py", "prediction.py", "STARTUP.md"):
+            for filename in ("full_loop.py", "objectives.py", "prediction.py", "valuation.py", "STARTUP.md"):
                 (deployed.src / filename).write_bytes((folder / filename).read_bytes())
     env.runner.guard.access.set_plan(plan, "test")
     env.runner.inference = Inference(tmp_path)
@@ -283,7 +284,7 @@ async def test_documented_custom_cell_is_discovered_after_its_input_arrives(env,
 async def test_predictive_control_schedules_intent_then_actual_tool_speech_and_assessment(env, tmp_path):
     install_full(env, tmp_path)
     steps = ['{"rrotor":"query","sql":"select 3 as n","expect":{"rows":[{"n":4}]}}', "FINAL\nthree", MET]
-    result, seen = await exercise(env, steps, 6, {"prompt": "a'b"})
+    result, seen = await exercise(env, steps, 6, {"prompt": "a'b", "driver": "predictive"})
     trace = result["trace"]
     assert [step["operation"] for step in trace] == ["intent", "query", "intent", "speak", "intent", "assess"]
     assert result["status"] == "satisfied" and result["verified"] is False
@@ -302,7 +303,10 @@ async def test_predictive_control_schedules_intent_then_actual_tool_speech_and_a
     # An independent request starts with fresh output fingerprints and a
     # forecast calibrated on the first observed query. SQL results stay private.
     second, _ = await exercise(
-        env, ['{"rrotor":"query","sql":"select 4 as n","expect":{"rows":[{"n":4}]}}', BLOCKED], 4, {"prompt": "a'b"}
+        env,
+        ['{"rrotor":"query","sql":"select 4 as n","expect":{"rows":[{"n":4}]}}', BLOCKED],
+        4,
+        {"prompt": "a'b", "driver": "predictive"},
     )
     updated = second["trace"][1]["prediction"]
     assert updated["samples"] == 1 and updated["expected"] == 75 and updated["delta"] == 25
@@ -404,7 +408,7 @@ def test_field_can_supersede_a_write_before_execution_and_no_cross_caller_learni
         )
 
     vars(module)["inspect"] = inspect
-    assert harness("a", "", 0).call("tick", {"prompt": "original"}).status == "done"
+    assert harness("a", "", 0).call("tick", {"prompt": "original", "driver": "predictive"}).status == "done"
     proposal = '{"rrotor":"remember","key":"secret","text":"value"}'
     first = harness("a", proposal, 2).call("tick", {"cycle": "start"})
     assert first.data["step"]["target"] == "induction_remember.fire"
@@ -417,3 +421,61 @@ def test_field_can_supersede_a_write_before_execution_and_no_cross_caller_learni
     check = harness("a", "", 0).call("inspect", {}).data
     assert check["notes"]["keys"] == [] and check["forecast"]["samples"] == 1
     assert harness("b", "", 0).call("inspect", {}).data["forecast"]["samples"] == 0
+
+
+def test_needs_follow_observed_consequences_not_text_movement():
+    v = load().load_component("valuation.py")
+    decision = {"value": {"needs": ["respond"]}, "without_value": "language.fire"}
+    saved: dict[str, Any] = {}
+
+    def record(op: str, choice: str, **kwargs):
+        step = {"field": choice, "operation": op, "kind": "thought", **kwargs}
+        saved["valuation"] = v.observe(saved, step, decision, {"sql": "select 1"}, full().signature)
+        return step
+
+    record("draft", "language.fire", movement=100)
+    record("draft", "reflection.fire", movement=0)
+    assert saved["valuation"]["cost"] == 2
+    record("query", "induction_query.fire", expectation="missed")
+    assert "resolve_discrepancy" in v.values({"order": []}, saved, None)["needs"]
+    assert record("query", "induction_query.fire", expectation="matched")["consequence"] == "new_check"
+    assert not saved["valuation"]["checks"] and saved["valuation"]["cost"] == 0
+    record("draft", "language.fire", movement=100)
+    record("query", "induction_query.fire", expectation="matched")
+    assert saved["valuation"]["cost"] == 1
+    assert v.state({**saved, "wake": "resumed"})["cost"] == 0
+    assert not v.state({**saved, "wake": "resumed"})["checks"]
+    assert v.retrieve("hello world\nhello there\nother", "there") == {
+        "source_lines": ["hello there"],
+        "verified": False,
+    }
+
+
+async def test_network_transitions_from_draft_to_source_context_and_rest(env, tmp_path):
+    install_full(env, tmp_path)
+    result, seen = await exercise(env, ["a'b"] * 2, 1, {"prompt": "a'b"})
+    assert result["driver"] == "network"
+    assert result["status"] == "paused" and result["reason"] == "unresolved"
+    assert result["answer"] is None
+    assert result["trace"][-1]["operation"] == "network_rest.fire"
+    assert result["trace"][1]["operation"] == "network_context.fire"
+    assert "source_lines" in seen[1][-1]["content"]
+    assert len(seen) == sum(t["model_call"] for t in result["trace"])
+    assert not any(t.get("consequence") == "new_check" for t in result["trace"])
+    resumed, _ = await exercise(env, ["FINAL\nupdate", MET], 1, {"resume": result["objective"]})
+    assert resumed["status"] == "satisfied" and resumed["answer"] == "update"
+    assert resumed["driver"] == "network" and not resumed["verified"]
+
+
+async def test_field_values_a_real_observation_but_does_not_verify_a_publication(env, tmp_path):
+    install_full(env, tmp_path)
+    query = '{"rrotor":"query","sql":"select 3 as n","expect":{"rows":[{"n":3}]}}'
+    result, seen = await exercise(env, [query, "FINAL\nthree", MET], 6, {"prompt": "a'b"})
+    assert result["trace"][1]["consequence"] == "new_check"
+    assert result["trace"][1]["credited"] == "language.fire"
+    assert result["trace"][1]["cost"] == 0
+    assert "obtain_evidence" not in result["trace"][2]["needs"]
+    assert "assess_publication" in result["trace"][4]["needs"]
+    assert result["answer"] == "three" and not result["verified"]
+    report = CLIENT["prediction_report"]({**result, "id": result["objective"]})
+    assert report["model_calls"] == len(seen) == 3 and report["independent_checks"] == 1
