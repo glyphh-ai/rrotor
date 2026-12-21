@@ -477,3 +477,44 @@ The overall reduction came from predicting repeated outputs of the two
 deterministic cells. Forecasts on model turns got worse relative to the
 constant baseline. This single run shows that feedback changed selection.
 It does not establish an improvement in problem solving.
+
+### First v11 replacement trial
+
+Induction v11 received the unchanged lamp puzzle as a fresh objective on the
+same local Llama instance. It retained the forecast totals from v10. All
+five replaceable cells started at version 1. The user input contained only
+the puzzle. We supplied no follow-up instructions, grading or solution data.
+
+| Observation | v10 | v11 |
+|---|---:|---:|
+| Completed turns | 22 | 21 |
+| Private drafts | 13 | 11 |
+| Abstraction calls | 4 | 5 |
+| Recall calls | 4 | 5 |
+| Invalid responses | 1 | 0 |
+| Selection changes from prediction feedback | 2 | 1 |
+| Published answers | 0 | 0 |
+| Stop reason | Time budget | Repetition |
+
+On turn 5 the prediction correction shifted selection from abstraction to
+language. Turns 10–21 repeated the same cycle three times. Abstraction and
+recall fired, then reflection and language each produced a draft. The
+repetition check paused the objective. The trace contained no replacement
+intent. The complete program version lists before and after agreed.
+
+To isolate the effect of prior forecast totals, we replayed the 21 recorded
+observations offline. The comparison predictor started each route at 50 and
+updated from v11 observations alone. Both columns include every turn, including
+first observations. The replay holds the activation sequence fixed and
+cannot tell us what a separate run would have selected.
+
+| Output change forecast | Turns | MSE with v10 history | MSE starting fresh |
+|---|---:|---:|---:|
+| Abstraction and recall | 10 | 196.40 | 1205.00 |
+| Model drafts | 11 | 1586.73 | 778.36 |
+| Overall | 21 | 924.67 | 981.52 |
+
+Prior observations reduced overall mean squared error by 5.8%. The entire
+gain came from the deterministic cells. Error on drafts more than doubled.
+Neither version published a scorable answer. This trial shows no improvement
+in puzzle solving and leaves the effect of a model-authored replacement untested.

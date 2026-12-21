@@ -74,6 +74,10 @@ In the [v10 lamp trial](docs/research/induction.md#prediction-trial-on-the-lamp-
 feedback changed two selections in 22 turns. Forecasts improved overall
 because abstraction and recall repeated. They were worse on model turns.
 The run paused at its time budget without publishing an answer.
+In the [first v11 trial](docs/research/induction.md#first-v11-replacement-trial),
+the field repeated a four-step cycle and paused on turn 21. Llama proposed
+no replacement and published no answer. Retained history improved forecasts
+of the deterministic cells and worsened forecasts of the drafts.
 Use `python3 scripts/cognition.py status ID --metrics` to inspect a run.
 
 On a configured instance, run
