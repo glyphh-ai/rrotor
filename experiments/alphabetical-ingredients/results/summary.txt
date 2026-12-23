@@ -1,0 +1,29 @@
+Tasks 96 episodes 1344 audited runtime records 13230
+open total / batches / depths 4,5
+disabled 0 [0, 0, 0] [0, 0]
+24 7 [3, 1, 3] [6, 1]
+384 35 [13, 13, 9] [24, 11]
+3072 41 [14, 12, 15] [24, 17]
+shuffled 0 [0, 0, 0] [0, 0]
+no_previous 40 [16, 11, 13] [26, 14]
+recipes 40 [13, 12, 15] [24, 16]
+3072 vs disabled: 41 wins, 0 losses, exact paired p=9.0949e-13
+3072 vs 24: 36 wins, 2 losses, exact paired p=5.3988e-09
+3072 vs 384: 12 wins, 6 losses, exact paired p=0.23788
+3072 vs shuffled: 41 wins, 0 losses, exact paired p=9.0949e-13
+3072 vs no_previous: 4 wins, 3 losses, exact paired p=1
+3072 vs recipes: 1 wins, 0 losses, exact paired p=1
+given total / batches / depths 4,5
+disabled 8 [3, 3, 2] [6, 2]
+24 23 [8, 8, 7] [15, 8]
+384 48 [21, 14, 13] [26, 22]
+3072 56 [23, 18, 15] [31, 25]
+shuffled 11 [6, 3, 2] [7, 4]
+no_previous 56 [22, 19, 15] [31, 25]
+recipes 56 [22, 18, 16] [31, 25]
+3072 vs disabled: 49 wins, 1 losses, exact paired p=9.0594e-14
+3072 vs 24: 37 wins, 4 losses, exact paired p=1.0258e-07
+3072 vs 384: 16 wins, 8 losses, exact paired p=0.15159
+3072 vs shuffled: 47 wins, 2 losses, exact paired p=4.3556e-12
+3072 vs no_previous: 3 wins, 3 losses, exact paired p=1
+3072 vs recipes: 1 wins, 1 losses, exact paired p=1

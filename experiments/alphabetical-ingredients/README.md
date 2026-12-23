@@ -1,6 +1,30 @@
-# Does learned ranking help once both sides know the ingredients?
+# The Alphabetical Ingredients Experiment
 
-Yes, in this local eight-program list benchmark. With the ingredient set supplied, the trained selector solved 56 of 96 tasks against 8 with ranking disabled. It gained 49 cases and lost one. The advantage grew from 41 to 48 additional solves when we supplied ingredients. The earlier pilot used different tasks and a different learning mechanism.
+*Can Hopf forget something without losing a single program?*
+
+Give two solvers the same eight programs and the same number of attempts. Disable learned ranking in one. Now give both the names of the programs sufficient for each problem, in alphabetical order. How much of the advantage survives when neither has to find the ingredients?
+
+**All of the observed advantage survived.** Across 96 new problems, the trained solver led by 41 solves during ordinary discovery and by 48 when given the ingredients. In that second condition, it solved 56 problems against 8. It gained 49 that the control missed and lost one the control solved.
+
+This is evidence that a learned ranking can help combine familiar operations on unfamiliar problems. Hiding the previous operation’s name also gave 56 solves. The current state and goal may already tell the solver enough to choose the next step. The test leaves open whether explicit sequence memory helps.
+
+## One problem, two orders
+
+In [the first case of batch 4961](results/4961/eval.jsonl#L1-L15), both solvers received `dedupe`, `drop_first`, `inc` and `sort_asc`. Here is one of the four visible examples.
+
+| Step | List |
+|---|---|
+| Input | 8, −3, −3, −1, 1, −3, 3, −1, 4 |
+| Add one | 9, −2, −2, 0, 2, −2, 4, 0, 5 |
+| Sort ascending | −2, −2, −2, 0, 0, 2, 4, 5, 9 |
+| Drop the first item | −2, −2, 0, 0, 2, 4, 5, 9 |
+| Remove duplicates | −2, 0, 2, 4, 5, 9 |
+
+Swapping the final two steps would remove every copy of −2. The trained solver found the order above in four attempts and passed all three hidden examples. The control missed this problem within the 18-attempt limit.
+
+## Results
+
+Each row covers the same 96 problems in each condition. The last four columns separate problems by the minimum number of operations needed.
 
 | Selector | Ordinary /96 | Given /96 | Ordinary 4 /48 | Ordinary 5 /48 | Given 4 /48 | Given 5 /48 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -30,7 +54,19 @@ For each of three independently trained models, 16 four-step and 16 five-step ta
 
 A solution must match all four visible lists and pass fresh execution on three hidden lists. The report replays the traces against the independent simulator and checks the ingredient restrictions and attempt limits. Paired p-values are descriptive exact sign tests over discordant tasks, unadjusted for multiple comparisons. Tasks within a batch share a model. Three runs do not establish generalization to other domains.
 
+## Verify the recorded results
+
+The [paired comparisons](results/summary.txt) come from the raw traces for [4961](results/4961/eval.jsonl), [4962](results/4962/eval.jsonl) and [4963](results/4963/eval.jsonl). The [nested program list](results/plans.json) belongs to the separate replay check.
+
+From the repository root with development dependencies installed, run the [scorer](../../benchmarks/hotpath/ordered_report.py) without retraining.
+
+```sh
+python benchmarks/hotpath/ordered_report.py experiments/alphabetical-ingredients/results
+```
+
 ## Reproduction
+
+Read the [trainer](../../benchmarks/hotpath/ordered_learning.py), [search comparison](../../benchmarks/hotpath/ordered_check.py), [nested replay](../../benchmarks/hotpath/ordered_plans.py) and [tests](../../tests/research/test_ordered.py).
 
 Run from the research worktree with the project development environment active. Use the repository's local launcher only with these trusted synthetic fixtures. The code uses disposable data directories and leaves the live instance unchanged.
 
