@@ -830,7 +830,17 @@ def fire(ctx, inputs):
     run = Run("r1", "cell", 1, "a" * 40, "fire", {}, "claude", "api")
     ask: dict[str, Any] = {"program": "peer", "files": {"program.py": source}}
     assert (await s.runner.program_propose(run, ask))["data"]["code"] == "E_REPLACE"
-    write_json(s.config.data / "cognitive-replacements.json", {"cells": digests})
+    policy = s.config.data / "cognitive-replacements.json"
+    policy.write_text("{")
+    assert replacements.policy(s.programs) == {}
+    write_json(policy, {"cells": digests})
+    stale = dataclasses.replace(run, commit_sha="b" * 40)
+    assert replacements.allowed(s.programs, stale, "peer") is None
+    assert s.runner.vault is not None
+    s.runner.vault.set("peer", "TOKEN", "test-value")
+    with pytest.raises(Forbidden, match="Cells with secrets"):
+        await ops.replace_cell(s, run, "peer", source)
+    s.runner.vault.delete("peer", "TOKEN")
     assert (await s.runner.program_propose(run, {**ask, "program": "review_guard"}))["data"]["code"] == "E_REPLACE"
     assert (await s.runner.program_propose(run, {**ask, "files": {**ask["files"], "glyphh.json": "{}"}}))["data"][
         "code"
@@ -842,12 +852,17 @@ def fire(ctx, inputs):
     assert (await fire("peer"))["data"]["signal"]["value"] == 2
     new = s.programs.get("peer")
     assert new.version == 2 and replacements.performance(new)["calls"] == 1
+    unchanged = await ops.replace_cell(s, run, "peer", second)
+    assert unchanged == {"state": "active", "version": 2, "request": None, "screening": {}}
     broken = 'from rrotor import Result\ndef fire(ctx, inputs): return Result.failed("oops","failed")'
     made = await fire("peer", name="peer", source=broken)
     assert made["data"]["signal"]["version"] == 3, made
     assert (await fire("peer"))["status"] == "failed"
     assert s.programs.get("peer").version == 2
     assert replacements.performance(s.programs.get("peer", 3))["rolled_back"]
+    with pytest.raises(Forbidden, match="already exists in the version history"):
+        await ops.replace_cell(s, run, "peer", broken)
+    assert s.programs.get("peer") == new
     assert (await fire("peer"))["data"]["signal"]["value"] == 2
     assert len(s.programs.versions("peer")) == 3
     # Screening refusal leaves no version a later activation would make callable.

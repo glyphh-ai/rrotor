@@ -36,7 +36,10 @@ def naming_a_cli(root: Path, name: str = "claude_user") -> Path:
 
 
 def test_the_image_carries_these_programs():
-    assert sorted(p.parent.name for p in PROGRAMS.glob("*/glyphh.json")) == NAMES
+    # Induction is installed separately for research. Only the built-ins ship in the image.
+    assert {p.parent.name for p in PROGRAMS.glob("*/glyphh.json")} == {*NAMES, "induction"}
+    dockerfile = (PROGRAMS.parent / "image" / "Dockerfile").read_text()
+    assert set(re.findall(r"programs/([a-z_]+)/", dockerfile)) == set(NAMES)
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -77,7 +80,6 @@ def test_the_image_carries_every_module_of_a_builtin_program(name):
     dockerfile = (PROGRAMS.parent / "image" / "Dockerfile").read_text()
     for module in (PROGRAMS / name).glob("*.py"):
         assert f"programs/{name}/{module.name}" in dockerfile, f"image/Dockerfile does not copy {module.name}"
-    assert set(re.findall(r"programs/([a-z_]+)/", dockerfile)) == set(NAMES)  # and no program that is not there
 
 
 def test_a_builtin_programs_files_leave_out_its_tests_caches_and_dotfiles(tmp_path):
