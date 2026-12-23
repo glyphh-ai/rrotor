@@ -44,7 +44,7 @@ def test_checkpoint_and_ingredients(learning, tmp_path):
 
 
 def test_nested_programs(learning):
-    plans = {}
+    plans: dict[str, tuple[str, str]] = {}
     compile_plan = import_module("ordered_plans").compile_plan
     name = compile_plan(("inc", "double", "reverse"), plans)
     first, last = plans[name]
